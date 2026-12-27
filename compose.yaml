@@ -1,0 +1,23 @@
+services:
+  gitdrive:
+    build:
+      context: .
+      args:
+        VERSION: ${GITDRIVE_VERSION:-dev}
+    image: gitdrive:${GITDRIVE_VERSION:-dev}
+    # Doit posséder ./data (voir README) : les dépôts restent éditables sur l'hôte.
+    user: "${GITDRIVE_UID:-1000}:${GITDRIVE_GID:-1000}"
+    environment:
+      GITDRIVE_ALLOWED_ORIGINS: ${GITDRIVE_ALLOWED_ORIGINS:-}
+    ports:
+      # Local à la machine. Pour un accès distant, passer par un proxy HTTPS.
+      - "127.0.0.1:${GITDRIVE_PORT:-8080}:8080"
+    volumes:
+      - ./data/db:/data/db
+      - ./data/repos:/data/repos
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 4g
+    restart: unless-stopped

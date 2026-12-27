@@ -26,7 +26,9 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 - [x] Modes `off`, `metadata`, `aggregates`, `excerpts` et exclusions appliqués côté serveur
 - [x] Connexions révocables par jeton, liées à un espace et à des portées
 - [x] Validation de l'origine, sondes, journal d'appels sans contenu
-- [x] Dockerfile, Compose, intégration continue
+- [x] Dockerfile et Compose écrits
+- [ ] Image construite et essayée (pas de démon Docker dans l'environnement de développement initial)
+- [ ] Intégration continue : copier [ci/github-actions.yml](ci/github-actions.yml) dans `.github/workflows/`, ce qui exige la portée `workflow`
 
 **1b. Accès réel depuis les deux assistants**
 

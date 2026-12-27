@@ -1,0 +1,345 @@
+// Package index maintains the SQLite FTS5 index of one workspace. Each
+// workspace has its own database file, hence no cross-workspace query exists.
+package index
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gvinsot/GitDrive/internal/control"
+	"github.com/gvinsot/GitDrive/internal/extract"
+	"github.com/gvinsot/GitDrive/internal/gitrepo"
+	"github.com/gvinsot/GitDrive/internal/manifest"
+)
+
+// Document states.
+const (
+	StatusIndexed     = "indexed"     // Text is searchable.
+	StatusMetadata    = "metadata"    // Text is not indexed, by policy.
+	StatusUnavailable = "unavailable" // Text could not be extracted.
+)
+
+const schemaVersion = "1"
+
+// Fragment 0 of each document carries only its title, the others only text.
+const schema = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS folders (
+  id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, parent TEXT NOT NULL, root TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS folders_parent ON folders (parent);
+CREATE TABLE IF NOT EXISTS documents (
+  id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, parent TEXT NOT NULL, root TEXT NOT NULL,
+  name TEXT NOT NULL, extension TEXT NOT NULL, version TEXT NOT NULL, size INTEGER NOT NULL,
+  modified TEXT NOT NULL, indexed_at TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL,
+  chars INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS documents_parent ON documents (parent);
+CREATE TABLE IF NOT EXISTS fragments (
+  id INTEGER PRIMARY KEY, doc_id TEXT NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, pos INTEGER NOT NULL, len INTEGER NOT NULL,
+  line_start INTEGER NOT NULL, line_end INTEGER NOT NULL, section TEXT NOT NULL,
+  title TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (doc_id, seq)
+) STRICT;
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5 (
+  title, text, content='fragments', content_rowid='id', tokenize="unicode61 remove_diacritics 2"
+);
+CREATE TRIGGER IF NOT EXISTS fragments_ai AFTER INSERT ON fragments BEGIN
+  INSERT INTO fts (rowid, title, text) VALUES (new.id, new.title, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS fragments_ad AFTER DELETE ON fragments BEGIN
+  INSERT INTO fts (fts, rowid, title, text) VALUES ('delete', old.id, old.title, old.text);
+END;`
+
+// Index is the index of one workspace.
+type Index struct {
+	db        *sql.DB
+	workspace string
+}
+
+// State identifies the content of the index.
+type State struct {
+	Generation   int64
+	Commit       string
+	ManifestHash string
+	SyncedAt     time.Time
+}
+
+// Open opens or creates an index file.
+func Open(file, workspace string) (*Index, error) {
+	db, err := control.OpenSQLite(file)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(schema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open %s: %w", file, err)
+	}
+	return &Index{db: db, workspace: workspace}, nil
+}
+
+// Close closes the database.
+func (x *Index) Close() error { return x.db.Close() }
+
+// View starts a read-only transaction: every query sees the same generation.
+func (x *Index) View(ctx context.Context) (*sql.Tx, error) {
+	return x.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+}
+
+func (x *Index) id(prefix, p string) string {
+	sum := sha256.Sum256([]byte(x.workspace + "\x00" + p))
+	return prefix + hex.EncodeToString(sum[:12])
+}
+
+// ReadState returns the state of the index, zero before the first sync.
+func ReadState(ctx context.Context, tx *sql.Tx) (State, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT key, value FROM meta`)
+	if err != nil {
+		return State{}, err
+	}
+	defer rows.Close()
+	kv := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return State{}, err
+		}
+		kv[k] = v
+	}
+	st := State{Commit: kv["commit"], ManifestHash: kv["manifest"]}
+	if kv["engine"] != engine() {
+		// Produced by another parser or schema: force a new synchronization.
+		st.ManifestHash = ""
+	}
+	st.Generation, _ = strconv.ParseInt(kv["generation"], 10, 64)
+	st.SyncedAt, _ = time.Parse(time.RFC3339, kv["synced_at"])
+	return st, rows.Err()
+}
+
+func engine() string { return schemaVersion + "/" + extract.ParserVersion }
+
+// sensitive reports whether a repository file must never be indexed, whatever
+// the manifest says.
+func sensitive(p string) bool {
+	for seg := range strings.SplitSeq(strings.ToLower(p), "/") {
+		if seg == ".git" || strings.HasPrefix(seg, ".gitdrive") || strings.HasPrefix(seg, ".env") ||
+			seg == ".ssh" || seg == ".aws" || seg == ".netrc" || seg == ".npmrc" || seg == ".git-credentials" ||
+			strings.HasPrefix(seg, "id_rsa") || strings.HasPrefix(seg, "id_ed25519") || strings.HasPrefix(seg, "id_ecdsa") {
+			return true
+		}
+	}
+	switch extract.Ext(p) {
+	case "pem", "key", "p12", "pfx", "kdbx", "jks":
+		return true
+	}
+	return false
+}
+
+// Sync brings the index to the current commit under the given policy. All
+// changes are applied in one transaction. It reports whether anything changed.
+func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Manifest) (bool, error) {
+	commit, err := repo.Head(ctx)
+	if err != nil {
+		return false, err
+	}
+	view, err := x.View(ctx)
+	if err != nil {
+		return false, err
+	}
+	st, err := ReadState(ctx, view)
+	_ = view.Rollback()
+	if err != nil {
+		return false, err
+	}
+	if st.Commit == commit && st.ManifestHash == policy.Hash() {
+		return false, nil
+	}
+	files, err := repo.Files(ctx, commit)
+	if err != nil {
+		return false, err
+	}
+	times, err := repo.ModTimes(ctx, commit)
+	if err != nil {
+		return false, err
+	}
+	blobs, err := repo.Blobs(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer blobs.Close()
+
+	tx, err := x.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var previous string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'engine'`).Scan(&previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if previous != engine() {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM documents`); err != nil {
+			return false, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM folders`); err != nil {
+		return false, err
+	}
+	known, err := knownVersions(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+
+	roots := policy.Roots()
+	for _, r := range roots {
+		if err := x.addFolders(ctx, tx, r.Path, r.Path); err != nil {
+			return false, err
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, f := range files {
+		p := "/" + f.Path
+		root, ok := rootOf(roots, p)
+		// Aggregated and hidden roots are left out: nothing can query their
+		// documents yet, so their names are not copied needlessly.
+		if !ok || !root.NamesVisible() || root.Excluded(p) || sensitive(p) || strings.ContainsAny(p, "\r\n") {
+			continue
+		}
+		id := x.id("doc_", p)
+		if err := x.addFolders(ctx, tx, root.Path, path.Dir(p)); err != nil {
+			return false, err
+		}
+		modified := times[f.Path].UTC().Format(time.RFC3339)
+		if known[id] == f.Blob+"/"+root.Index {
+			delete(known, id)
+			if _, err := tx.ExecContext(ctx, `UPDATE documents SET root = ?, modified = ? WHERE id = ?`, root.Path, modified, id); err != nil {
+				return false, err
+			}
+			continue
+		}
+		delete(known, id)
+		if err := x.replace(ctx, tx, blobs, id, f, root, modified, now); err != nil {
+			return false, fmt.Errorf("index a document: %w", err)
+		}
+	}
+	// What remains is gone, or no longer covered by the policy.
+	for id := range known {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM documents WHERE id = ?`, id); err != nil {
+			return false, err
+		}
+	}
+	for k, v := range map[string]string{
+		"commit": commit, "manifest": policy.Hash(), "engine": engine(), "synced_at": now,
+		"generation": strconv.FormatInt(st.Generation+1, 10),
+	} {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, k, v); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+func rootOf(roots []manifest.Root, p string) (manifest.Root, bool) {
+	for _, r := range roots {
+		if r.Provider == manifest.ProviderGit && strings.HasPrefix(p, r.Path+"/") {
+			return r, true
+		}
+	}
+	return manifest.Root{}, false
+}
+
+func knownVersions(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, version, status FROM documents`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, version, status string
+		if err := rows.Scan(&id, &version, &status); err != nil {
+			return nil, err
+		}
+		mode := manifest.IndexFulltext
+		if status == StatusMetadata {
+			mode = manifest.IndexMetadata
+		}
+		out[id] = version + "/" + mode
+	}
+	return out, rows.Err()
+}
+
+// addFolders records dir and its ancestors up to the root.
+func (x *Index) addFolders(ctx context.Context, tx *sql.Tx, root, dir string) error {
+	for {
+		parent := path.Dir(dir)
+		if dir == root {
+			parent = ""
+		}
+		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO folders (id, path, parent, root) VALUES (?, ?, ?, ?)`,
+			x.id("fld_", dir), dir, parent, root)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 || dir == root {
+			return err
+		}
+		dir = parent
+	}
+}
+
+func (x *Index) replace(ctx context.Context, tx *sql.Tx, blobs *gitrepo.BlobReader, id string,
+	f gitrepo.File, root manifest.Root, modified, now string,
+) error {
+	p := "/" + f.Path
+	name := path.Base(p)
+	status, reason := StatusMetadata, ""
+	var frags []extract.Fragment
+	if root.Index == manifest.IndexFulltext {
+		status = StatusIndexed
+		if reason = extract.Precheck(name, f.Size); reason == "" {
+			data, err := blobs.Read(f.Blob)
+			if err != nil {
+				return err
+			}
+			frags, reason = extract.Text(name, data)
+		}
+		if reason != "" {
+			status = StatusUnavailable
+		}
+	}
+	chars := 0
+	for _, fr := range frags {
+		chars += fr.Len
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM documents WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO documents
+(id, path, parent, root, name, extension, version, size, modified, indexed_at, status, reason, chars)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, p, path.Dir(p), root.Path, name, extract.Ext(name),
+		f.Blob, f.Size, modified, now, status, reason, chars); err != nil {
+		return err
+	}
+	const insert = `INSERT INTO fragments (doc_id, seq, pos, len, line_start, line_end, section, title, text)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	if _, err := tx.ExecContext(ctx, insert, id, 0, 0, 0, 0, 0, "", name, ""); err != nil {
+		return err
+	}
+	for i, fr := range frags {
+		if _, err := tx.ExecContext(ctx, insert, id, i+1, fr.Pos, fr.Len, fr.LineStart, fr.LineEnd, fr.Section, "", fr.Text); err != nil {
+			return err
+		}
+	}
+	return nil
+}

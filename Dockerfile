@@ -1,0 +1,21 @@
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags="-s -w -X github.com/gvinsot/GitDrive/internal/server.Version=${VERSION}" \
+    -o /out/gitdrive ./cmd/gitdrive
+
+FROM alpine:3.24
+RUN apk add --no-cache ca-certificates git \
+ && mkdir -p /data/db /data/repos && chown -R 1000:1000 /data
+COPY --from=build /out/gitdrive /usr/local/bin/gitdrive
+ENV GITDRIVE_ADDR=:8080 GITDRIVE_DB_DIR=/data/db GITDRIVE_REPOS_DIR=/data/repos
+USER 1000:1000
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["gitdrive", "healthcheck"]
+ENTRYPOINT ["gitdrive"]
+CMD ["serve"]

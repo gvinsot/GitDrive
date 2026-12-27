@@ -1,0 +1,317 @@
+// Package manifest parses and validates .gitdrive.yaml, the versioned
+// description of what a workspace contains and may expose over MCP.
+package manifest
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"regexp"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
+)
+
+// FileName is the manifest location, relative to the workspace repository root.
+const FileName = ".gitdrive.yaml"
+
+// Providers.
+const (
+	ProviderGit         = "git"
+	ProviderGoogleDrive = "google_drive"
+	ProviderOneDrive    = "onedrive"
+)
+
+// Index modes.
+const (
+	IndexMetadata = "metadata"
+	IndexFulltext = "fulltext"
+)
+
+// MCP exposure modes. They are not a scale: see Mount.NamesVisible.
+const (
+	MCPOff        = "off"
+	MCPMetadata   = "metadata"
+	MCPAggregates = "aggregates"
+	MCPExcerpts   = "excerpts"
+)
+
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// ValidName reports whether s may name a workspace. Names become file names,
+// so the accepted alphabet is deliberately narrow.
+func ValidName(s string) bool { return nameRE.MatchString(s) }
+
+// Manifest is the content of .gitdrive.yaml.
+type Manifest struct {
+	Version   int      `yaml:"version"`
+	Workspace string   `yaml:"workspace"`
+	Mounts    []Mount  `yaml:"mounts"`
+	Outputs   []Output `yaml:"outputs"`
+
+	hash string
+}
+
+// Mount maps a virtual path to a source.
+type Mount struct {
+	Path     string   `yaml:"path"`
+	Provider string   `yaml:"provider"`
+	Account  string   `yaml:"account"`
+	DriveID  string   `yaml:"drive_id"`
+	FolderID string   `yaml:"folder_id"`
+	Index    string   `yaml:"index"`
+	MCP      string   `yaml:"mcp"`
+	Exclude  []string `yaml:"exclude"`
+
+	excludeREs []*regexp.Regexp
+}
+
+// Output is a repository folder that receives approved deliverables.
+type Output struct {
+	Path     string   `yaml:"path"`
+	Formats  []string `yaml:"formats"`
+	Approval string   `yaml:"approval"`
+	Index    string   `yaml:"index"`
+	MCP      string   `yaml:"mcp"`
+}
+
+// Parse decodes and validates a manifest. Unknown keys are rejected so that a
+// misspelt restriction can never be silently ignored.
+func Parse(data []byte) (*Manifest, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var m Manifest
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("manifest: exactly one YAML document is expected")
+	}
+	if err := m.validate(); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+	sum := sha256.Sum256(data)
+	m.hash = hex.EncodeToString(sum[:])
+	return &m, nil
+}
+
+// Hash identifies the exact bytes the manifest was parsed from.
+func (m *Manifest) Hash() string { return m.hash }
+
+func (m *Manifest) validate() error {
+	if m.Version != 1 {
+		return fmt.Errorf("unsupported version %d", m.Version)
+	}
+	if !ValidName(m.Workspace) {
+		return fmt.Errorf("invalid workspace name %q", m.Workspace)
+	}
+	var paths []string
+	for i := range m.Mounts {
+		mt := &m.Mounts[i]
+		if err := mt.validate(); err != nil {
+			return fmt.Errorf("mount %q: %w", mt.Path, err)
+		}
+		paths = append(paths, mt.Path)
+	}
+	for i := range m.Outputs {
+		o := &m.Outputs[i]
+		if err := o.validate(); err != nil {
+			return fmt.Errorf("output %q: %w", o.Path, err)
+		}
+		paths = append(paths, o.Path)
+	}
+	for i, a := range paths {
+		for _, b := range paths[i+1:] {
+			// Case-folded: two paths differing only by case are ambiguous.
+			la, lb := strings.ToLower(a), strings.ToLower(b)
+			if Within(la, lb) || Within(lb, la) {
+				return fmt.Errorf("paths %q and %q overlap", a, b)
+			}
+		}
+	}
+	return nil
+}
+
+func (mt *Mount) validate() error {
+	if err := validatePath(mt.Path); err != nil {
+		return err
+	}
+	switch mt.Provider {
+	case ProviderGit:
+		if mt.Account != "" || mt.DriveID != "" || mt.FolderID != "" {
+			return errors.New("a git mount takes no account, drive_id or folder_id")
+		}
+	case ProviderGoogleDrive:
+		if mt.Account == "" || mt.FolderID == "" {
+			return errors.New("account and folder_id are required")
+		}
+	case ProviderOneDrive:
+		if mt.Account == "" || mt.DriveID == "" || mt.FolderID == "" {
+			return errors.New("account, drive_id and folder_id are required")
+		}
+	default:
+		return fmt.Errorf("unknown provider %q", mt.Provider)
+	}
+	if err := validateModes(&mt.Index, &mt.MCP); err != nil {
+		return err
+	}
+	for _, g := range mt.Exclude {
+		re, err := compileGlob(g)
+		if err != nil {
+			return err
+		}
+		mt.excludeREs = append(mt.excludeREs, re)
+	}
+	return nil
+}
+
+func (o *Output) validate() error {
+	if err := validatePath(o.Path); err != nil {
+		return err
+	}
+	if o.Approval == "" {
+		o.Approval = "required"
+	}
+	if o.Approval != "required" {
+		return fmt.Errorf("approval must be \"required\", got %q", o.Approval)
+	}
+	if len(o.Formats) == 0 {
+		return errors.New("formats is required")
+	}
+	for _, f := range o.Formats {
+		switch f {
+		case "md", "csv", "json", "txt":
+		default:
+			return fmt.Errorf("unsupported format %q", f)
+		}
+	}
+	return validateModes(&o.Index, &o.MCP)
+}
+
+// validateModes applies the defaults, which expose nothing over MCP.
+func validateModes(index, mcp *string) error {
+	if *index == "" {
+		*index = IndexMetadata
+	}
+	if *mcp == "" {
+		*mcp = MCPOff
+	}
+	if *index != IndexMetadata && *index != IndexFulltext {
+		return fmt.Errorf("unknown index mode %q", *index)
+	}
+	switch *mcp {
+	case MCPOff, MCPMetadata, MCPAggregates, MCPExcerpts:
+	default:
+		return fmt.Errorf("unknown mcp mode %q", *mcp)
+	}
+	if *mcp == MCPExcerpts && *index != IndexFulltext {
+		return errors.New("mcp: excerpts requires index: fulltext")
+	}
+	return nil
+}
+
+func validatePath(p string) error {
+	if !strings.HasPrefix(p, "/") || p == "/" || path.Clean(p) != p {
+		return errors.New("path must be absolute, normalized and different from /")
+	}
+	if strings.ContainsAny(p, "\\\x00\r\n") {
+		return errors.New("path contains a forbidden character")
+	}
+	for seg := range strings.SplitSeq(p[1:], "/") {
+		l := strings.ToLower(seg)
+		if l == ".git" || strings.HasPrefix(l, ".gitdrive") {
+			return fmt.Errorf("path segment %q is reserved", seg)
+		}
+	}
+	return nil
+}
+
+// Within reports whether p is root or one of its descendants.
+func Within(root, p string) bool {
+	return p == root || strings.HasPrefix(p, root+"/")
+}
+
+// Excluded reports whether the virtual path p, located inside the mount, is
+// hidden by one of its exclusion patterns.
+func (mt *Mount) Excluded(p string) bool {
+	rel := strings.TrimPrefix(p, mt.Path)
+	for _, re := range mt.excludeREs {
+		if re.MatchString(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// compileGlob translates a pattern anchored at the mount root. "*" stays in a
+// path segment and "**" spans any number of them. A leading "/" is optional.
+func compileGlob(g string) (*regexp.Regexp, error) {
+	if strings.Trim(g, "/") == "" || strings.ContainsAny(g, "\\\x00") {
+		return nil, fmt.Errorf("invalid exclusion %q", g)
+	}
+	if strings.ContainsAny(g, "?[]{}!") {
+		return nil, fmt.Errorf("exclusion %q: only * and ** are supported", g)
+	}
+	g = strings.TrimPrefix(g, "/")
+	var b strings.Builder
+	b.WriteString("(?s)^/")
+	for i := 0; i < len(g); {
+		switch {
+		case strings.HasPrefix(g[i:], "**/"):
+			b.WriteString("(?:.*/)?")
+			i += 3
+		case strings.HasPrefix(g[i:], "**"):
+			b.WriteString(".*")
+			i += 2
+		case g[i] == '*':
+			b.WriteString("[^/]*")
+			i++
+		default:
+			j := i
+			for j < len(g) && g[j] != '*' {
+				j++
+			}
+			b.WriteString(regexp.QuoteMeta(g[i:j]))
+			i = j
+		}
+	}
+	// Excluding a folder excludes everything below it.
+	b.WriteString("(?:/.*)?$")
+	return regexp.Compile(b.String())
+}
+
+// Root is a mount or an output seen as an exposed folder.
+type Root struct {
+	Path     string
+	Provider string
+	Index    string
+	MCP      string
+	Output   bool
+	mount    *Mount
+}
+
+// Excluded reports whether p is hidden by the exclusions of the root.
+func (r Root) Excluded(p string) bool { return r.mount != nil && r.mount.Excluded(p) }
+
+// NamesVisible reports whether file names may leave through MCP.
+func (r Root) NamesVisible() bool { return r.MCP == MCPMetadata || r.MCP == MCPExcerpts }
+
+// TextVisible reports whether raw text may leave through MCP.
+func (r Root) TextVisible() bool { return r.MCP == MCPExcerpts }
+
+// Roots lists mounts then outputs, in manifest order.
+func (m *Manifest) Roots() []Root {
+	var out []Root
+	for i := range m.Mounts {
+		mt := &m.Mounts[i]
+		out = append(out, Root{Path: mt.Path, Provider: mt.Provider, Index: mt.Index, MCP: mt.MCP, mount: mt})
+	}
+	for _, o := range m.Outputs {
+		out = append(out, Root{Path: o.Path, Provider: ProviderGit, Index: o.Index, MCP: o.MCP, Output: true})
+	}
+	return out
+}

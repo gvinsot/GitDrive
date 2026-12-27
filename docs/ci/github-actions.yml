@@ -1,0 +1,30 @@
+# À copier dans .github/workflows/ci.yml avec un compte autorisé à modifier les workflows.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t gitdrive:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name g --read-only --tmpfs /tmp --cap-drop ALL -v /data/db -v /data/repos gitdrive:ci
+          docker exec g gitdrive workspace init demo
+          for i in $(seq 20); do docker exec g gitdrive healthcheck && exit 0; sleep 1; done
+          docker logs g; exit 1
