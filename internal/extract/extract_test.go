@@ -8,7 +8,7 @@ import (
 
 func TestMarkdownSectionsAndLines(t *testing.T) {
 	src := "intro\n# Contrat\ntexte\n## Durée\ndouze mois\n```sh\n# pas un titre\n```\n# Fin\nx"
-	frags, reason := Text("a.MD", []byte(src))
+	frags, reason := Text("md", []byte(src))
 	if reason != "" {
 		t.Fatal(reason)
 	}
@@ -31,7 +31,7 @@ func TestFragmentsAreLossless(t *testing.T) {
 		"", "\n", "a\r\nb", strings.Repeat("é", 5000), strings.Repeat("ligne accentuée é\n", 900),
 		"x\n" + strings.Repeat("y", 3000) + "\nz\n",
 	} {
-		frags, _ := Text("a.txt", []byte(src))
+		frags, _ := Text("txt", []byte(src))
 		var b strings.Builder
 		pos := 0
 		for _, f := range frags {
@@ -51,10 +51,10 @@ func TestFragmentsAreLossless(t *testing.T) {
 }
 
 func TestUnreadable(t *testing.T) {
-	if _, r := Text("a.txt", []byte{0xff, 0xfe}); r != ReasonNotText {
+	if _, r := Text("txt", []byte{0xff, 0xfe}); r != ReasonNotText {
 		t.Error(r)
 	}
-	if Precheck("scan.PDF", 1) != ReasonUnsupported || Precheck("a.txt", MaxFileSize+1) != ReasonTooLarge || Precheck("a.txt", 1) != "" {
+	if Precheck("png", 1) != ReasonUnsupported || Precheck("txt", MaxFileSize+1) != ReasonTooLarge || Precheck("txt", 1) != "" {
 		t.Error("Precheck")
 	}
 }

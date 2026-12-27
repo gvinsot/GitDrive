@@ -48,7 +48,7 @@ func setup(t *testing.T) *env {
 		"Contrats/atlas.md":     "# Contrat\nIntro.\n\n## Durée\nLe contrat est renouvelé par tacite reconduction.\n\n## Prix\nCent euros.\n",
 		"Contrats/RH/paie.md":   "reconduction secrète exclue",
 		"Contrats/.env":         "reconduction du mot de passe",
-		"Contrats/sub/scan.pdf": "%PDF",
+		"Contrats/sub/scan.png": "PNG",
 		"Noms/reconduction.md":  "texte confidentiel zebre",
 		"Ventes/clients.csv":    "client,reconduction\n",
 		"Prive/journal.md":      "reconduction privée",
@@ -70,7 +70,8 @@ func setup(t *testing.T) *env {
 	if _, err := store.Approve(t.Context(), []byte(testManifest)); err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Config{DBDir: dir, ReposDir: filepath.Join(dir, "repos"), SyncInterval: time.Second,
+	srv := New(Config{DBDir: dir, ReposDir: filepath.Join(dir, "repos"), SyncInterval: time.Second, CloudInterval: time.Minute, AccessTTL: 5 * time.Minute,
+		KeyFile:        filepath.Join(dir, "secrets", "key"),
 		AllowedOrigins: []string{"https://ok.example"}, Logger: slog.New(slog.DiscardHandler)}, store)
 	t.Cleanup(func() { _ = srv.Close() })
 	e := &env{t: t, repo: repo, store: store, srv: srv, http: httptest.NewServer(srv.Handler())}

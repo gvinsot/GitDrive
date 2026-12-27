@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gvinsot/GitDrive/internal/control"
+	"github.com/gvinsot/GitDrive/internal/extract"
 	"github.com/gvinsot/GitDrive/internal/gitrepo"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 	"github.com/gvinsot/GitDrive/internal/server"
@@ -29,6 +30,10 @@ const usage = `Usage :
   gitdrive workspace init NOM         crée un espace et approuve son manifeste initial
   gitdrive workspace show NOM         compare le manifeste commité à la politique active
   gitdrive workspace approve NOM      active le manifeste du commit courant
+  gitdrive account add google|onedrive ALIAS   connecte un compte (interactif)
+  gitdrive account list
+  gitdrive account folders ALIAS [ID]          liste les sous-dossiers et leurs identifiants
+  gitdrive account remove ALIAS
   gitdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read] [-ttl 2160h]
   gitdrive token list
   gitdrive token revoke ID
@@ -36,7 +41,10 @@ const usage = `Usage :
 
 Variables : GITDRIVE_ADDR (127.0.0.1:8080), GITDRIVE_DB_DIR (data/db),
 GITDRIVE_REPOS_DIR (data/repos), GITDRIVE_SYNC_INTERVAL (5s),
-GITDRIVE_ALLOWED_ORIGINS (origines de navigateur, séparées par des virgules)
+GITDRIVE_ALLOWED_ORIGINS (origines de navigateur, séparées par des virgules),
+GITDRIVE_KEY_FILE (secrets/gitdrive.key), GITDRIVE_CLOUD_INTERVAL (2m), GITDRIVE_ACCESS_TTL (5m),
+GITDRIVE_GOOGLE_CLIENT_ID, GITDRIVE_GOOGLE_CLIENT_SECRET,
+GITDRIVE_MICROSOFT_CLIENT_ID, GITDRIVE_MICROSOFT_TENANT (common)
 `
 
 const maxManifest = 1 << 20
@@ -60,6 +68,7 @@ func env(key, def string) string {
 type app struct {
 	store           *control.Store
 	dbDir, reposDir string
+	keyFile         string
 	out             io.Writer
 }
 
@@ -75,7 +84,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case args[0] == "healthcheck":
 		return healthcheck(ctx)
 	}
-	a := &app{dbDir: env("GITDRIVE_DB_DIR", "data/db"), reposDir: env("GITDRIVE_REPOS_DIR", "data/repos"), out: out}
+	a := &app{dbDir: env("GITDRIVE_DB_DIR", "data/db"), reposDir: env("GITDRIVE_REPOS_DIR", "data/repos"),
+		keyFile: env("GITDRIVE_KEY_FILE", "secrets/gitdrive.key"), out: out}
 	for _, d := range []string{a.dbDir, a.reposDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -90,6 +100,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch {
 	case command == "serve":
 		return a.serve(ctx)
+	case command == "account add" && len(args) == 4:
+		return a.accountAdd(ctx, args[2], args[3], os.Stdin)
+	case command == "account list" && len(args) == 2:
+		return a.accountList(ctx)
+	case command == "account folders" && (len(args) == 3 || len(args) == 4):
+		return a.accountFolders(ctx, args[2], append(args, "root")[3])
+	case command == "account remove" && len(args) == 3:
+		return a.store.RemoveAccount(ctx, args[2])
 	case command == "token create":
 		return a.tokenCreate(ctx, args[2:])
 	case command == "token list" && len(args) == 2:
@@ -118,6 +136,17 @@ func (a *app) serve(ctx context.Context) error {
 	if err != nil || interval < time.Second {
 		return errors.New("GITDRIVE_SYNC_INTERVAL doit être une durée d'au moins 1s")
 	}
+	poll, err := time.ParseDuration(env("GITDRIVE_CLOUD_INTERVAL", "2m"))
+	if err != nil || poll < 10*time.Second {
+		return errors.New("GITDRIVE_CLOUD_INTERVAL doit être une durée d'au moins 10s")
+	}
+	ttl, err := time.ParseDuration(env("GITDRIVE_ACCESS_TTL", "5m"))
+	if err != nil || ttl <= poll {
+		return errors.New("GITDRIVE_ACCESS_TTL doit être une durée supérieure à GITDRIVE_CLOUD_INTERVAL")
+	}
+	if !extract.HasPDF() {
+		log.Warn("pdftotext is not installed: PDF files will have no text")
+	}
 	var origins []string
 	for o := range strings.SplitSeq(os.Getenv("GITDRIVE_ALLOWED_ORIGINS"), ",") {
 		if o = strings.TrimSpace(o); o != "" {
@@ -125,7 +154,7 @@ func (a *app) serve(ctx context.Context) error {
 		}
 	}
 	srv := server.New(server.Config{DBDir: a.dbDir, ReposDir: a.reposDir, AllowedOrigins: origins,
-		SyncInterval: interval, Logger: log}, a.store)
+		SyncInterval: interval, CloudInterval: poll, AccessTTL: ttl, KeyFile: a.keyFile, Logger: log}, a.store)
 	defer srv.Close()
 
 	ln, err := net.Listen("tcp", env("GITDRIVE_ADDR", "127.0.0.1:8080"))
@@ -231,8 +260,8 @@ func (a *app) committed(ctx context.Context, name string) (raw []byte, m *manife
 func (a *app) printPolicy(m *manifest.Manifest) {
 	for _, r := range m.Roots() {
 		note := ""
-		if r.Provider != manifest.ProviderGit {
-			note = "  (connecteur pas encore disponible)"
+		if r.Remote() {
+			note = fmt.Sprintf("  (compte %s, dossier %s)", r.Mount().Account, r.Mount().FolderID)
 		}
 		fmt.Fprintf(a.out, "  %-30s %-13s index=%-9s mcp=%s%s\n", r.Path, r.Provider, r.Index, r.MCP, note)
 	}

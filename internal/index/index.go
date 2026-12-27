@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gvinsot/GitDrive/internal/control"
@@ -25,9 +26,10 @@ const (
 	StatusIndexed     = "indexed"     // Text is searchable.
 	StatusMetadata    = "metadata"    // Text is not indexed, by policy.
 	StatusUnavailable = "unavailable" // Text could not be extracted.
+	StatusPending     = "pending"     // Text of a cloud file is not read yet.
 )
 
-const schemaVersion = "1"
+const schemaVersion = "2"
 
 // Fragment 0 of each document carries only its title, the others only text.
 const schema = `
@@ -37,16 +39,25 @@ CREATE TABLE IF NOT EXISTS folders (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS folders_parent ON folders (parent);
 CREATE TABLE IF NOT EXISTS documents (
-  id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, parent TEXT NOT NULL, root TEXT NOT NULL,
+  id TEXT PRIMARY KEY, path TEXT NOT NULL, parent TEXT NOT NULL, root TEXT NOT NULL,
   name TEXT NOT NULL, extension TEXT NOT NULL, version TEXT NOT NULL, size INTEGER NOT NULL,
   modified TEXT NOT NULL, indexed_at TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL,
-  chars INTEGER NOT NULL
+  chars INTEGER NOT NULL, remote_id TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS documents_parent ON documents (parent);
+CREATE INDEX IF NOT EXISTS documents_root ON documents (root, status);
+CREATE TABLE IF NOT EXISTS sources (
+  root TEXT PRIMARY KEY, spec TEXT NOT NULL, cursor TEXT NOT NULL, verified INTEGER NOT NULL,
+  reconciled INTEGER NOT NULL, failing_since INTEGER NOT NULL, error TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS remote_items (
+  root TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (root, id)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS fragments (
   id INTEGER PRIMARY KEY, doc_id TEXT NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
   seq INTEGER NOT NULL, pos INTEGER NOT NULL, len INTEGER NOT NULL,
-  line_start INTEGER NOT NULL, line_end INTEGER NOT NULL, section TEXT NOT NULL,
+  line_start INTEGER NOT NULL, line_end INTEGER NOT NULL, page INTEGER NOT NULL, section TEXT NOT NULL,
   title TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (doc_id, seq)
 ) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5 (
@@ -79,11 +90,43 @@ func Open(file, workspace string) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if err := prepare(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open %s: %w", file, err)
 	}
 	return &Index{db: db, workspace: workspace}, nil
+}
+
+// prepare creates the schema. An index only holds derived data, so one having
+// another schema is emptied and rebuilt.
+func prepare(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var tables int
+	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name = 'meta'`).Scan(&tables); err != nil {
+		return err
+	}
+	if tables > 0 {
+		var previous string
+		err := tx.QueryRow(`SELECT value FROM meta WHERE key = 'engine'`).Scan(&previous)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if !strings.HasPrefix(previous, schemaVersion+"/") {
+			for _, t := range []string{"fts", "fragments", "documents", "folders", "sources", "remote_items", "meta"} {
+				if _, err := tx.Exec(`DROP TABLE IF EXISTS ` + t); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if _, err := tx.Exec(schema); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Close closes the database.
@@ -124,7 +167,15 @@ func ReadState(ctx context.Context, tx *sql.Tx) (State, error) {
 	return st, rows.Err()
 }
 
-func engine() string { return schemaVersion + "/" + extract.ParserVersion }
+// engine identifies what produced the index. Installing the PDF extractor
+// changes it, so that documents skipped until then are read.
+var engine = sync.OnceValue(func() string {
+	v := schemaVersion + "/" + extract.ParserVersion
+	if extract.HasPDF() {
+		v += "+pdf"
+	}
+	return v
+})
 
 // sensitive reports whether a repository file must never be indexed, whatever
 // the manifest says.
@@ -188,11 +239,18 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 		return false, err
 	}
 	if previous != engine() {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM documents`); err != nil {
-			return false, err
+		for _, t := range []string{"documents", "sources", "remote_items"} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
+				return false, err
+			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM folders`); err != nil {
+	// A cloud root whose definition changed is read again from scratch: a new
+	// exclusion must hide what was indexed before it.
+	if err := pruneSources(ctx, tx, policy); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM folders WHERE root NOT IN (SELECT root FROM sources)`); err != nil {
 		return false, err
 	}
 	known, err := knownVersions(ctx, tx)
@@ -240,13 +298,22 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 	}
 	for k, v := range map[string]string{
 		"commit": commit, "manifest": policy.Hash(), "engine": engine(), "synced_at": now,
-		"generation": strconv.FormatInt(st.Generation+1, 10),
 	} {
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, k, v); err != nil {
 			return false, err
 		}
 	}
+	if err := bump(ctx, tx); err != nil {
+		return false, err
+	}
 	return true, tx.Commit()
+}
+
+// bump starts a new generation, which expires the cursors given to clients.
+func bump(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('generation', '1')
+ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`)
+	return err
 }
 
 func rootOf(roots []manifest.Root, p string) (manifest.Root, bool) {
@@ -259,7 +326,7 @@ func rootOf(roots []manifest.Root, p string) (manifest.Root, bool) {
 }
 
 func knownVersions(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, version, status FROM documents`)
+	rows, err := tx.QueryContext(ctx, `SELECT id, version, status FROM documents WHERE remote_id = ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -307,12 +374,14 @@ func (x *Index) replace(ctx context.Context, tx *sql.Tx, blobs *gitrepo.BlobRead
 	var frags []extract.Fragment
 	if root.Index == manifest.IndexFulltext {
 		status = StatusIndexed
-		if reason = extract.Precheck(name, f.Size); reason == "" {
+		if reason = extract.Precheck(extract.Ext(name), f.Size); reason == "" {
 			data, err := blobs.Read(f.Blob)
 			if err != nil {
 				return err
 			}
-			frags, reason = extract.Text(name, data)
+			if frags, reason, err = extract.Document(ctx, extract.Ext(name), data); err != nil {
+				return err
+			}
 		}
 		if reason != "" {
 			status = StatusUnavailable
@@ -331,13 +400,27 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, p, path.Dir(p), root.Path, 
 		f.Blob, f.Size, modified, now, status, reason, chars); err != nil {
 		return err
 	}
-	const insert = `INSERT INTO fragments (doc_id, seq, pos, len, line_start, line_end, section, title, text)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	if _, err := tx.ExecContext(ctx, insert, id, 0, 0, 0, 0, 0, "", name, ""); err != nil {
+	if err := setTitle(ctx, tx, id, name); err != nil {
 		return err
 	}
+	return addFragments(ctx, tx, id, frags)
+}
+
+const insertFragment = `INSERT INTO fragments (doc_id, seq, pos, len, line_start, line_end, page, section, title, text)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+func setTitle(ctx context.Context, tx *sql.Tx, id, name string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fragments WHERE doc_id = ? AND seq = 0`, id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, insertFragment, id, 0, 0, 0, 0, 0, 0, "", name, "")
+	return err
+}
+
+func addFragments(ctx context.Context, tx *sql.Tx, id string, frags []extract.Fragment) error {
 	for i, fr := range frags {
-		if _, err := tx.ExecContext(ctx, insert, id, i+1, fr.Pos, fr.Len, fr.LineStart, fr.LineEnd, fr.Section, "", fr.Text); err != nil {
+		if _, err := tx.ExecContext(ctx, insertFragment, id, i+1, fr.Pos, fr.Len, fr.LineStart, fr.LineEnd,
+			fr.Page, fr.Section, "", fr.Text); err != nil {
 			return err
 		}
 	}

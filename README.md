@@ -5,16 +5,17 @@ Google Drive, OneDrive et Git : les assistants lisent les dossiers que vous choi
 approuvés sont conservés dans Git.
 
 - [Spécifications](docs/SPECIFICATIONS.md)
+- [Connecter Google Drive et OneDrive](docs/CONNECTEURS.md)
 - [Plan et avancement](docs/PLAN.md)
 
-> **État : prototype (lot 1).** Seuls les fichiers des dépôts Git locaux sont servis, en lecture.
-> Les connecteurs Google Drive et OneDrive, la console web, les lots et les brouillons ne sont pas
-> encore développés.
+> **État : prototype (lot 2).** Les dossiers Google Drive et OneDrive choisis et les dépôts Git locaux sont
+> servis en lecture. Les connecteurs n'ont encore été essayés que contre des serveurs simulés.
+> La console web, les lots et les brouillons ne sont pas encore développés.
 
 ## Démarrer
 
 ```sh
-mkdir -p data/db data/repos            # à créer avant Docker, sinon ils appartiennent à root
+mkdir -p data/db data/repos secrets    # à créer avant Docker, sinon ils appartiennent à root
 export GITDRIVE_UID=$(id -u) GITDRIVE_GID=$(id -g)
 docker compose up -d --build
 docker compose exec gitdrive gitdrive workspace init atlas
@@ -29,6 +30,8 @@ docker compose exec gitdrive gitdrive workspace init atlas
 docker compose exec gitdrive gitdrive workspace approve atlas
 docker compose exec gitdrive gitdrive token create -workspace atlas -name claude-code
 ```
+
+Pour ajouter un dossier Google Drive ou OneDrive, suivre [CONNECTEURS.md](docs/CONNECTEURS.md).
 
 Un manifeste commité n'accorde aucun droit tant qu'il n'est pas approuvé. `gitdrive workspace show atlas`
 affiche l'écart. `gitdrive token revoke ID` prend effet à la requête suivante.
@@ -74,11 +77,16 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `GITDRIVE_DB_DIR` | `data/db` | Jetons (empreintes), politiques et index : **données sensibles** |
 | `GITDRIVE_REPOS_DIR` | `data/repos` | Un dépôt Git par espace |
 | `GITDRIVE_SYNC_INTERVAL` | `5s` | Fréquence de détection des commits |
+| `GITDRIVE_KEY_FILE` | `secrets/gitdrive.key` | Clé de chiffrement des comptes, à sauvegarder hors de `data` |
+| `GITDRIVE_CLOUD_INTERVAL` | `2m` | Fréquence de détection des changements sur les drives |
+| `GITDRIVE_ACCESS_TTL` | `5m` | Durée pendant laquelle un accès vérifié reste valable |
+| `GITDRIVE_GOOGLE_CLIENT_ID`, `_SECRET` | vide | Client OAuth Google |
+| `GITDRIVE_MICROSOFT_CLIENT_ID`, `_TENANT` | vide, `common` | Application Microsoft Entra |
 | `GITDRIVE_ALLOWED_ORIGINS` | vide | Origines de navigateur admises sur `/mcp` |
 
 ## Développer
 
-Go 1.27 et Git suffisent, sans CGO.
+Go 1.27 et Git suffisent, sans CGO. `pdftotext` (Poppler) est nécessaire pour lire les PDF.
 
 ```sh
 go vet ./... && go test ./...

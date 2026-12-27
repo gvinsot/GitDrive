@@ -41,13 +41,20 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 
 ### Lot 2 — Google Drive et OneDrive
 
-- [ ] Interface de connecteur commune : inventaire, changements, lecture, contrôle d'accès
-- [ ] Secrets chiffrés avec une clé hors volume de données
-- [ ] Google : OAuth, `changes.list`, exports bornés à 10 Mo
-- [ ] Microsoft Graph : OAuth, `delta` sur la racine, arbre reconstruit par identifiants, `410 Gone`
-- [ ] Extraction PDF, DOCX, XLSX et formats Google, sans ordre de priorité, en processus limité
-- [ ] Identifiant distant, version et curseur conservés par document, en vue de la V2
-- [ ] Expiration de la vérification d'accès à 5 minutes, purge des dérivés
+**2a. Connecteurs (code terminé, vérifié contre des serveurs simulés)**
+
+- [x] Interface de connecteur commune : inventaire, changements, lecture, contrôle d'accès
+- [x] Secrets chiffrés avec une clé hors volume de données
+- [x] Google : OAuth, `changes.list`, exports bornés à 10 Mo
+- [x] Microsoft Graph : OAuth, `delta` sur la racine, arbre reconstruit par identifiants, `410 Gone`
+- [x] Extraction PDF (processus limité), DOCX, XLSX et formats Google
+- [x] Identifiant distant, version et curseur conservés, en vue de la V2
+- [x] Expiration de la vérification d'accès à 5 minutes, purge des dérivés
+- [x] Commandes `account add`, `list`, `folders`, `remove` et [procédure](CONNECTEURS.md)
+- [ ] Essai avec de vrais comptes Google et Microsoft
+
+**2b. Console**
+
 - [ ] Console web : comptes, sélection des dossiers, explorateur, simulation d'une connexion
 
 *Sortie : A01, A03, A04, A05, A08 (lecture), A10. Nécessite des identifiants OAuth et quatre comptes de test.*
@@ -86,6 +93,15 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 - [ ] Autorisations OAuth d'écriture séparées, activation par dossier
 - [ ] Simulation, journal, restauration, puis écriture vers Google Drive et OneDrive
 
+## Limites connues du lot 2a
+
+- Aucun appel aux vraies API n'a été fait. Les écarts entre elles et leur documentation restent à découvrir.
+- Un accès perdu sur un seul fichier partagé est détecté par le flux de changements ou, au plus tard, à la relecture complète, toutes les six heures. La vérification toutes les deux minutes porte sur le compte et sur le dossier monté.
+- La première lecture d'un dossier n'est visible qu'une fois tous ses sous-dossiers parcourus. Une interruption pendant ce parcours le recommence. La lecture des textes, elle, reprend où elle en était.
+- DOCX et XLSX sont lus dans le processus du serveur, avec une limite de décompression mais pas de mémoire séparée. En-têtes, notes et commentaires sont ignorés.
+- Les exclusions distinguent majuscules et minuscules, y compris sur OneDrive.
+- Drives partagés Google, raccourcis, dossiers partagés ajoutés à OneDrive et OCR ne sont pas pris en charge.
+
 ## Limites connues du lot 1a
 
 - La recherche exige tous les termes dans un même passage d'environ 1 500 caractères, sans racinisation.
@@ -101,5 +117,5 @@ Les réponses du propriétaire sont en [annexe B](SPECIFICATIONS.md#annexe-b--d�
 
 ## Éléments nécessaires au lot 2
 
-- Un client OAuth Google et une application Microsoft Entra, créés par le propriétaire.
+- Un client OAuth Google et une application Microsoft Entra, créés par le propriétaire selon [CONNECTEURS.md](CONNECTEURS.md).
 - Des comptes de test personnels et professionnels, contenant des documents fictifs.

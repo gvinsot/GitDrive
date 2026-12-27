@@ -15,6 +15,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l .)"
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: go vet ./...
       - run: go test -race ./...
   image:
@@ -24,7 +25,8 @@ jobs:
       - run: docker build -t gitdrive:ci .
       - name: Smoke test
         run: |
-          docker run -d --name g --read-only --tmpfs /tmp --cap-drop ALL -v /data/db -v /data/repos gitdrive:ci
+          docker run -d --name g --read-only --tmpfs /tmp --cap-drop ALL -v /data/db -v /data/repos -v /secrets gitdrive:ci
           docker exec g gitdrive workspace init demo
+          docker exec g sh -c "command -v pdftotext"
           for i in $(seq 20); do docker exec g gitdrive healthcheck && exit 0; sleep 1; done
           docker logs g; exit 1

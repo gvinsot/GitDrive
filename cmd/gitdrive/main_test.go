@@ -13,7 +13,7 @@ import (
 // The commands run with the default, relative data directories.
 func TestAdministration(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, k := range []string{"GITDRIVE_DB_DIR", "GITDRIVE_REPOS_DIR"} {
+	for _, k := range []string{"GITDRIVE_DB_DIR", "GITDRIVE_REPOS_DIR", "GITDRIVE_KEY_FILE", "GITDRIVE_GOOGLE_CLIENT_ID", "GITDRIVE_MICROSOFT_CLIENT_ID"} {
 		t.Setenv(k, "")
 	}
 	cli := func(args ...string) (string, error) {
@@ -59,6 +59,8 @@ func TestAdministration(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"workspace", "init", "atlas"}, {"workspace", "init", "../x"}, {"token", "revoke", "conn_x"},
+		{"account", "add", "google", "perso"}, {"account", "add", "dropbox", "perso"},
+		{"account", "folders", "perso"}, {"account", "remove", "perso"},
 		{"token", "create", "-workspace", "autre", "-name", "x"},
 		{"token", "create", "-workspace", "atlas", "-name", "x", "-scopes", "admin"}, {"nope"},
 	} {

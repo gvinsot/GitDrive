@@ -46,6 +46,11 @@ var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // so the accepted alphabet is deliberately narrow.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
 
+var aliasRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+// ValidAlias reports whether s may name a cloud account.
+func ValidAlias(s string) bool { return aliasRE.MatchString(s) }
+
 // Manifest is the content of .gitdrive.yaml.
 type Manifest struct {
 	Version   int      `yaml:"version"`
@@ -155,6 +160,9 @@ func (mt *Mount) validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown provider %q", mt.Provider)
+	}
+	if mt.Provider != ProviderGit && !ValidAlias(mt.Account) {
+		return fmt.Errorf("invalid account alias %q", mt.Account)
 	}
 	if err := validateModes(&mt.Index, &mt.MCP); err != nil {
 		return err
@@ -296,6 +304,12 @@ type Root struct {
 
 // Excluded reports whether p is hidden by the exclusions of the root.
 func (r Root) Excluded(p string) bool { return r.mount != nil && r.mount.Excluded(p) }
+
+// Mount returns the mount behind the root, nil for an output.
+func (r Root) Mount() *Mount { return r.mount }
+
+// Remote reports whether the files come from a cloud account.
+func (r Root) Remote() bool { return r.Provider != ProviderGit }
 
 // NamesVisible reports whether file names may leave through MCP.
 func (r Root) NamesVisible() bool { return r.MCP == MCPMetadata || r.MCP == MCPExcerpts }

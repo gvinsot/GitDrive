@@ -70,15 +70,18 @@ type Service struct {
 	control   *control.Store
 	indexes   func(workspace string) *index.Index
 	cursorKey []byte
+	accessTTL time.Duration
 	now       func() time.Time
 }
 
 // New creates a Service. indexes returns nil for a workspace not yet loaded.
-func New(c *control.Store, indexes func(string) *index.Index) *Service {
+// Cloud files are only served for accessTTL after their provider last
+// confirmed the access.
+func New(c *control.Store, indexes func(string) *index.Index, accessTTL time.Duration) *Service {
 	// The key is per process: a restart merely expires pending cursors.
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	return &Service{control: c, indexes: indexes, cursorKey: key, now: time.Now}
+	return &Service{control: c, indexes: indexes, cursorKey: key, accessTTL: accessTTL, now: time.Now}
 }
 
 // Filters restricts files on their metadata.
@@ -94,10 +97,12 @@ type Warning struct {
 	Message string `json:"message"`
 }
 
-// Locator is a position in a document. Lines are numbered from 1.
+// Locator is a position in a document. Lines are numbered from 1. They are the
+// paragraphs of a DOCX, and the non-empty rows of an XLSX.
 type Locator struct {
 	LineStart int    `json:"line_start,omitempty" jsonschema:"première ligne, à partir de 1"`
 	LineEnd   int    `json:"line_end,omitempty" jsonschema:"dernière ligne incluse"`
+	Page      int    `json:"page,omitempty" jsonschema:"page d'un PDF, à partir de 1"`
 	Section   string `json:"section,omitempty" jsonschema:"titre complet tel que renvoyé par search"`
 }
 
@@ -108,6 +113,9 @@ type session struct {
 	conn   *control.Connection
 	policy *manifest.Manifest
 	roots  map[string]manifest.Root
+	// blocked gives the reason why a cloud root cannot be served now.
+	blocked  map[string]string
+	verified map[string]time.Time
 }
 
 func (s *Service) begin(ctx context.Context, conn *control.Connection) (*session, error) {
@@ -137,16 +145,49 @@ func (s *Service) begin(ctx context.Context, conn *control.Connection) (*session
 		_ = tx.Rollback()
 		return nil, notReady
 	}
-	ss := &session{tx: tx, state: st, conn: conn, policy: policy, roots: map[string]manifest.Root{}}
+	ss := &session{tx: tx, state: st, conn: conn, policy: policy, roots: map[string]manifest.Root{},
+		blocked: map[string]string{}, verified: map[string]time.Time{}}
+	sources, err := index.Sources(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
 	for _, r := range policy.Roots() {
 		if r.MCP != manifest.MCPOff {
 			ss.roots[r.Path] = r
+		}
+		if !r.Remote() || !r.NamesVisible() {
+			continue
+		}
+		src, polled := sources[r.Path]
+		ss.verified[r.Path] = src.Verified
+		switch {
+		case !polled:
+			ss.blocked[r.Path] = "FIRST_READ_IN_PROGRESS"
+		case s.now().Sub(src.Verified) <= s.accessTTL:
+		case src.Error != "":
+			ss.blocked[r.Path] = src.Error
+		default:
+			ss.blocked[r.Path] = "ACCESS_NOT_VERIFIED"
 		}
 	}
 	return ss, nil
 }
 
 func (ss *session) close() { _ = ss.tx.Rollback() }
+
+// available fails if the files of a root cannot be served at the moment.
+func (ss *session) available(r manifest.Root) error {
+	reason, ok := ss.blocked[r.Path]
+	if !ok {
+		return nil
+	}
+	e := fail(CodeSourceUnavailable, "la source de ce dossier n’est pas disponible (%s)", reason)
+	if reason != index.SourceNotConnected && reason != index.SourceRevoked && reason != index.SourceGone {
+		e.Retryable, e.RetryAfter = true, 60
+	}
+	return e
+}
 
 // textAllowed combines the mode of the root and the scopes of the connection.
 func (ss *session) textAllowed(r manifest.Root) bool {
@@ -280,8 +321,11 @@ type RootInfo struct {
 	Index       string `json:"index"`
 	MCP         string `json:"mcp"`
 	Output      bool   `json:"output"`
-	Status      string `json:"status" jsonschema:"ready, not_connected ou not_indexed"`
+	Status      string `json:"status" jsonschema:"ready, indexing (contenu partiel), unavailable ou not_indexed"`
+	Reason      string `json:"reason,omitempty"`
+	VerifiedAt  string `json:"access_verified_at,omitempty" jsonschema:"dernière confirmation de l'accès par Google ou Microsoft"`
 	Documents   *int   `json:"documents,omitempty"`
+	Pending     *int   `json:"documents_pending,omitempty"`
 	Unavailable *int   `json:"documents_without_text,omitempty"`
 }
 
@@ -316,7 +360,7 @@ func (s *Service) Describe(ctx context.Context, conn *control.Connection) (*Work
 	out := &Workspace{
 		Workspace: conn.Workspace, Commit: ss.state.Commit, Generation: ss.state.Generation,
 		IndexedAt: ss.state.SyncedAt.Format(time.RFC3339), Scopes: conn.Scopes, Roots: []RootInfo{},
-		TextFormats: "texte UTF-8 (Markdown, texte brut, code, CSV, JSON…) jusqu’à 10 Mio",
+		TextFormats: "texte UTF-8 (Markdown, code, CSV, JSON…) jusqu’à 10 Mio ; PDF avec couche texte, DOCX et XLSX jusqu’à 50 Mio ; Google Docs, Sheets et Slides jusqu’à 10 Mio",
 		Limits:      Limits{DefaultItems, MaxItems, MaxChars, MaxResponseBytes},
 		Warnings:    []Warning{},
 	}
@@ -328,43 +372,59 @@ func (s *Service) Describe(ctx context.Context, conn *control.Connection) (*Work
 		if err := ss.tx.QueryRowContext(ctx, `SELECT id FROM folders WHERE path = ?`, r.Path).Scan(&info.ID); err != nil {
 			return nil, err
 		}
+		if v := ss.verified[r.Path]; !v.IsZero() {
+			info.VerifiedAt = v.UTC().Format(time.RFC3339)
+		}
 		switch {
-		case r.Provider != manifest.ProviderGit:
-			info.Status = "not_connected"
 		case !r.NamesVisible():
 			info.Status = "not_indexed"
+		case ss.blocked[r.Path] != "":
+			info.Status, info.Reason = "unavailable", ss.blocked[r.Path]
 		default:
-			var n, missing int
-			if err := ss.tx.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'unavailable')
-FROM documents WHERE root = ?`, r.Path).Scan(&n, &missing); err != nil {
+			var n, pending, missing int
+			if err := ss.tx.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'pending'),
+count(*) FILTER (WHERE status = 'unavailable') FROM documents WHERE root = ?`, r.Path).Scan(&n, &pending, &missing); err != nil {
 				return nil, err
 			}
-			info.Documents, info.Unavailable = &n, &missing
+			info.Documents, info.Pending, info.Unavailable = &n, &pending, &missing
+			if pending > 0 {
+				info.Status = "indexing"
+			}
 		}
 		out.Roots = append(out.Roots, info)
 	}
-	out.Warnings = append(out.Warnings, ss.gaps(nil)...)
+	if out.Warnings, err = ss.gaps(ctx, nil); err != nil {
+		return nil, err
+	}
 	if !fits(out) {
 		return nil, fail(CodeInternal, "description de l’espace trop volumineuse")
 	}
 	return out, nil
 }
 
-// gaps lists the exposed roots that searches cannot cover.
-func (ss *session) gaps(selected map[string]bool) []Warning {
+// gaps lists what searches cannot cover in the exposed roots.
+func (ss *session) gaps(ctx context.Context, selected map[string]bool) ([]Warning, error) {
 	out := []Warning{}
 	for _, r := range ss.policy.Roots() {
 		if _, ok := ss.roots[r.Path]; !ok || selected != nil && !selected[r.Path] {
 			continue
 		}
 		switch {
-		case r.Provider != manifest.ProviderGit:
-			out = append(out, Warning{CodeSourceUnavailable, r.Path + " : source non connectée, contenu non couvert"})
 		case !r.NamesVisible():
 			out = append(out, Warning{CodePolicyDenied, r.Path + " : seuls des agrégats sont autorisés, contenu non couvert"})
+		case ss.blocked[r.Path] != "":
+			out = append(out, Warning{CodeSourceUnavailable, r.Path + " : source indisponible, contenu non couvert (" + ss.blocked[r.Path] + ")"})
+		case r.Remote() && ss.textAllowed(r):
+			var n int
+			if err := ss.tx.QueryRowContext(ctx, `SELECT count(*) FROM documents WHERE root = ? AND status = 'pending'`, r.Path).Scan(&n); err != nil {
+				return nil, err
+			}
+			if n > 0 {
+				out = append(out, Warning{CodeIndexIncomplete, fmt.Sprintf("%s : texte de %d documents pas encore lu", r.Path, n)})
+			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // ListRequest is the input of list_files.
@@ -384,7 +444,7 @@ type Entry struct {
 	Version    string `json:"version,omitempty"`
 	Size       *int64 `json:"size,omitempty"`
 	ModifiedAt string `json:"modified_at,omitempty"`
-	TextStatus string `json:"text_status,omitempty" jsonschema:"indexed, metadata ou unavailable"`
+	TextStatus string `json:"text_status,omitempty" jsonschema:"indexed, metadata, pending ou unavailable"`
 	Reason     string `json:"reason,omitempty"`
 }
 
@@ -417,8 +477,8 @@ func (s *Service) List(ctx context.Context, conn *control.Connection, req ListRe
 	if !root.NamesVisible() {
 		return nil, fail(CodePolicyDenied, "ce dossier n’autorise que des agrégats")
 	}
-	if root.Provider != manifest.ProviderGit {
-		return nil, fail(CodeSourceUnavailable, "la source de ce dossier n’est pas connectée")
+	if err := ss.available(root); err != nil {
+		return nil, err
 	}
 	fp := ss.fingerprint("list_files", []any{req.FolderID, req.Filters})
 	off, err := s.offset(ss, fp, req.Cursor)
@@ -445,7 +505,10 @@ ORDER BY k, name, id LIMIT ? OFFSET ?`, append(args, limit+1, off)...)
 			return nil, err
 		}
 		if e.Kind = "folder"; kind == 1 {
-			e.Kind, e.Size = "file", &size
+			e.Kind = "file"
+			if size >= 0 {
+				e.Size = &size
+			}
 		}
 		e.Name = path.Base(e.Name)
 		out.Entries = append(out.Entries, e)
@@ -561,6 +624,8 @@ func (s *Service) Search(ctx context.Context, conn *control.Connection, req Sear
 	rights := []string{"0"}
 	for p, r := range ss.roots {
 		switch {
+		case ss.blocked[p] != "":
+			continue
 		case ss.textAllowed(r):
 			rights = append(rights, "d.root = ?")
 		case r.NamesVisible():
@@ -590,8 +655,8 @@ func (s *Service) Search(ctx context.Context, conn *control.Connection, req Sear
 	args = append(append(args, condArgs...), limit+1, off)
 	rows, err := ss.tx.QueryContext(ctx, `
 WITH hits AS MATERIALIZED (SELECT rowid AS id, bm25(fts, 4.0, 1.0) AS score FROM fts WHERE fts MATCH ?)
-SELECT f.id, f.seq, f.line_start, f.line_end, f.section, min(h.score) AS best,
-  d.id, d.name, d.path, d.version, d.modified
+SELECT f.id, f.seq, f.line_start, f.line_end, f.page, f.section, min(h.score) AS best,
+  d.id, d.name, d.path, d.version, d.modified, d.url
 FROM hits h JOIN fragments f ON f.id = h.id JOIN documents d ON d.id = f.doc_id
 WHERE (`+strings.Join(rights, " OR ")+`)`+scope+cond+`
 GROUP BY d.id ORDER BY best, d.id LIMIT ? OFFSET ?`, args...)
@@ -599,7 +664,10 @@ GROUP BY d.id ORDER BY best, d.id LIMIT ? OFFSET ?`, args...)
 		return nil, err
 	}
 	defer rows.Close()
-	out := &SearchResult{Results: []Hit{}, IndexedAt: ss.state.SyncedAt.Format(time.RFC3339), Warnings: ss.gaps(selected)}
+	out := &SearchResult{Results: []Hit{}, IndexedAt: ss.state.SyncedAt.Format(time.RFC3339)}
+	if out.Warnings, err = ss.gaps(ctx, selected); err != nil {
+		return nil, err
+	}
 	var rowids []int64
 	for rows.Next() {
 		var h Hit
@@ -607,14 +675,16 @@ GROUP BY d.id ORDER BY best, d.id LIMIT ? OFFSET ?`, args...)
 		var rowid int64
 		var seq int
 		var score float64
-		if err := rows.Scan(&rowid, &seq, &loc.LineStart, &loc.LineEnd, &loc.Section, &score,
-			&h.ID, &h.Title, &h.Path, &h.Version, &h.ModifiedAt); err != nil {
+		if err := rows.Scan(&rowid, &seq, &loc.LineStart, &loc.LineEnd, &loc.Page, &loc.Section, &score,
+			&h.ID, &h.Title, &h.Path, &h.Version, &h.ModifiedAt, &h.URL); err != nil {
 			return nil, err
 		}
 		if h.Match = "name"; seq > 0 {
 			h.Match, h.Locator = "text", &loc
 		}
-		h.URL = documentURL(conn.Workspace, h.Path, h.Version)
+		if h.URL == "" {
+			h.URL = documentURL(conn.Workspace, h.Path, h.Version)
+		}
 		out.Results = append(out.Results, h)
 		rowids = append(rowids, rowid)
 	}
@@ -651,7 +721,7 @@ GROUP BY d.id ORDER BY best, d.id LIMIT ? OFFSET ?`, args...)
 	}
 }
 
-// documentURL identifies a local version. Git documents have no web page yet.
+// documentURL identifies a document without web page, such as a Git file.
 func documentURL(workspace, p, version string) string {
 	return (&url.URL{Scheme: "gitdrive", Host: workspace, Path: p, RawQuery: "version=" + version}).String()
 }
@@ -660,7 +730,7 @@ func documentURL(workspace, p, version string) string {
 type FetchRequest struct {
 	ID       string   `json:"id" jsonschema:"identifiant de document"`
 	Version  string   `json:"version,omitempty" jsonschema:"version attendue ; échoue si elle n'est plus disponible"`
-	Locator  *Locator `json:"locator,omitempty" jsonschema:"section ou plage de lignes ; document entier par défaut"`
+	Locator  *Locator `json:"locator,omitempty" jsonschema:"section, page ou plage de lignes ; document entier par défaut"`
 	Cursor   string   `json:"cursor,omitempty"`
 	MaxChars int      `json:"max_chars,omitempty" jsonschema:"12000 au maximum et par défaut"`
 }
@@ -692,8 +762,8 @@ func (s *Service) Fetch(ctx context.Context, conn *control.Connection, req Fetch
 	out := &Document{ID: req.ID}
 	var p, root, status, reason string
 	var chars int
-	err = ss.tx.QueryRowContext(ctx, `SELECT name, path, root, version, indexed_at, status, reason, chars
-FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, &out.IndexedAt, &status, &reason, &chars)
+	err = ss.tx.QueryRowContext(ctx, `SELECT name, path, root, version, indexed_at, status, reason, chars, url
+FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, &out.IndexedAt, &status, &reason, &chars, &out.URL)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -704,13 +774,21 @@ FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, 
 	if !ss.textAllowed(r) {
 		return nil, fail(CodePolicyDenied, "lecture interdite sur ce dossier ; list_files et search sur les noms restent permis")
 	}
+	if err := ss.available(r); err != nil {
+		return nil, err
+	}
 	if req.Version != "" && req.Version != out.Version {
 		return nil, fail(CodeVersionUnavailable, "la version demandée n’est plus indexée")
+	}
+	if status == index.StatusPending {
+		return nil, &Error{Code: CodeIndexIncomplete, Message: "texte pas encore lu, réessayer", Retryable: true, RetryAfter: 60}
 	}
 	if status != index.StatusIndexed {
 		return nil, fail(CodeSourceUnavailable, "aucun texte disponible pour ce document (%s)", reason)
 	}
-	out.URL = documentURL(conn.Workspace, p, out.Version)
+	if out.URL == "" {
+		out.URL = documentURL(conn.Workspace, p, out.Version)
+	}
 
 	start, end, err := ss.locate(ctx, req.ID, req.Locator, chars)
 	if err != nil {
@@ -728,7 +806,7 @@ FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, 
 	}
 	for {
 		out.Text = string(text)
-		out.Locator = Locator{LineStart: first.line, LineEnd: first.line, Section: first.section}
+		out.Locator = Locator{LineStart: first.line, LineEnd: first.line, Page: first.page, Section: first.section}
 		out.Locator.LineEnd += strings.Count(strings.TrimSuffix(out.Text, "\n"), "\n")
 		out.NextCursor = nil
 		if next := start + len(text); next < end {
@@ -746,13 +824,13 @@ FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, 
 }
 
 type position struct {
-	line    int
-	section string
+	line, page int
+	section    string
 }
 
 // read returns the characters [start, end) and the position of the first one.
 func (ss *session) read(ctx context.Context, id string, start, end int) ([]rune, position, error) {
-	rows, err := ss.tx.QueryContext(ctx, `SELECT pos, line_start, section, text FROM fragments
+	rows, err := ss.tx.QueryContext(ctx, `SELECT pos, line_start, page, section, text FROM fragments
 WHERE doc_id = ? AND seq > 0 AND pos < ? AND pos + len > ? ORDER BY seq`, id, end, start)
 	if err != nil {
 		return nil, position{}, err
@@ -761,15 +839,15 @@ WHERE doc_id = ? AND seq > 0 AND pos < ? AND pos + len > ? ORDER BY seq`, id, en
 	var out []rune
 	at := position{line: 1}
 	for rows.Next() {
-		var pos, line int
+		var pos, line, page int
 		var section, text string
-		if err := rows.Scan(&pos, &line, &section, &text); err != nil {
+		if err := rows.Scan(&pos, &line, &page, &section, &text); err != nil {
 			return nil, position{}, err
 		}
 		r := []rune(text)
 		from, to := max(start-pos, 0), min(end-pos, len(r))
 		if out == nil {
-			at = position{line + strings.Count(string(r[:from]), "\n"), section}
+			at = position{line + strings.Count(string(r[:from]), "\n"), page, section}
 		}
 		out = append(out, r[from:to]...)
 	}
@@ -782,8 +860,8 @@ func (ss *session) locate(ctx context.Context, id string, l *Locator, chars int)
 		return 0, chars, nil
 	}
 	if l.Section != "" {
-		if l.LineStart != 0 || l.LineEnd != 0 {
-			return 0, 0, fail(CodeInvalidArgument, "indiquer une section ou des lignes, pas les deux")
+		if l.LineStart != 0 || l.LineEnd != 0 || l.Page != 0 {
+			return 0, 0, fail(CodeInvalidArgument, "indiquer une section, une page ou des lignes, pas plusieurs")
 		}
 		// First contiguous run of fragments carrying this section.
 		err = ss.tx.QueryRowContext(ctx, `
@@ -794,6 +872,20 @@ FROM fragments f, s WHERE f.doc_id = ?1 AND f.seq = s.a`, id, l.Section, chars).
 			err = fail(CodeInvalidArgument, "section introuvable dans cette version")
 		}
 		return start, end, err
+	}
+	if l.Page != 0 {
+		if l.LineStart != 0 || l.LineEnd != 0 {
+			return 0, 0, fail(CodeInvalidArgument, "indiquer une section, une page ou des lignes, pas plusieurs")
+		}
+		var from, to sql.NullInt64
+		if err := ss.tx.QueryRowContext(ctx, `SELECT min(pos), max(pos + len) FROM fragments
+WHERE doc_id = ? AND seq > 0 AND page = ?`, id, l.Page).Scan(&from, &to); err != nil {
+			return 0, 0, err
+		}
+		if !from.Valid {
+			return 0, 0, fail(CodeInvalidArgument, "page absente ou sans texte dans cette version")
+		}
+		return int(from.Int64), int(to.Int64), nil
 	}
 	if l.LineStart < 1 || l.LineEnd != 0 && l.LineEnd < l.LineStart {
 		return 0, 0, fail(CodeInvalidArgument, "plage de lignes invalide")

@@ -4,6 +4,7 @@ package extract
 
 import (
 	"bytes"
+	"context"
 	"path"
 	"regexp"
 	"strings"
@@ -12,10 +13,17 @@ import (
 
 // ParserVersion must change whenever the fragments produced for the same
 // bytes change. It is part of the index cache key.
-const ParserVersion = "text-1"
+const ParserVersion = "text-2"
 
-// MaxFileSize bounds the size of extracted documents.
-const MaxFileSize = 10 << 20
+// MaxFileSize bounds the size of text files, MaxOfficeSize that of PDF, DOCX
+// and XLSX files, most of whose bytes are usually images.
+const (
+	MaxFileSize   = 10 << 20
+	MaxOfficeSize = 50 << 20
+)
+
+// maxChars bounds the text kept for one document.
+const maxChars = 10_000_000
 
 const maxFragmentRunes = 1500
 
@@ -24,19 +32,24 @@ const (
 	ReasonUnsupported = "UNSUPPORTED_FORMAT"
 	ReasonTooLarge    = "TOO_LARGE"
 	ReasonNotText     = "NOT_UTF8_TEXT"
+	ReasonNoTextLayer = "NO_TEXT_LAYER"
+	ReasonInvalid     = "UNREADABLE_FILE"
+	ReasonNoParser    = "PARSER_NOT_INSTALLED"
 )
 
 // Fragment is a contiguous part of a document. Concatenating the fragments of
 // a document gives back its exact text. Pos and Len count Unicode characters.
+// Page is set for PDF only. A line is a paragraph in a DOCX, a row in an XLSX.
 type Fragment struct {
 	Pos, Len           int
 	LineStart, LineEnd int
+	Page               int
 	Section            string
 	Text               string
 }
 
 var unsupported = map[string]bool{
-	"pdf": true, "doc": true, "docx": true, "xls": true, "xlsx": true, "ppt": true, "pptx": true,
+	"doc": true, "xls": true, "ppt": true, "pptx": true,
 	"odt": true, "ods": true, "odp": true, "epub": true, "rtf": true,
 	"zip": true, "gz": true, "7z": true, "tar": true, "rar": true,
 	"png": true, "jpg": true, "jpeg": true, "gif": true, "webp": true, "heic": true, "tiff": true,
@@ -48,48 +61,64 @@ func Ext(name string) string {
 	return strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 }
 
+// MaxSize returns the size limit of a format, given as an extension.
+func MaxSize(format string) int64 {
+	switch format {
+	case "pdf", "docx", "xlsx":
+		return MaxOfficeSize
+	}
+	return MaxFileSize
+}
+
 // Precheck returns the reason to skip a document without reading it, or "".
-func Precheck(name string, size int64) string {
+func Precheck(format string, size int64) string {
 	switch {
-	case unsupported[Ext(name)]:
+	case unsupported[format]:
 		return ReasonUnsupported
-	case size > MaxFileSize:
+	case size > MaxSize(format):
 		return ReasonTooLarge
 	}
 	return ""
 }
 
+// Document extracts a document of the given format, an extension without dot.
+// A non-empty reason means that no text is available. An error is only
+// returned when the context ends.
+func Document(ctx context.Context, format string, data []byte) (frags []Fragment, reason string, err error) {
+	defer func() {
+		// Parsers face untrusted files: a crash condemns one document only.
+		if recover() != nil {
+			frags, reason, err = nil, ReasonInvalid, nil
+		}
+	}()
+	switch format {
+	case "pdf":
+		frags, reason = pdf(ctx, data)
+	case "docx":
+		frags, reason = docx(data)
+	case "xlsx":
+		frags, reason = xlsx(ctx, data)
+	default:
+		frags, reason = Text(format, data)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	return frags, reason, nil
+}
+
 var headingRE = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$`)
 
 // Text splits a text document. A non-empty reason means it is not readable.
-func Text(name string, data []byte) (frags []Fragment, reason string) {
+func Text(format string, data []byte) (frags []Fragment, reason string) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, ReasonNotText
 	}
-	ext := Ext(name)
-	markdown := ext == "md" || ext == "markdown"
-
-	var (
-		buf      strings.Builder
-		cur      = Fragment{LineStart: 1}
-		headings [6]string
-		fence    string
-	)
-	flush := func(nextLine int) {
-		if cur.Len > 0 {
-			cur.Text = buf.String()
-			frags = append(frags, cur)
-		}
-		buf.Reset()
-		cur = Fragment{Pos: cur.Pos + cur.Len, LineStart: nextLine, Section: cur.Section}
-	}
-	line := 0
+	markdown := format == "md" || format == "markdown"
+	s := newSplitter()
+	fence := ""
 	for raw := range strings.SplitAfterSeq(string(data), "\n") {
-		if raw == "" {
-			continue
-		}
-		line++
 		if markdown {
 			trimmed := strings.TrimSpace(raw)
 			switch {
@@ -101,32 +130,77 @@ func Text(name string, data []byte) (frags []Fragment, reason string) {
 				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
 			default:
 				if m := headingRE.FindStringSubmatch(strings.TrimRight(raw, "\r\n")); m != nil {
-					flush(line)
-					level := len(m[1])
-					headings[level-1] = truncate(m[2], 200)
-					clear(headings[level:])
-					cur.Section = joinNonEmpty(headings[:level])
+					s.heading(len(m[1]), m[2])
 				}
 			}
 		}
-		n := utf8.RuneCountInString(raw)
-		if cur.Len > 0 && cur.Len+n > maxFragmentRunes {
-			flush(line)
-		}
-		// A single line may exceed the fragment size.
-		for n > maxFragmentRunes {
-			cut := byteOffset(raw, maxFragmentRunes)
-			buf.WriteString(raw[:cut])
-			cur.Len, cur.LineEnd = maxFragmentRunes, line
-			flush(line)
-			raw, n = raw[cut:], n-maxFragmentRunes
-		}
-		buf.WriteString(raw)
-		cur.Len += n
-		cur.LineEnd = line
+		s.add(raw)
 	}
-	flush(line)
-	return frags, ""
+	return s.done(), ""
+}
+
+// splitter cuts lines into fragments while tracking their position.
+type splitter struct {
+	frags    []Fragment
+	buf      strings.Builder
+	cur      Fragment
+	headings [9]string
+	line     int // Lines added so far.
+}
+
+func newSplitter() *splitter { return &splitter{cur: Fragment{LineStart: 1}} }
+
+func (s *splitter) flush(nextLine int) {
+	if s.cur.Len > 0 {
+		s.cur.Text = s.buf.String()
+		s.frags = append(s.frags, s.cur)
+	}
+	s.buf.Reset()
+	s.cur = Fragment{Pos: s.cur.Pos + s.cur.Len, LineStart: nextLine, Section: s.cur.Section, Page: s.cur.Page}
+}
+
+// heading makes the next line the title of a section of level 1 to 9.
+func (s *splitter) heading(level int, title string) {
+	s.flush(s.line + 1)
+	s.headings[level-1] = truncate(title, 200)
+	clear(s.headings[level:])
+	s.cur.Section = joinNonEmpty(s.headings[:level])
+}
+
+func (s *splitter) page(n int) {
+	s.flush(s.line + 1)
+	s.cur.Page = n
+}
+
+// add appends one line, including its line break.
+func (s *splitter) add(raw string) {
+	if raw == "" {
+		return
+	}
+	s.line++
+	n := utf8.RuneCountInString(raw)
+	if s.cur.Len > 0 && s.cur.Len+n > maxFragmentRunes {
+		s.flush(s.line)
+	}
+	// A single line may exceed the fragment size.
+	for n > maxFragmentRunes {
+		cut := byteOffset(raw, maxFragmentRunes)
+		s.buf.WriteString(raw[:cut])
+		s.cur.Len, s.cur.LineEnd = maxFragmentRunes, s.line
+		s.flush(s.line)
+		raw, n = raw[cut:], n-maxFragmentRunes
+	}
+	s.buf.WriteString(raw)
+	s.cur.Len += n
+	s.cur.LineEnd = s.line
+}
+
+// full reports whether the document exceeds what is kept for one file.
+func (s *splitter) full() bool { return s.cur.Pos+s.cur.Len > maxChars }
+
+func (s *splitter) done() []Fragment {
+	s.flush(s.line)
+	return s.frags
 }
 
 func byteOffset(s string, runes int) int {
