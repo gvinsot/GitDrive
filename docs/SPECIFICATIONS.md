@@ -405,7 +405,7 @@ flowchart TD
 | SQLite en mode WAL et FTS5 | Métadonnées, index, progression, politiques et audit |
 | Traitement CSV en flux | Calculs bornés en mémoire, stockage temporaire sur disque si nécessaire |
 | Git natif | Dépôt par espace, diffs et commits sans hooks utilisateur |
-| Interface web TypeScript | Configuration, exploration, suivi, diagnostic et approbations |
+| Interface web rendue par le serveur, sans script | Configuration, exploration, suivi, diagnostic et approbations |
 
 **Données persistantes** — Séparer les volumes de configuration, de dépôts, de base et de cache. Dimensionner le cache indépendamment de l’index. Le cache des originaux est désactivé par défaut après traitement. Un index plein texte contient des données sensibles même lorsque les originaux ne sont pas conservés.
 

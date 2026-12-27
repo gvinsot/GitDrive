@@ -3,14 +3,12 @@ package server
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"time"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/index"
 	"github.com/gvinsot/GitDrive/internal/manifest"
-	"github.com/gvinsot/GitDrive/internal/secret"
 )
 
 // worker follows one cloud root under one version of the policy.
@@ -74,24 +72,32 @@ func cloudRoots(policy *manifest.Manifest) []manifest.Root {
 	return out
 }
 
-// openAccount loads the key on first use: it may be created while running.
-func (s *Server) openAccount(ctx context.Context, m *manifest.Mount) (cloud.Connector, error) {
+// Accounts returns the connected accounts, shared with the console so that
+// rotated tokens have a single user. The key is loaded on first use: it may be
+// created while running, by this call if create is set.
+func (s *Server) Accounts(ctx context.Context, create bool) (*cloud.Accounts, error) {
 	s.accountsMu.Lock()
 	defer s.accountsMu.Unlock()
 	if s.accounts == nil {
-		if _, err := s.control.Account(ctx, m.Account); err != nil {
-			return nil, err
-		}
-		box, err := secret.Load(s.cfg.KeyFile)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errors.New("the key file of the account secrets is missing")
-		}
+		accounts, _, err := cloud.LoadAccounts(ctx, s.control, s.cfg.KeyFile, create)
 		if err != nil {
 			return nil, err
 		}
-		s.accounts = cloud.NewAccounts(s.control, box)
+		s.accounts = accounts
 	}
-	return s.accounts.Open(ctx, m.Provider, m.Account, m.DriveID)
+	return s.accounts, nil
+}
+
+func (s *Server) openAccount(ctx context.Context, m *manifest.Mount) (cloud.Connector, error) {
+	// Before the key: without any account, there may be none.
+	if _, err := s.control.Account(ctx, m.Account); err != nil {
+		return nil, err
+	}
+	accounts, err := s.Accounts(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	return accounts.Open(ctx, m.Provider, m.Account, m.DriveID)
 }
 
 // cloudStep polls a root, then reads pending contents until the next poll is

@@ -6,11 +6,12 @@ approuvés sont conservés dans Git.
 
 - [Spécifications](docs/SPECIFICATIONS.md)
 - [Connecter Google Drive et OneDrive](docs/CONNECTEURS.md)
+- [Utiliser la console](docs/CONSOLE.md)
 - [Plan et avancement](docs/PLAN.md)
 
 > **État : prototype (lot 2).** Les dossiers Google Drive et OneDrive choisis et les dépôts Git locaux sont
 > servis en lecture. Les connecteurs n'ont encore été essayés que contre des serveurs simulés.
-> La console web, les lots et les brouillons ne sont pas encore développés.
+> Les lots et les brouillons ne sont pas encore développés.
 
 ## Démarrer
 
@@ -19,7 +20,11 @@ mkdir -p data/db data/repos secrets    # à créer avant Docker, sinon ils appar
 export GITDRIVE_UID=$(id -u) GITDRIVE_GID=$(id -g)
 docker compose up -d --build
 docker compose exec gitdrive gitdrive workspace init atlas
+docker compose exec gitdrive gitdrive console key
 ```
+
+La dernière commande donne la clé de la [console](docs/CONSOLE.md), ouverte sur <http://127.0.0.1:8081>. Les étapes 2
+et 4 ci-dessous peuvent aussi s'y faire.
 
 1. Ajouter des fichiers texte dans `data/repos/atlas/Documents/`.
 2. Dans `data/repos/atlas/.gitdrive.yaml`, choisir ce qui est exposé, par exemple `mcp: excerpts`.
@@ -74,6 +79,8 @@ ChatGPT n'est pas pris en charge pour le moment.
 | Variable | Défaut (hors conteneur) | Rôle |
 |---|---|---|
 | `GITDRIVE_ADDR` | `127.0.0.1:8080` | Adresse d'écoute |
+| `GITDRIVE_CONSOLE_ADDR` | `127.0.0.1:8081` | Adresse de la console, ou `off` |
+| `GITDRIVE_CONSOLE_HOSTS` | vide | Noms d'hôte admis par la console en plus de la machine locale |
 | `GITDRIVE_DB_DIR` | `data/db` | Jetons (empreintes), politiques et index : **données sensibles** |
 | `GITDRIVE_REPOS_DIR` | `data/repos` | Un dépôt Git par espace |
 | `GITDRIVE_SYNC_INTERVAL` | `5s` | Fréquence de détection des commits |

@@ -1,4 +1,4 @@
-# Seul le point d'accès MCP est public. Sondes et future console restent privées.
+# Seul le point d'accès MCP est public. Sondes et console restent privées.
 {
 	admin off
 }

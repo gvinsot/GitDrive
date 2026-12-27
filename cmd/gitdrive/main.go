@@ -17,11 +17,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gvinsot/GitDrive/internal/console"
 	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/extract"
-	"github.com/gvinsot/GitDrive/internal/gitrepo"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 	"github.com/gvinsot/GitDrive/internal/server"
+	"github.com/gvinsot/GitDrive/internal/workspace"
 )
 
 const usage = `Usage :
@@ -37,17 +38,17 @@ const usage = `Usage :
   gitdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read] [-ttl 2160h]
   gitdrive token list
   gitdrive token revoke ID
+  gitdrive console key                crée ou remplace la clé d'accès à la console
   gitdrive version
 
 Variables : GITDRIVE_ADDR (127.0.0.1:8080), GITDRIVE_DB_DIR (data/db),
 GITDRIVE_REPOS_DIR (data/repos), GITDRIVE_SYNC_INTERVAL (5s),
 GITDRIVE_ALLOWED_ORIGINS (origines de navigateur, séparées par des virgules),
+GITDRIVE_CONSOLE_ADDR (127.0.0.1:8081, ou off), GITDRIVE_CONSOLE_HOSTS (noms admis, hors machine locale),
 GITDRIVE_KEY_FILE (secrets/gitdrive.key), GITDRIVE_CLOUD_INTERVAL (2m), GITDRIVE_ACCESS_TTL (5m),
 GITDRIVE_GOOGLE_CLIENT_ID, GITDRIVE_GOOGLE_CLIENT_SECRET,
 GITDRIVE_MICROSOFT_CLIENT_ID, GITDRIVE_MICROSOFT_TENANT (common)
 `
-
-const maxManifest = 1 << 20
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -67,6 +68,7 @@ func env(key, def string) string {
 
 type app struct {
 	store           *control.Store
+	spaces          *workspace.Manager
 	dbDir, reposDir string
 	keyFile         string
 	out             io.Writer
@@ -96,6 +98,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer a.store.Close()
+	a.spaces = workspace.New(a.reposDir, a.store)
 
 	switch {
 	case command == "serve":
@@ -108,6 +111,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return a.accountFolders(ctx, args[2], append(args, "root")[3])
 	case command == "account remove" && len(args) == 3:
 		return a.store.RemoveAccount(ctx, args[2])
+	case command == "console key" && len(args) == 2:
+		return a.consoleKey(ctx)
 	case command == "token create":
 		return a.tokenCreate(ctx, args[2:])
 	case command == "token list" && len(args) == 2:
@@ -115,9 +120,6 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case command == "token revoke" && len(args) == 3:
 		return a.store.Revoke(ctx, args[2])
 	case args[0] == "workspace" && len(args) == 3:
-		if !manifest.ValidName(args[2]) {
-			return fmt.Errorf("nom d'espace invalide %q (minuscules, chiffres et tirets)", args[2])
-		}
 		switch args[1] {
 		case "init":
 			return a.workspaceInit(ctx, args[2])
@@ -147,13 +149,7 @@ func (a *app) serve(ctx context.Context) error {
 	if !extract.HasPDF() {
 		log.Warn("pdftotext is not installed: PDF files will have no text")
 	}
-	var origins []string
-	for o := range strings.SplitSeq(os.Getenv("GITDRIVE_ALLOWED_ORIGINS"), ",") {
-		if o = strings.TrimSpace(o); o != "" {
-			origins = append(origins, o)
-		}
-	}
-	srv := server.New(server.Config{DBDir: a.dbDir, ReposDir: a.reposDir, AllowedOrigins: origins,
+	srv := server.New(server.Config{DBDir: a.dbDir, ReposDir: a.reposDir, AllowedOrigins: list("GITDRIVE_ALLOWED_ORIGINS"),
 		SyncInterval: interval, CloudInterval: poll, AccessTTL: ttl, KeyFile: a.keyFile, Logger: log}, a.store)
 	defer srv.Close()
 
@@ -161,26 +157,65 @@ func (a *app) serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer ln.Close()
+	newHTTP := func(h http.Handler) *http.Server {
+		return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
+	}
+	servers := map[*http.Server]net.Listener{newHTTP(srv.Handler()): ln}
+	// The console has its own port, so that publishing /mcp never publishes it.
+	if addr := env("GITDRIVE_CONSOLE_ADDR", "127.0.0.1:8081"); addr != "off" {
+		cln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
+		defer cln.Close()
+		h := console.New(console.Config{Store: a.store, Spaces: a.spaces, Service: srv.Service(), Accounts: srv.Accounts,
+			OAuthClient: oauthClient, Hosts: list("GITDRIVE_CONSOLE_HOSTS"), Logger: log})
+		servers[newHTTP(h)] = cln
+		log.Info("console listening", "address", cln.Addr().String())
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})
 	go func() { defer close(done); srv.Run(ctx) }()
-	h := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
-	failed := make(chan error, 1)
-	go func() { failed <- h.Serve(ln) }()
+	failed := make(chan error, len(servers))
+	for h, l := range servers {
+		go func() { failed <- h.Serve(l) }()
+	}
 	log.Info("listening", "address", ln.Addr().String(), "version", server.Version)
 
 	select {
 	case err = <-failed:
 	case <-ctx.Done():
-		grace, stop := context.WithTimeout(context.Background(), 8*time.Second)
-		defer stop()
-		err = h.Shutdown(grace)
+	}
+	grace, stop := context.WithTimeout(context.Background(), 8*time.Second)
+	defer stop()
+	for h := range servers {
+		err = errors.Join(err, h.Shutdown(grace))
 	}
 	cancel()
 	<-done
 	return err
+}
+
+func (a *app) consoleKey(ctx context.Context) error {
+	key, err := a.store.NewConsoleKey(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "Clé d'accès à la console, affichée une seule fois. Les sessions ouvertes sont fermées :\n%s\n", key)
+	return nil
+}
+
+func list(key string) []string {
+	var out []string
+	for v := range strings.SplitSeq(os.Getenv(key), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func healthcheck(ctx context.Context) error {
@@ -205,56 +240,14 @@ func healthcheck(ctx context.Context) error {
 	return nil
 }
 
-func (a *app) repo(name string) gitrepo.Repo {
-	return gitrepo.Repo{Dir: filepath.Join(a.reposDir, name)}
-}
-
 func (a *app) workspaceInit(ctx context.Context, name string) error {
-	raw := fmt.Sprintf(`version: 1
-workspace: %s
-mounts:
-  - path: /Documents
-    provider: git
-    index: fulltext
-    mcp: "off" # off, metadata ou excerpts
-outputs:
-  - path: /Rapports
-    formats: [md, csv, json]
-    approval: required
-    index: fulltext
-    mcp: "off"
-`, name)
-	_, err := gitrepo.Init(ctx, a.repo(name).Dir, map[string]string{
-		manifest.FileName:     raw,
-		"Documents/README.md": "# Documents\n\nDéposer ici les fichiers de l'espace, puis les commiter.\n",
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := a.store.Approve(ctx, []byte(raw)); err != nil {
+	if err := a.spaces.Init(ctx, name); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out, "Espace %s créé dans %s. Rien n'est encore visible par MCP :\n"+
-		"modifier %s, commiter, puis lancer « gitdrive workspace approve %s ».\n", name, a.repo(name).Dir, manifest.FileName, name)
+		"modifier %s, commiter, puis lancer « gitdrive workspace approve %s ».\n",
+		name, filepath.Join(a.reposDir, name), manifest.FileName, name)
 	return nil
-}
-
-func (a *app) committed(ctx context.Context, name string) (raw []byte, m *manifest.Manifest, err error) {
-	repo := a.repo(name)
-	head, err := repo.Head(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if raw, err = repo.ReadFile(ctx, head, manifest.FileName, maxManifest); err != nil {
-		return nil, nil, err
-	}
-	if m, err = manifest.Parse(raw); err != nil {
-		return nil, nil, err
-	}
-	if m.Workspace != name {
-		return nil, nil, fmt.Errorf("le manifeste désigne l'espace %q", m.Workspace)
-	}
-	return raw, m, nil
 }
 
 func (a *app) printPolicy(m *manifest.Manifest) {
@@ -278,7 +271,7 @@ func (a *app) workspaceShow(ctx context.Context, name string) error {
 	} else {
 		fmt.Fprintln(a.out, "Aucune politique active.")
 	}
-	_, head, err := a.committed(ctx, name)
+	_, head, err := a.spaces.Committed(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -292,11 +285,7 @@ func (a *app) workspaceShow(ctx context.Context, name string) error {
 }
 
 func (a *app) workspaceApprove(ctx context.Context, name string) error {
-	raw, _, err := a.committed(ctx, name)
-	if err != nil {
-		return err
-	}
-	m, err := a.store.Approve(ctx, raw)
+	m, err := a.spaces.Approve(ctx, name, "")
 	if err != nil {
 		return err
 	}

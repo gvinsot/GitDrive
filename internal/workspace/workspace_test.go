@@ -1,0 +1,119 @@
+package workspace
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gvinsot/GitDrive/internal/control"
+	"github.com/gvinsot/GitDrive/internal/manifest"
+)
+
+func setup(t *testing.T) (*Manager, *control.Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := control.Open(filepath.Join(dir, "control.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := New(filepath.Join(dir, "repos"), store)
+	if err := m.Init(t.Context(), "atlas"); err != nil {
+		t.Fatal(err)
+	}
+	return m, store, filepath.Join(dir, "repos", "atlas")
+}
+
+func TestEditThenApprove(t *testing.T) {
+	m, store, _ := setup(t)
+	ctx := t.Context()
+	mount := manifest.Mount{Path: "/Contrats", Provider: manifest.ProviderOneDrive, Account: "a", DriveID: "0123", FolderID: "1e5",
+		Index: "fulltext", MCP: "off", Exclude: []string{"/RH/**"}}
+	if err := m.AddMount(ctx, "atlas", mount); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpdateRoot(ctx, "atlas", "/Documents", "fulltext", "excerpts", []string{"**/*.zip"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpdateRoot(ctx, "atlas", "/Rapports", "fulltext", "metadata", nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, head, err := m.Committed(ctx, "atlas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "# off, metadata ou excerpts") {
+		t.Errorf("comment lost:\n%s", raw)
+	}
+	got := head.Mounts[1]
+	if got.DriveID != "0123" || got.FolderID != "1e5" || got.MCP != "off" || !got.Excluded("/Contrats/RH/x") {
+		t.Errorf("%+v", got)
+	}
+	if head.Mounts[0].MCP != "excerpts" || !head.Mounts[0].Excluded("/Documents/a/b.zip") || head.Outputs[0].MCP != "metadata" {
+		t.Errorf("%+v", head)
+	}
+	// Editing grants nothing.
+	if active, _ := store.Policy(ctx, "atlas"); len(active.Mounts) != 1 || active.Mounts[0].MCP != "off" {
+		t.Errorf("active without approval: %+v", active)
+	}
+	reviewed := head.Hash()
+	for _, p := range []string{"/Documents", "/Contrats"} {
+		if err := m.RemoveRoot(ctx, "atlas", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.Approve(ctx, "atlas", reviewed); !errors.Is(err, ErrChanged) {
+		t.Errorf("stale review approved: %v", err)
+	}
+	if err := m.AddMount(ctx, "atlas", manifest.Mount{Path: "/Notes", Provider: "git", Index: "fulltext", MCP: "excerpts"}); err != nil {
+		t.Fatal(err)
+	}
+	_, head, _ = m.Committed(ctx, "atlas")
+	if active, err := m.Approve(ctx, "atlas", head.Hash()); err != nil || len(active.Mounts) != 1 || active.Mounts[0].Path != "/Notes" {
+		t.Errorf("%v %+v", err, active)
+	}
+}
+
+func TestEditRefusals(t *testing.T) {
+	m, _, dir := setup(t)
+	ctx := t.Context()
+	for _, mt := range []manifest.Mount{
+		{Path: "/Documents/x", Provider: "git"}, {Path: "/.git", Provider: "git"},
+		{Path: "/A", Provider: "git", Index: "metadata", MCP: "excerpts"}, {Path: "/A", Provider: "google_drive"},
+	} {
+		if err := m.AddMount(ctx, "atlas", mt); err == nil {
+			t.Errorf("%+v accepted", mt)
+		}
+	}
+	if err := m.RemoveRoot(ctx, "atlas", "/Absent"); err == nil {
+		t.Error("unknown root removed")
+	}
+	if _, _, err := m.Committed(ctx, "../atlas"); err == nil {
+		t.Error("path traversal")
+	}
+	// Work in progress of the owner is neither lost nor committed.
+	draft := filepath.Join(dir, "Documents", "brouillon.md")
+	if err := os.WriteFile(draft, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpdateRoot(ctx, "atlas", "/Documents", "fulltext", "metadata", nil); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ := m.Repo("atlas")
+	head, _ := repo.Head(ctx)
+	if _, err := repo.ReadFile(ctx, head, "Documents/brouillon.md", 10); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("draft committed: %v", err)
+	}
+	file := filepath.Join(dir, manifest.FileName)
+	if err := os.WriteFile(file, []byte("en cours"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveRoot(ctx, "atlas", "/Documents"); err == nil {
+		t.Error("uncommitted manifest overwritten")
+	}
+	if raw, _ := os.ReadFile(file); string(raw) != "en cours" {
+		t.Error("uncommitted manifest lost")
+	}
+}

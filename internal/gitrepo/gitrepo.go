@@ -96,6 +96,37 @@ func (r Repo) CommitAll(ctx context.Context, message string) error {
 	return err
 }
 
+// CommitFile replaces a top-level file and commits it alone, leaving any other
+// change of the owner aside. It fails if the file is not the expected one.
+func (r Repo) CommitFile(ctx context.Context, name string, expected, content []byte, message string) error {
+	p := filepath.Join(r.Dir, name)
+	info, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s n'est pas un fichier ordinaire", name)
+	}
+	current, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(current, expected) {
+		return fmt.Errorf("%s contient des modifications non commitées : les commiter ou les annuler d'abord", name)
+	}
+	if bytes.Equal(content, expected) {
+		return nil
+	}
+	if err := os.WriteFile(p, content, info.Mode().Perm()); err != nil {
+		return errors.Join(err, os.WriteFile(p, expected, info.Mode().Perm()))
+	}
+	if _, err := r.run(ctx, "-c", "user.name=GitDrive", "-c", "user.email=gitdrive@localhost",
+		"commit", "-q", "-m", message, "--only", "--", name); err != nil {
+		return errors.Join(err, os.WriteFile(p, expected, info.Mode().Perm()))
+	}
+	return nil
+}
+
 // Head returns the current commit identifier.
 func (r Repo) Head(ctx context.Context) (string, error) {
 	out, err := r.run(ctx, "rev-parse", "--verify", "HEAD^{commit}")

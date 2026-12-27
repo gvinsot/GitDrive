@@ -12,6 +12,7 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 | Base | SQLite WAL et FTS5, `modernc.org/sqlite` | Sans CGO. Un fichier d'index par espace |
 | Git | Exécutable natif, contenu commité seulement | Ni lien symbolique de l'hôte, ni brouillon exposé |
 | Politique | Copie du manifeste approuvée, en base privée | Un commit ne peut pas élargir les droits |
+| Console | HTML rendu par le serveur, sans script | Aucune chaîne de compilation, politique de contenu stricte. Remplace le TypeScript proposé à l'origine |
 | Curseurs | Signés (HMAC), clé en mémoire | Liés à la requête, à la connexion et à l'index. Un redémarrage les expire |
 
 ## Lots
@@ -55,7 +56,13 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 
 **2b. Console**
 
-- [ ] Console web : comptes, sélection des dossiers, explorateur, simulation d'une connexion
+- [x] Port séparé de `/mcp`, clé d'accès, protections contre les requêtes intersites et le DNS rebinding
+- [x] Comptes : connexion, parcours des dossiers, retrait
+- [x] Montage avec aperçu des fichiers inclus et exclus, modification des droits, commit du manifeste
+- [x] Revue des droits, puis approbation liée à l'empreinte affichée
+- [x] Connexions : création, révocation, simulation par les mêmes fonctions que les outils MCP
+- [x] Explorateur, recherche et lecture, [mode d'emploi](CONSOLE.md)
+- [ ] Essai par le propriétaire avec de vrais comptes
 
 *Sortie : A01, A03, A04, A05, A08 (lecture), A10. Nécessite des identifiants OAuth et quatre comptes de test.*
 
@@ -92,6 +99,15 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 - [ ] Règles de conflit et de suppression, à décider avec le propriétaire
 - [ ] Autorisations OAuth d'écriture séparées, activation par dossier
 - [ ] Simulation, journal, restauration, puis écriture vers Google Drive et OneDrive
+
+## Limites connues du lot 2b
+
+- L'explorateur ne montre que ce qui est indexé. Les fichiers d'un dossier `off` ou `aggregates` n'y figurent pas.
+- L'aperçu avant montage s'arrête à 500 éléments et le signale.
+- La console ne chiffre pas ses échanges : y accéder depuis la machine, ou par un tunnel SSH ou un proxy HTTPS privé.
+- Les sessions sont en mémoire : un redémarrage déconnecte. Il n'y a qu'un propriétaire.
+- Les formats d'une sortie et le compte d'un montage se modifient dans le manifeste, pas dans la console.
+- Le journal d'audit n'est pas consultable dans la console (lot 4).
 
 ## Limites connues du lot 2a
 

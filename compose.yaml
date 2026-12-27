@@ -9,6 +9,7 @@ services:
     user: "${GITDRIVE_UID:-1000}:${GITDRIVE_GID:-1000}"
     environment:
       GITDRIVE_ALLOWED_ORIGINS: ${GITDRIVE_ALLOWED_ORIGINS:-}
+      GITDRIVE_CONSOLE_HOSTS: ${GITDRIVE_CONSOLE_HOSTS:-}
       # Applications OAuth du propriétaire : docs/CONNECTEURS.md
       GITDRIVE_GOOGLE_CLIENT_ID: ${GITDRIVE_GOOGLE_CLIENT_ID:-}
       GITDRIVE_GOOGLE_CLIENT_SECRET: ${GITDRIVE_GOOGLE_CLIENT_SECRET:-}
@@ -17,6 +18,8 @@ services:
     ports:
       # Local à la machine. Pour un accès distant, passer par un proxy HTTPS.
       - "127.0.0.1:${GITDRIVE_PORT:-8080}:8080"
+      # Console du propriétaire : ne jamais la publier sur Internet.
+      - "127.0.0.1:${GITDRIVE_CONSOLE_PORT:-8081}:8081"
     volumes:
       - ./data/db:/data/db
       - ./data/repos:/data/repos

@@ -247,6 +247,9 @@ func (f *fakeCloud) graphItem(n *node, delta bool) args {
 
 func (f *fakeCloud) graph(w http.ResponseWriter, r *http.Request, p string, reply func(int, any)) {
 	p = strings.TrimPrefix(strings.TrimPrefix(p, "/me/drive"), "/drives/d1")
+	if p == "/root" || p == "/root/children" {
+		p = "/items" + p
+	}
 	id, op, _ := strings.Cut(strings.TrimPrefix(p, "/items/"), "/")
 	switch {
 	case p == "":

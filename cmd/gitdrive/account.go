@@ -5,60 +5,46 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"time"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/manifest"
-	"github.com/gvinsot/GitDrive/internal/secret"
 )
 
-// box loads the key of the secrets. It is created with the first account, but
-// never replaced afterwards: the existing secrets would become unreadable.
-func (a *app) box(ctx context.Context) (*secret.Box, error) {
-	b, err := secret.Load(a.keyFile)
-	if !errors.Is(err, fs.ErrNotExist) {
-		return b, err
+// oauthClient returns the application registered by the owner.
+func oauthClient(provider string) (cloud.OAuthClient, error) {
+	if provider == manifest.ProviderGoogleDrive {
+		c := cloud.OAuthClient{ID: os.Getenv("GITDRIVE_GOOGLE_CLIENT_ID"), Secret: os.Getenv("GITDRIVE_GOOGLE_CLIENT_SECRET")}
+		if c.ID == "" || c.Secret == "" {
+			return c, errors.New("définir GITDRIVE_GOOGLE_CLIENT_ID et GITDRIVE_GOOGLE_CLIENT_SECRET (voir docs/CONNECTEURS.md)")
+		}
+		return c, nil
 	}
-	accounts, err := a.store.Accounts(ctx)
-	if err != nil {
-		return nil, err
+	c := cloud.OAuthClient{ID: os.Getenv("GITDRIVE_MICROSOFT_CLIENT_ID"), Tenant: env("GITDRIVE_MICROSOFT_TENANT", "common")}
+	if c.ID == "" {
+		return c, errors.New("définir GITDRIVE_MICROSOFT_CLIENT_ID (voir docs/CONNECTEURS.md)")
 	}
-	if len(accounts) > 0 {
-		return nil, fmt.Errorf("clé %s introuvable : la restaurer, ou retirer les comptes existants", a.keyFile)
-	}
-	if err := secret.Create(a.keyFile); err != nil {
-		return nil, fmt.Errorf("création de la clé : %w", err)
-	}
-	fmt.Fprintf(a.out, "Clé de chiffrement créée : %s. La sauvegarder à part.\n\n", a.keyFile)
-	return secret.Load(a.keyFile)
+	return c, nil
 }
 
 func (a *app) accountAdd(ctx context.Context, kind, alias string, in io.Reader) error {
-	var provider string
-	var client cloud.OAuthClient
-	switch kind {
-	case "google":
-		provider = manifest.ProviderGoogleDrive
-		client = cloud.OAuthClient{ID: os.Getenv("GITDRIVE_GOOGLE_CLIENT_ID"), Secret: os.Getenv("GITDRIVE_GOOGLE_CLIENT_SECRET")}
-		if client.ID == "" || client.Secret == "" {
-			return errors.New("définir GITDRIVE_GOOGLE_CLIENT_ID et GITDRIVE_GOOGLE_CLIENT_SECRET (voir docs/CONNECTEURS.md)")
-		}
-	case "onedrive":
-		provider = manifest.ProviderOneDrive
-		client = cloud.OAuthClient{ID: os.Getenv("GITDRIVE_MICROSOFT_CLIENT_ID"), Tenant: env("GITDRIVE_MICROSOFT_TENANT", "common")}
-		if client.ID == "" {
-			return errors.New("définir GITDRIVE_MICROSOFT_CLIENT_ID (voir docs/CONNECTEURS.md)")
-		}
-	default:
+	provider := map[string]string{"google": manifest.ProviderGoogleDrive, "onedrive": manifest.ProviderOneDrive}[kind]
+	if provider == "" {
 		return fmt.Errorf("fournisseur inconnu %q : google ou onedrive", kind)
 	}
-	box, err := a.box(ctx)
+	client, err := oauthClient(provider)
 	if err != nil {
 		return err
 	}
-	acc, err := cloud.NewAccounts(a.store, box).Connect(ctx, provider, alias, client, in, a.out)
+	accounts, created, err := cloud.LoadAccounts(ctx, a.store, a.keyFile, true)
+	if err != nil {
+		return err
+	}
+	if created {
+		fmt.Fprintf(a.out, "Clé de chiffrement créée : %s. La sauvegarder à part.\n\n", a.keyFile)
+	}
+	acc, err := accounts.Connect(ctx, provider, alias, client, in, a.out)
 	if err != nil {
 		return err
 	}
@@ -83,11 +69,11 @@ func (a *app) accountFolders(ctx context.Context, alias, id string) error {
 	if err != nil {
 		return err
 	}
-	box, err := a.box(ctx)
+	accounts, _, err := cloud.LoadAccounts(ctx, a.store, a.keyFile, false)
 	if err != nil {
 		return err
 	}
-	c, err := cloud.NewAccounts(a.store, box).Open(ctx, acc.Provider, alias, "")
+	c, err := accounts.Open(ctx, acc.Provider, alias, "")
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,36 @@
+{{define "explore"}}{{template "top" .}}
+{{with .Data}}{{$ws := .Space}}{{$as := .As}}{{$read := .CanRead}}
+<p><a href="/spaces/{{$ws}}">Espace {{$ws}}</a> · <a href="/spaces/{{$ws}}/explore?as={{$as}}">Tous les dossiers</a></p>
+<form method="get" action="/spaces/{{$ws}}/explore" class="row">
+<label>Voir comme <select name="as">{{range .Viewers}}<option value="{{.Value}}"{{if eq .Value $as}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label>Rechercher <input type="search" name="q" value="{{.Query}}" maxlength="500"></label>
+{{with .Folder}}<input type="hidden" name="folder" value="{{.}}">{{end}}<button>Afficher</button></form>
+<p class="hint">Cette page montre exactement ce que les outils MCP répondent à la connexion choisie.{{if .Folder}} La recherche porte sur le dossier ouvert.{{end}}</p>
+{{with .Refusal}}<p class="problem">{{.}}</p>{{end}}
+
+{{with .Workspace}}{{range .Warnings}}<p class="notice">{{.Message}}</p>{{end}}
+{{if .Roots}}<table><thead><tr><th>Dossier</th><th>Origine</th><th>Mode</th><th>État</th></tr></thead><tbody>
+{{range .Roots}}<tr><td><a href="/spaces/{{$ws}}/explore?as={{$as}}&amp;folder={{.ID}}">{{.Path}}</a></td><td>{{label .Provider}}</td><td>{{.MCP}}</td><td>{{label .Status}}{{with .Reason}} : {{label .}}{{end}}</td></tr>{{end}}
+</tbody></table>{{else}}<p>Aucun dossier n'est visible.</p>{{end}}{{end}}
+
+{{with .List}}<h2>{{.Path}}</h2>
+{{if .Entries}}<table><thead><tr><th>Nom</th><th>Modifié</th><th>Texte</th></tr></thead><tbody>
+{{range .Entries}}<tr>{{if eq .Kind "folder"}}<td><a href="/spaces/{{$ws}}/explore?as={{$as}}&amp;folder={{.ID}}">{{.Name}}/</a></td><td></td><td></td>
+{{else}}<td>{{if and $read (eq .TextStatus "indexed")}}<a href="/spaces/{{$ws}}/read?as={{$as}}&amp;id={{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td>{{.ModifiedAt}}</td><td>{{if eq .TextStatus "unavailable"}}sans texte : {{.Reason}}{{else}}{{label .TextStatus}}{{end}}</td>{{end}}</tr>{{end}}
+</tbody></table>{{else}}<p>Dossier vide.</p>{{end}}{{end}}
+
+{{with .Search}}{{range .Warnings}}<p class="notice">{{.Message}}</p>{{end}}
+{{if .Results}}<ul class="hits">{{range .Results}}<li>{{if and $read .Locator}}<a href="/spaces/{{$ws}}/read?as={{$as}}&amp;id={{.ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <small>{{.Path}}{{with .Locator}}{{if .Page}} · page {{.Page}}{{end}}{{with .Section}} · {{.}}{{end}} · lignes {{.LineStart}}–{{.LineEnd}}{{end}}</small>{{with .Snippet}}<blockquote>{{.}}</blockquote>{{end}}</li>{{end}}</ul>
+{{else}}<p>Aucun résultat. Une recherche classée ne prouve pas une absence.</p>{{end}}{{end}}
+{{with .Next}}<p><a class="button" href="{{.}}">Suite</a></p>{{end}}
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "read"}}{{template "top" .}}
+{{with .Data}}<p><a href="/spaces/{{.Space}}/explore?as={{.As}}">Retour à l'explorateur</a></p>
+{{with .Refusal}}<p class="problem">{{.}}</p>{{end}}
+{{with .Document}}<h2>{{.Title}}</h2>
+<p><small>Version {{.Version}} · indexé le {{.IndexedAt}}{{if .Locator.Page}} · page {{.Locator.Page}}{{end}} · lignes {{.Locator.LineStart}}–{{.Locator.LineEnd}}</small></p>
+{{if web .URL}}<p><a href="{{.URL}}" rel="noopener noreferrer">Ouvrir l'original</a> <small>(peut être plus récent)</small></p>{{end}}
+<pre class="text">{{.Text}}</pre>{{end}}
+{{with .Next}}<p><a class="button" href="{{.}}">Suite</a></p>{{end}}
+{{end}}{{template "bottom" .}}{{end}}

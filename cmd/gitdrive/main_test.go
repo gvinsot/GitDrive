@@ -57,6 +57,10 @@ func TestAdministration(t *testing.T) {
 	if out := must("token", "list"); !strings.Contains(out, "révoquée") {
 		t.Error(out)
 	}
+	first := must("console", "key")
+	if second := must("console", "key"); !strings.Contains(first, "\ngdc_") || first == second {
+		t.Error(first, second)
+	}
 	for _, args := range [][]string{
 		{"workspace", "init", "atlas"}, {"workspace", "init", "../x"}, {"token", "revoke", "conn_x"},
 		{"account", "add", "google", "perso"}, {"account", "add", "dropbox", "perso"},

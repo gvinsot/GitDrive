@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS connections (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, workspace TEXT NOT NULL, scopes TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, expires INTEGER NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0
-) STRICT;` + accountsSchema)
+) STRICT;` + accountsSchema + consoleSchema)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open %s: %w", file, err)
@@ -179,6 +179,17 @@ func scanConnection(scan func(...any) error) (*Connection, error) {
 	c.Scopes = strings.Fields(scopes)
 	c.Created, c.Expires = time.Unix(created, 0), time.Unix(expires, 0)
 	return &c, nil
+}
+
+// Connection returns a usable connection of a workspace by identifier.
+func (s *Store) Connection(ctx context.Context, workspace, id string) (*Connection, error) {
+	row := s.db.QueryRowContext(ctx, connColumns+`WHERE id = ? AND workspace = ? AND revoked = 0 AND expires > ?`,
+		id, workspace, time.Now().Unix())
+	c, err := scanConnection(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("connection %q: %w", id, ErrNotFound)
+	}
+	return c, err
 }
 
 // Authenticate resolves a token. It reads the database on every call, so a

@@ -1,0 +1,39 @@
+{{define "top"}}<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · GitDrive</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><a class="brand" href="/">GitDrive</a>{{if .Private}}<form method="post" action="/logout"><button class="quiet">Se déconnecter</button></form>{{end}}</header>
+<main>
+<h1>{{.Title}}</h1>
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{with .Error}}<p class="problem" role="alert">{{.}}</p>{{end}}
+{{end}}
+
+{{define "bottom"}}</main></body></html>{{end}}
+
+{{define "error"}}{{template "top" .}}<p><a href="/">Retour aux espaces</a></p>{{template "bottom" .}}{{end}}
+
+{{define "login"}}{{template "top" .}}
+{{if .Data}}
+<form method="post" action="/login" class="stack">
+<label>Clé d'accès <input type="password" name="key" required autofocus autocomplete="current-password"></label>
+<button>Ouvrir la console</button>
+</form>
+<p class="hint">Clé perdue : <code>gitdrive console key</code> en crée une nouvelle.</p>
+{{else}}
+<p>Aucune clé d'accès n'existe encore. La créer sur le serveur, puis recharger cette page :</p>
+<pre>docker compose exec gitdrive gitdrive console key</pre>
+{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "modes"}}
+<label>Index local <select name="index">{{$i := .Index}}{{range .IndexModes}}<option value="{{.Value}}"{{if eq .Value $i}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label>Visible par les assistants <select name="mcp">{{$m := .MCP}}{{range .MCPModes}}<option value="{{.Value}}"{{if eq .Value $m}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+{{end}}
+
+{{define "exclude"}}<label>Exclusions, une par ligne <textarea name="exclude" rows="3" placeholder="/RH/**&#10;**/*.zip">{{.}}</textarea></label>{{end}}

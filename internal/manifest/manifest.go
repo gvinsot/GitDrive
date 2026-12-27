@@ -329,3 +329,11 @@ func (m *Manifest) Roots() []Root {
 	}
 	return out
 }
+
+// MountRoot validates a mount outside of any manifest and returns its root.
+func MountRoot(mt Mount) (Root, error) {
+	if err := mt.validate(); err != nil {
+		return Root{}, err
+	}
+	return Root{Path: mt.Path, Provider: mt.Provider, Index: mt.Index, MCP: mt.MCP, mount: &mt}, nil
+}

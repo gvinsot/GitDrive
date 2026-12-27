@@ -1,0 +1,34 @@
+{{define "authorize"}}{{template "top" .}}
+{{with .Data}}{{with .Existing}}<p class="problem">L'alias « {{.Alias}} » désigne déjà {{.Identity}} ({{label .Provider}}). Continuer remplacera ce compte.</p>{{end}}
+<p>{{label .Request.Provider}} accorde la lecture de <strong>tout le drive</strong>. C'est GitDrive qui se limite ensuite aux dossiers montés.</p>
+<ol><li><a href="{{.Request.URL}}" target="_blank" rel="noopener noreferrer">Autoriser l'accès en lecture</a>, dans un nouvel onglet.</li>
+<li>Le navigateur arrive sur une page inaccessible, dont l'adresse commence par <code>{{.Request.Redirect}}</code> : c'est normal.</li>
+<li>Copier cette adresse complète et la coller ici.</li></ol>
+<form method="post" action="/accounts/finish" class="stack"><label>Adresse de la page <input name="address" required autocomplete="off"></label><button>Connecter « {{.Request.Alias}} »</button></form>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "browse"}}{{template "top" .}}
+{{with .Data}}{{$alias := .Account.Alias}}
+<p>{{label .Account.Provider}} · {{.Account.Identity}} · <a href="/accounts/{{$alias}}">Racine du drive</a>{{with .Here.ParentID}} · <a href="/accounts/{{$alias}}?folder={{.}}">Dossier parent</a>{{end}}</p>
+<h2>{{.Here.Name}}</h2>
+<p><a class="button" href="/accounts/{{$alias}}/mount?folder_id={{.Here.ID}}">Monter ce dossier…</a></p>
+{{if .Full}}<p class="notice">Dossier très grand : la liste est incomplète.</p>{{end}}
+{{if .Items}}<ul class="files">{{range .Items}}<li>{{if .Folder}}<a href="/accounts/{{$alias}}?folder={{.ID}}">{{.Name}}/</a>{{else}}{{.Name}}{{end}}</li>{{end}}</ul>{{else}}<p>Dossier vide.</p>{{end}}
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "mount"}}{{template "top" .}}
+{{with .Data}}<p><a href="/accounts/{{.Account.Alias}}?folder={{.Mount.FolderID}}">{{.Name}}</a> · {{label .Account.Provider}} · {{.Account.Identity}}</p>
+{{with .Problem}}<p class="problem">{{.}}</p>{{end}}
+<form method="post" action="/spaces/-/mounts" class="stack">
+<input type="hidden" name="provider" value="{{.Mount.Provider}}"><input type="hidden" name="account" value="{{.Mount.Account}}">
+<input type="hidden" name="drive_id" value="{{.Mount.DriveID}}"><input type="hidden" name="folder_id" value="{{.Mount.FolderID}}">
+<label>Espace <select name="space" required>{{$s := .Space}}{{range .Spaces}}<option{{if eq . $s}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Chemin dans l'espace <input name="path" required value="{{.Mount.Path}}"></label>
+{{template "modes" (dict "Index" .Mount.Index "MCP" .Mount.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
+{{template "exclude" .Exclude}}
+<div class="row"><button formmethod="get" formaction="/accounts/{{.Account.Alias}}/mount" class="quiet">Actualiser l'aperçu</button>
+<button>Ajouter au manifeste</button></div></form>
+{{if not .Problem}}<h2>Aperçu</h2>
+<p>{{.Included}} fichiers inclus, {{.Excluded}} éléments exclus{{if not .Complete}}. <strong>Aperçu incomplet</strong> : seuls les {{len .Items}} premiers éléments sont montrés{{end}}.</p>
+<ul class="files">{{range .Items}}<li{{if .Excluded}} class="excluded"{{end}}>{{.Path}}{{if .Folder}}/{{end}}{{if .Excluded}} <small>exclu</small>{{end}}</li>{{end}}</ul>{{end}}
+{{end}}{{template "bottom" .}}{{end}}

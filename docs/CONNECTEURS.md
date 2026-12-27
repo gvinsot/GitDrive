@@ -33,6 +33,8 @@ Dans le [centre d'administration Entra](https://entra.microsoft.com/), **App reg
 
 Relancer ensuite `docker compose up -d`.
 
+Les étapes 2 et 3 se font aussi dans la [console](CONSOLE.md), sans éditer de fichier.
+
 ## 2. Connecter un compte
 
 L'alias (`perso`, `travail`…) désignera le compte dans les manifestes.

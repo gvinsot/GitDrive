@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strings"
@@ -69,44 +70,73 @@ func httpContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: 30 * time.Second})
 }
 
-// Connect asks the owner to authorize an account. As GitDrive may run on a
-// remote machine, the browser cannot reach it: the owner pastes the address of
-// the page on which the browser ends up.
-func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAuthClient, in io.Reader, out io.Writer) (*control.Account, error) {
+// LoadAccounts loads the key of the secrets. If create is set, a missing key is
+// created and reported, but only while no account exists: the secrets of
+// existing accounts would become unreadable.
+func LoadAccounts(ctx context.Context, store *control.Store, keyFile string, create bool) (a *Accounts, created bool, err error) {
+	box, err := secret.Load(keyFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		existing, lerr := store.Accounts(ctx)
+		if lerr != nil {
+			return nil, false, lerr
+		}
+		if !create || len(existing) > 0 {
+			return nil, false, fmt.Errorf("clé %s introuvable : la restaurer, ou retirer les comptes existants", keyFile)
+		}
+		if err := secret.Create(keyFile); err != nil {
+			return nil, false, fmt.Errorf("création de la clé : %w", err)
+		}
+		created = true
+		box, err = secret.Load(keyFile)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return NewAccounts(store, box), created, nil
+}
+
+// Authorization is a consent requested from the owner. As GitDrive may run on
+// a remote machine, the browser cannot reach it: the owner gives back the
+// address of the page, starting with Redirect, on which the browser ends up.
+type Authorization struct {
+	Provider, Alias, URL, Redirect string
+
+	app             OAuthClient
+	cfg             *oauth2.Config
+	state, verifier string
+}
+
+// Authorize prepares the connection of an account.
+func Authorize(provider, alias string, app OAuthClient) (*Authorization, error) {
 	if !manifest.ValidAlias(alias) {
 		return nil, fmt.Errorf("alias de compte invalide %q (minuscules, chiffres, - et _)", alias)
 	}
-	cfg := config(provider, app)
-	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oauth2.AccessTypeOffline}
+	z := &Authorization{Provider: provider, Alias: alias, app: app, cfg: config(provider, app),
+		state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier()}
+	prompt := "select_account"
 	if provider == manifest.ProviderGoogleDrive {
-		opts = append(opts, oauth2.SetAuthURLParam("prompt", "consent"))
-	} else {
-		opts = append(opts, oauth2.SetAuthURLParam("prompt", "select_account"))
+		prompt = "consent"
 	}
-	fmt.Fprintf(out, `1. Ouvrir cette adresse dans un navigateur et autoriser l'accès en lecture :
+	z.URL = z.cfg.AuthCodeURL(z.state, oauth2.S256ChallengeOption(z.verifier), oauth2.AccessTypeOffline,
+		oauth2.SetAuthURLParam("prompt", prompt))
+	z.Redirect = z.cfg.RedirectURL
+	return z, nil
+}
 
-%s
-
-2. Le navigateur affiche ensuite une page inaccessible, dont l'adresse commence par
-   %s : c'est normal. Copier cette adresse complète et la coller ici :
-`, cfg.AuthCodeURL(state, opts...), cfg.RedirectURL)
-	line, err := bufio.NewReader(in).ReadString('\n')
-	if err != nil && (line == "" || !errors.Is(err, io.EOF)) {
-		return nil, fmt.Errorf("lecture de l'adresse : %w", err)
-	}
-	u, err := url.Parse(strings.TrimSpace(line))
+// Finish stores the account authorized by the owner.
+func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string) (*control.Account, error) {
+	u, err := url.Parse(strings.TrimSpace(address))
 	if err != nil {
 		return nil, errors.New("adresse invalide")
 	}
 	q := u.Query()
-	if q.Get("state") != state {
+	if q.Get("state") != z.state {
 		return nil, errors.New("cette adresse ne correspond pas à la demande en cours, recommencer")
 	}
 	if e := q.Get("error"); e != "" {
 		return nil, fmt.Errorf("autorisation refusée : %s", e)
 	}
-	tok, err := cfg.Exchange(httpContext(ctx), q.Get("code"), oauth2.VerifierOption(verifier))
+	tok, err := z.cfg.Exchange(httpContext(ctx), q.Get("code"), oauth2.VerifierOption(z.verifier))
 	if err != nil {
 		var r *oauth2.RetrieveError
 		if errors.As(err, &r) {
@@ -117,7 +147,7 @@ func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAut
 	if tok.RefreshToken == "" {
 		return nil, errors.New("aucun jeton d'actualisation reçu")
 	}
-	c, err := Open(provider, oauth2.StaticTokenSource(tok), "")
+	c, err := Open(z.Provider, oauth2.StaticTokenSource(tok), "")
 	if err != nil {
 		return nil, err
 	}
@@ -125,9 +155,29 @@ func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAut
 	if err != nil {
 		return nil, fmt.Errorf("compte autorisé, mais son drive est illisible (API activée ? accès accordé ?) : %w", err)
 	}
-	acc := &control.Account{Alias: alias, ID: control.NewAccountID(), Provider: provider, Identity: owner}
-	acc.Sealed = a.seal(acc.ID, credentials{app.ID, app.Secret, app.Tenant, tok.RefreshToken})
+	acc := &control.Account{Alias: z.Alias, ID: control.NewAccountID(), Provider: z.Provider, Identity: owner}
+	acc.Sealed = a.seal(acc.ID, credentials{z.app.ID, z.app.Secret, z.app.Tenant, tok.RefreshToken})
 	return acc, a.store.SaveAccount(ctx, acc)
+}
+
+// Connect asks the owner to authorize an account from a terminal.
+func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAuthClient, in io.Reader, out io.Writer) (*control.Account, error) {
+	z, err := Authorize(provider, alias, app)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(out, `1. Ouvrir cette adresse dans un navigateur et autoriser l'accès en lecture :
+
+%s
+
+2. Le navigateur affiche ensuite une page inaccessible, dont l'adresse commence par
+   %s : c'est normal. Copier cette adresse complète et la coller ici :
+`, z.URL, z.Redirect)
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && (line == "" || !errors.Is(err, io.EOF)) {
+		return nil, fmt.Errorf("lecture de l'adresse : %w", err)
+	}
+	return a.Finish(ctx, z, line)
 }
 
 func (a *Accounts) seal(id string, c credentials) []byte {

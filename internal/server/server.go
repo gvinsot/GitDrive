@@ -75,6 +75,9 @@ func New(cfg Config, store *control.Store) *Server {
 	return s
 }
 
+// Service returns the implementation of the tools, for the console.
+func (s *Server) Service() *service.Service { return s.service }
+
 // Close closes the indexes.
 func (s *Server) Close() error {
 	s.mu.Lock()
