@@ -30,13 +30,14 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 - [ ] Image construite et essayée (pas de démon Docker dans l'environnement de développement initial)
 - [ ] Intégration continue : copier [ci/github-actions.yml](ci/github-actions.yml) dans `.github/workflows/`, ce qui exige la portée `workflow`
 
-**1b. Accès réel depuis les deux assistants**
+**1b. Accès distant depuis Claude**
 
-- [ ] Serveur d'autorisation OAuth embarqué : compte propriétaire, PKCE, CIMD, métadonnées RFC 9728 et RFC 8414, jetons d'actualisation
-- [ ] Réponse `403 insufficient_scope` avec la portée requise
-- [ ] Essai documenté depuis Claude et ChatGPT à travers HTTPS
+- [x] Configuration HTTPS (Caddy) ne publiant que `/mcp`, `compose.remote.yaml`
+- [x] Relais vérifié en local avec un certificat interne
+- [ ] Déploiement sur le domaine public, DNS et certificat réel
+- [ ] Essai documenté depuis un connecteur distant Claude et depuis Claude Code
 
-*Sortie : A02 sur le dépôt local. Nécessite une URL publique et un espace ChatGPT éligible.*
+*Sortie : A02 sur le dépôt local.*
 
 ### Lot 2 — Google Drive et OneDrive
 
@@ -44,7 +45,8 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 - [ ] Secrets chiffrés avec une clé hors volume de données
 - [ ] Google : OAuth, `changes.list`, exports bornés à 10 Mo
 - [ ] Microsoft Graph : OAuth, `delta` sur la racine, arbre reconstruit par identifiants, `410 Gone`
-- [ ] Extraction PDF, DOCX, XLSX et formats Google, en processus limité
+- [ ] Extraction PDF, DOCX, XLSX et formats Google, sans ordre de priorité, en processus limité
+- [ ] Identifiant distant, version et curseur conservés par document, en vue de la V2
 - [ ] Expiration de la vérification d'accès à 5 minutes, purge des dérivés
 - [ ] Console web : comptes, sélection des dossiers, explorateur, simulation d'une connexion
 
@@ -72,6 +74,18 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 
 - [ ] Corpus annoté, mesure des erreurs, puis choix du modèle pour `extract_fields`
 
+### Après la V1 — ChatGPT et OAuth
+
+- [ ] Serveur d'autorisation embarqué : compte propriétaire, PKCE, CIMD, métadonnées RFC 9728 et RFC 8414, jetons d'actualisation
+- [ ] Réponse `403 insufficient_scope` avec la portée requise
+- [ ] Essai depuis un espace ChatGPT éligible
+
+### V2 — Synchronisation bidirectionnelle
+
+- [ ] Règles de conflit et de suppression, à décider avec le propriétaire
+- [ ] Autorisations OAuth d'écriture séparées, activation par dossier
+- [ ] Simulation, journal, restauration, puis écriture vers Google Drive et OneDrive
+
 ## Limites connues du lot 1a
 
 - La recherche exige tous les termes dans un même passage d'environ 1 500 caractères, sans racinisation.
@@ -81,10 +95,11 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 - Le journal d'appels sort sur la sortie standard. Sa conservation dépend de l'hôte.
 - Aucune mesure de performance n'a été réalisée.
 
-## Décisions attendues du propriétaire
+## Décisions prises
 
-1. **Sens du pont.** La spécification exclut l'écriture vers les drives. À confirmer, car l'objectif « faire le pont » pourrait aussi désigner une synchronisation.
-2. **ChatGPT.** Une offre Business, Enterprise ou Edu est-elle disponible pour les essais ?
-3. **Accès distant.** Quel nom de domaine et quel proxy HTTPS ou tunnel utiliser ?
-4. **Corpus dominant.** Documents, scans ou tableaux : l'ordre des extracteurs du lot 2 en dépend.
-5. **Licence** du dépôt, non définie.
+Les réponses du propriétaire sont en [annexe B](SPECIFICATIONS.md#annexe-b--décisions-du-propriétaire-v03) des spécifications.
+
+## Éléments nécessaires au lot 2
+
+- Un client OAuth Google et une application Microsoft Entra, créés par le propriétaire.
+- Des comptes de test personnels et professionnels, contenant des documents fictifs.

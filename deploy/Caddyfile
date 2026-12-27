@@ -1,0 +1,16 @@
+# Seul le point d'accès MCP est public. Sondes et future console restent privées.
+{
+	admin off
+}
+
+{$GITDRIVE_DOMAIN} {
+	handle /mcp {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy gitdrive:8080
+	}
+	handle {
+		respond 404
+	}
+}

@@ -1,12 +1,12 @@
 # GitDrive — Serveur MCP pour Google Drive, OneDrive et Git
 
-**Spécifications fonctionnelles et techniques · Proposition v0.2 · 27 décembre 2026**
+**Spécifications fonctionnelles et techniques · Proposition v0.3 · 27 décembre 2026**
 
-Les corrections apportées à la v0.1 sont listées en [annexe A](#annexe-a--corrections-de-la-v02). L’ordre de réalisation détaillé et l’avancement sont dans [PLAN.md](PLAN.md).
+Les corrections apportées à la v0.1 sont listées en [annexe A](#annexe-a--corrections-de-la-v02), les décisions du propriétaire en [annexe B](#annexe-b--décisions-du-propriétaire-v03). L’ordre de réalisation détaillé et l’avancement sont dans [PLAN.md](PLAN.md).
 
 ## 1. Objectif et décisions de départ
 
-GitDrive est un service Docker auto-hébergé qui permet à Claude, à ChatGPT et aux autres clients du Model Context Protocol (MCP) de travailler sur des dossiers choisis par leur propriétaire. L’utilisateur peut poser une question, faire vérifier l’ensemble d’un corpus, obtenir les pièces justificatives et conserver un rapport dans Git, sans sélectionner manuellement chaque fichier.
+GitDrive est un service Docker auto-hébergé qui permet à Claude et, plus tard, à ChatGPT et aux autres clients du Model Context Protocol (MCP) de travailler sur des dossiers choisis par leur propriétaire. L’utilisateur peut poser une question, faire vérifier l’ensemble d’un corpus, obtenir les pièces justificatives et conserver un rapport dans Git, sans sélectionner manuellement chaque fichier.
 
 **Principe de conception** — L’assistant décide quoi chercher et comment interpréter les résultats. GitDrive parcourt les sources, contrôle les accès, exécute les traitements volumineux et restitue des réponses courtes et vérifiables. La taille du corpus ne doit pas déterminer la taille du message envoyé au modèle.
 
@@ -50,10 +50,12 @@ L’assistant lit la version Git existante et prépare une modification. La cons
 | Accès | MCP sur HTTP, interface web d’administration et d’exploration | Adaptateur local stdio, CLI |
 | Recherche | Métadonnées, texte intégral, filtres, extraits sourcés | Recherche hybride lexicale et vectorielle, OCR |
 | Analyse | Inventaire, comptage, occurrences littérales, agrégations CSV, suivi des lots | Extraction structurée par modèle local, analyse multi-feuilles et Parquet |
-| Écriture | Brouillons et commits locaux après validation | Publication sélective vers le cloud, résolution de conflits |
+| Écriture | Brouillons et commits locaux après validation | **V2 :** synchronisation bidirectionnelle avec Google Drive et OneDrive, résolution de conflits |
 | Utilisateurs | Un propriétaire, plusieurs espaces et connexions révocables | Utilisateurs multiples avec identités et permissions déléguées distinctes |
 
-Le clonage intégral des drives, la synchronisation bidirectionnelle, l’exécution libre de scripts et la sauvegarde de toutes les versions cloud sont hors du périmètre initial.
+Le clonage intégral des drives, l’exécution libre de scripts et la sauvegarde de toutes les versions cloud sont hors du périmètre initial.
+
+**Synchronisation, prévue en V2** — La V1 reste strictement en lecture sur les clouds. La V2 ajoutera une synchronisation bidirectionnelle, activée dossier par dossier. Elle exigera des autorisations OAuth d’écriture distinctes, une règle explicite de conflit et de suppression, une simulation avant le premier passage et un moyen de restauration. Pour ne pas la bloquer, la V1 conserve dès maintenant l’identifiant distant, la version observée et le curseur de changements de chaque document.
 
 ## 4. Espaces, montages et racine Git
 
@@ -63,7 +65,7 @@ Le clonage intégral des drives, la synchronisation bidirectionnelle, l’exécu
 2. Connecter un ou plusieurs comptes par OAuth. Afficher l’identité, l’organisation, les autorisations réellement demandées et les éventuelles restrictions administratives.
 3. Sélectionner des dossiers et les placer dans l’arborescence virtuelle. Montrer les fichiers et sous-dossiers inclus avant indexation. Permettre l’exclusion de sous-arbres (`/RH/**`) et d’extensions (`**/*.zip`).
 4. Choisir pour chaque montage ce qui est indexé localement et ce qui peut être transmis par MCP. Par défaut, un nouveau montage est invisible pour les assistants.
-5. Contrôler l’indexation, puis simuler la vue d’une connexion Claude ou ChatGPT. Créer une connexion en lui donnant des droits explicites.
+5. Contrôler l’indexation, puis simuler la vue d’une connexion Claude. Créer une connexion en lui donnant des droits explicites.
 6. Tester la recherche et la lecture d’un extrait. Proposer une vérification des autorisations, de la dernière synchronisation et de l’accessibilité réseau en cas d’échec.
 
 L’explorateur réunit les fichiers locaux et distants. Il indique leur origine, leur disponibilité, leur date d’indexation, les erreurs et les droits de la connexion sélectionnée. Retirer un montage ne supprime aucun fichier distant.
@@ -137,9 +139,9 @@ Le serveur expose `/mcp` en **Streamable HTTP**. L’implémentation utilise un 
 |---|---|---|
 | Client MCP exécuté sur le réseau local | Adresse privée accessible au processus client | Authentification et test d’un appel en lecture |
 | Claude avec connecteur distant | URL HTTPS sur le port 443 accessible depuis Anthropic ou tunnel compatible | Autorisation du connecteur, authentification OAuth ou jeton fixe dans l’en-tête `Authorization`, recherche et lecture |
-| ChatGPT avec application MCP personnalisée | URL HTTPS accessible depuis OpenAI ou tunnel compatible | Offre Business, Enterprise ou Edu et client web selon la documentation consultée, OAuth, découverte des outils et test de lecture |
+| ChatGPT avec application MCP personnalisée (après la V1) | URL HTTPS accessible depuis OpenAI ou tunnel compatible | Offre Business, Enterprise ou Edu et client web selon la documentation consultée, OAuth, découverte des outils et test de lecture |
 
-**Risque produit** — Une personne qui ne dispose que d’une offre ChatGPT individuelle ne peut pas, à cette date, connecter un serveur MCP personnalisé. Le critère A02 suppose un espace ChatGPT éligible.
+**Risque produit** — Une personne qui ne dispose que d’une offre ChatGPT individuelle ne peut pas, à cette date, connecter un serveur MCP personnalisé. ChatGPT est donc reporté après la V1.
 
 Un connecteur distant ne peut pas utiliser directement le `localhost` du serveur personnel. Le mode distant est désactivé à l’installation. Lorsqu’il est activé, seuls le point d’accès MCP et les routes nécessaires à l’authentification sont publiés. La console d’administration reste privée. Les capacités des clients évoluent, voir les [références techniques](#12-références-techniques).
 
@@ -348,8 +350,9 @@ Une référence de preuve contient au minimum l’espace, le document, la versio
 
 Deux autorisations indépendantes sont nécessaires. Le fournisseur cloud autorise GitDrive à lire les fichiers du propriétaire. GitDrive autorise ensuite une connexion MCP à effectuer certaines opérations sur une partie de ces fichiers. Les jetons Google et Microsoft ne sont jamais transmis au client MCP.
 
+- La V1 vise Claude, dont les connecteurs acceptent un jeton fixe envoyé en `Authorization: Bearer` sur HTTPS. OAuth est requis avant d’ouvrir un client qui ne l’accepte pas, dont ChatGPT. Les règles OAuth ci-dessous s’appliquent à partir de ce moment.
 - Utiliser OAuth pour l’accès HTTP distant selon la spécification MCP, avec découverte du serveur d’autorisation, validation de l’émetteur, de l’audience, de l’expiration et des portées. Utiliser PKCE pour le flux par code. En tant que serveur de ressources, publier les métadonnées RFC 9728 et répondre `401` ou `403` avec `WWW-Authenticate` et la portée requise. N’accepter que les jetons émis pour l’URI canonique du serveur (RFC 8707). Valider les origines HTTP et limiter les redirections aux adresses enregistrées.
-- GitDrive embarque son propre serveur d’autorisation, limité au compte propriétaire, pour rester autonome. Il prend en charge les documents de métadonnées client (CIMD) et les clients préenregistrés. L’enregistrement dynamique (DCR), déprécié par MCP, n’est ajouté que si un client visé l’exige. Il émet des jetons d’actualisation et annonce `offline_access` dans ses propres métadonnées, mais pas dans celles de la ressource. La récupération d’un document CIMD est protégée contre les accès au réseau privé (SSRF).
+- Avec OAuth, GitDrive embarque son propre serveur d’autorisation, limité au compte propriétaire, pour rester autonome. Il prend en charge les documents de métadonnées client (CIMD) et les clients préenregistrés. L’enregistrement dynamique (DCR), déprécié par MCP, n’est ajouté que si un client visé l’exige. Il émet des jetons d’actualisation et annonce `offline_access` dans ses propres métadonnées, mais pas dans celles de la ressource. La récupération d’un document CIMD est protégée contre les accès au réseau privé (SSRF).
 - Pour un client local, ou un connecteur qui accepte un secret fixe, le propriétaire peut créer un jeton révocable, lié à un espace, à des portées et à une expiration. Seule son empreinte est stockée.
 - Google Drive exige `drive.readonly`, portée restreinte donnant accès à tout le drive. `drive.file` est plus étroite, mais ne couvre que les fichiers ouverts ou partagés avec l’application et ne convient pas au suivi d’un dossier. Microsoft Graph demande `Files.Read` et `offline_access`.
 - Chaque installation utilise ses propres identifiants OAuth. Avec un projet Google externe laissé en statut « Testing », le jeton d’actualisation expire après 7 jours. L’assistant d’installation doit le signaler et guider vers un type « Internal » ou un statut « In production ».
@@ -430,7 +433,7 @@ Environnement de référence proposé — Linux, 4 cœurs, 8 Gio de RAM, SSD, co
 | ID | Scénario | Critère de réussite |
 |---|---|---|
 | A01 | Connecter deux comptes de chaque fournisseur, personnel et professionnel | Les quatre comptes coexistent. Seuls les dossiers activés apparaissent. |
-| A02 | Interroger le même espace depuis Claude et ChatGPT | Chaque client découvre les outils autorisés, retrouve le même document et lit le passage cité. Documenter versions, mode de connexion et offre testés. |
+| A02 | Interroger le même espace depuis Claude (connecteur distant) et Claude Code. ChatGPT s’ajoutera avec OAuth | Chaque client découvre les outils autorisés, retrouve le même document et lit le passage cité. Documenter versions, mode de connexion et offre testés. |
 | A03 | Renommer un dossier puis déplacer un document hors du montage | Les descendants ont le bon chemin. Le document sorti est inaccessible après détection. |
 | A04 | Rechercher une expression connue dans un PDF de 200 pages | Le texte, la page et la version correspondent au document témoin. |
 | A05 | Inclure un scan sans texte et une source en panne | Les lacunes sont explicites. Aucun résultat n’affirme une couverture totale. |
@@ -444,13 +447,15 @@ Environnement de référence proposé — Linux, 4 cœurs, 8 Gio de RAM, SSD, co
 
 ## 11. Ordre de réalisation
 
-1. **Valider l’accès réel depuis les deux assistants.** Utiliser un dépôt local et des documents fictifs. Prouver l’authentification distante, la découverte des outils, la recherche et la citation avant de développer les écrans complets.
+1. **Valider l’accès réel depuis Claude.** Utiliser un dépôt local et des documents fictifs. Prouver l’authentification distante, la découverte des outils, la recherche et la citation avant de développer les écrans complets.
 2. **Brancher les quatre types de comptes.** Livrer la sélection des dossiers, l’explorateur unifié, l’indexation incrémentale et les tests d’isolation.
 3. **Démontrer le traitement de gros volumes.** Livrer les lots persistants, l’agrégation CSV, les preuves de couverture, la gestion des pannes et les mesures de charge.
 4. **Fermer le parcours de production.** Livrer les brouillons, la revue du diff, les commits et la restauration. Exécuter toute la recette avant de déclarer la V1 compatible.
 5. **Étendre l’analyse sémantique.** Choisir un corpus métier annoté, mesurer les erreurs d’extraction, le coût et la durée, puis décider du modèle local ou externe.
 
-Les arbitrages à confirmer pendant le pilote concernent le corpus dominant (documents, scans ou tableaux), les règles de sortie des données professionnelles, le matériel cible et le besoin éventuel d’écriture distante. Les valeurs proposées permettent de démarrer le prototype sans attendre ces arbitrages.
+6. **Synchroniser (V2).** Ajouter l’écriture vers les drives selon les conditions de la section 3.
+
+Aucun type de corpus ne domine : documents, tableaux et scans sont pris en compte à égalité, dans les limites de la section 7.2. Les arbitrages à confirmer pendant le pilote concernent les règles de sortie des données professionnelles, le matériel cible et les règles de conflit de la synchronisation V2. Les valeurs proposées permettent de démarrer le prototype sans attendre ces arbitrages.
 
 ## 12. Références techniques
 
@@ -485,3 +490,13 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 | 7.3 | Comportement linguistique de la recherche non précisé | Casse et accents ignorés, pas de racinisation |
 | 8.1 | Le serveur d’autorisation OAuth n’était pas désigné | Serveur embarqué, CIMD, jetons fixes révocables |
 | 8.1 | Portées cloud et expiration à 7 jours en mode « Testing » non mentionnées | Portées nommées et avertissement à l’installation |
+
+## Annexe B — Décisions du propriétaire (v0.3)
+
+| Sujet | Décision du 27 décembre 2026 | Conséquence |
+|---|---|---|
+| Sens du pont | Synchronisation attendue en V2 | V1 en lecture sur les clouds, exigences V2 posées en section 3 |
+| Assistants | Claude seulement pour le moment | Jeton fixe suffisant, OAuth et ChatGPT reportés |
+| Accès distant | Domaine dédié du propriétaire | HTTPS sur le port 443, seul `/mcp` publié, domaine configuré hors du dépôt |
+| Corpus | Aucune dominance | Pas de format prioritaire parmi PDF, DOCX et XLSX |
+| Licence | MIT | Fichier `LICENSE` |

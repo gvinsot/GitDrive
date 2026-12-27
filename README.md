@@ -8,7 +8,7 @@ approuvés sont conservés dans Git.
 - [Plan et avancement](docs/PLAN.md)
 
 > **État : prototype (lot 1).** Seuls les fichiers des dépôts Git locaux sont servis, en lecture.
-> Les connecteurs Google Drive et OneDrive, OAuth, la console web, les lots et les brouillons ne sont pas
+> Les connecteurs Google Drive et OneDrive, la console web, les lots et les brouillons ne sont pas
 > encore développés.
 
 ## Démarrer
@@ -39,8 +39,25 @@ affiche l'écart. `gitdrive token revoke ID` prend effet à la requête suivante
 claude mcp add --transport http gitdrive http://127.0.0.1:8080/mcp --header "Authorization: Bearer gd_…"
 ```
 
-Un connecteur distant exige une URL HTTPS publique sur le port 443. Placer un proxy TLS devant GitDrive et ne
-publier que `/mcp`. ChatGPT demandera OAuth, prévu au lot 1b.
+### Depuis Claude, à distance
+
+Le domaine doit pointer vers la machine, avec les ports 80 et 443 ouverts.
+
+```sh
+cp .env.example .env     # renseigner GITDRIVE_DOMAIN, GITDRIVE_UID et GITDRIVE_GID
+docker compose -f compose.yaml -f compose.remote.yaml up -d --build
+```
+
+Caddy obtient le certificat et ne publie que `/mcp`. Si un proxy HTTPS existe déjà, garder `compose.yaml` seul
+et lui faire relayer `/mcp` vers `127.0.0.1:8080`.
+Si GitDrive tourne hors conteneur derrière un proxy de la même machine, le proxy doit envoyer `Host: 127.0.0.1` :
+sinon la protection contre le DNS rebinding répond `403`.
+
+Dans Claude : **Connectors → + Add → Add custom connector**, URL `https://VOTRE-DOMAINE/mcp`, puis
+**Sign-in method : API key**, **Send as : Authorization: Bearer**, et coller le jeton `gd_…`. Sur une offre Team ou
+Enterprise, tous les membres partagent ce jeton : lui donner des droits en conséquence.
+
+ChatGPT n'est pas pris en charge pour le moment.
 
 | Outil | Portée | Rôle |
 |---|---|---|
@@ -67,3 +84,7 @@ Go 1.27 et Git suffisent, sans CGO.
 go vet ./... && go test ./...
 go run ./cmd/gitdrive serve
 ```
+
+## Licence
+
+[MIT](LICENSE)
