@@ -1,6 +1,8 @@
 # GitDrive — Serveur MCP pour Google Drive, OneDrive et Git
 
-**Spécifications fonctionnelles et techniques · Proposition v0.1 · 27 décembre 2026**
+**Spécifications fonctionnelles et techniques · Proposition v0.2 · 27 décembre 2026**
+
+Les corrections apportées à la v0.1 sont listées en [annexe A](#annexe-a--corrections-de-la-v02). L’ordre de réalisation détaillé et l’avancement sont dans [PLAN.md](PLAN.md).
 
 ## 1. Objectif et décisions de départ
 
@@ -12,7 +14,7 @@ Le premier déploiement vise une personne qui utilise plusieurs comptes personne
 
 | Décision proposée pour la V1 | Conséquence pour l’utilisateur |
 |---|---|
-| Les originaux Google Drive et OneDrive restent en lecture seule. | L’assistant peut préparer un rapport ou une correction sans modifier les sources. |
+| GitDrive fait le pont **en lecture** depuis Google Drive et OneDrive, et **en écriture** vers Git uniquement. Les originaux cloud restent en lecture seule. | L’assistant peut préparer un rapport ou une correction sans modifier les sources. |
 | Chaque espace dispose d’une racine Git locale. | Les montages et les productions approuvées ont un historique consultable. |
 | La recherche et les calculs de base fonctionnent sans modèle embarqué ni clé d’API d’IA. | Le serveur reste utilisable sur un petit serveur domestique. |
 | Une recherche classée et un parcours exhaustif ont des contrats distincts. | Une sélection des meilleurs résultats ne peut pas être présentée comme une vérification de tout le corpus. |
@@ -59,7 +61,7 @@ Le clonage intégral des drives, la synchronisation bidirectionnelle, l’exécu
 
 1. Créer le compte propriétaire, puis un espace, par exemple « Atlas ».
 2. Connecter un ou plusieurs comptes par OAuth. Afficher l’identité, l’organisation, les autorisations réellement demandées et les éventuelles restrictions administratives.
-3. Sélectionner des dossiers et les placer dans l’arborescence virtuelle. Montrer les fichiers et sous-dossiers inclus avant indexation. Permettre l’exclusion de sous-arbres et d’extensions.
+3. Sélectionner des dossiers et les placer dans l’arborescence virtuelle. Montrer les fichiers et sous-dossiers inclus avant indexation. Permettre l’exclusion de sous-arbres (`/RH/**`) et d’extensions (`**/*.zip`).
 4. Choisir pour chaque montage ce qui est indexé localement et ce qui peut être transmis par MCP. Par défaut, un nouveau montage est invisible pour les assistants.
 5. Contrôler l’indexation, puis simuler la vue d’une connexion Claude ou ChatGPT. Créer une connexion en lui donnant des droits explicites.
 6. Tester la recherche et la lecture d’un extrait. Proposer une vérification des autorisations, de la dernière synchronisation et de l’accessibilité réseau en cas d’échec.
@@ -74,6 +76,10 @@ Le dépôt de l’espace contient un fichier `.gitdrive.yaml`. Les identifiants 
 version: 1
 workspace: atlas
 mounts:
+  - path: /Notes
+    provider: git
+    index: fulltext
+    mcp: excerpts
   - path: /Contrats
     provider: google_drive
     account: google_pro
@@ -98,14 +104,26 @@ outputs:
   - path: /Rapports
     formats: [md, csv, json]
     approval: required
+    index: fulltext
+    mcp: excerpts
 ```
 
-- Un montage associe un chemin à une identité distante. Aucun lien symbolique du système hôte n’est suivi. Les exclusions sont relatives à la racine du montage.
+- Un montage associe un chemin à une identité distante, ou, avec `provider: git`, au dossier de même chemin dans le dépôt de l’espace. Un fichier Git qui n’appartient à aucun montage ni à aucune sortie n’est ni indexé ni visible par MCP. Aucun lien symbolique du système hôte n’est suivi. Les exclusions sont relatives à la racine du montage. `*` désigne une partie d’un segment de chemin et `**` un nombre quelconque de segments.
+- Les sorties portent aussi un mode `index` et un mode `mcp`, `off` par défaut. Sans cela, un rapport approuvé ne pourrait pas être relu par un assistant.
 - Le serveur interdit les chevauchements de montages, les collisions avec les sorties et les chemins ambigus. Il conserve les noms originaux et différencie les homonymes par identifiant.
 - Un renommage distant conserve l’identité du document dans le même drive. Un déplacement hors du périmètre retire le document de la vue. Les raccourcis externes sont ignorés par défaut.
 - L’indexation `metadata` conserve les attributs utiles. Le mode `fulltext` ajoute le texte extrait. Le traitement temporaire du contenu pour calculer des agrégats nécessite une autorisation distincte, accordée ici par `mcp: aggregates`.
-- Les modes MCP sont `off`, `metadata`, `aggregates` et `excerpts`. Le mode agrégé interdit les lignes individuelles, extraits, valeurs libres et noms de fichiers. Il permet des références opaques aux anomalies. Le propriétaire voit le détail dans la console.
-- Les permissions actives restent sous le contrôle de la console. Restaurer un ancien commit ou importer un manifeste ne réactive jamais un compte, un droit ou une connexion sans validation.
+- Les modes MCP sont `off`, `metadata`, `aggregates` et `excerpts`. Ils ne forment pas une échelle : `aggregates` autorise des calculs que `metadata` interdit, mais masque les noms de fichiers que `metadata` montre. Le mode agrégé interdit les lignes individuelles, extraits, valeurs libres et noms de fichiers. Il permet des références opaques aux anomalies. Le propriétaire voit le détail dans la console.
+
+| Capacité | `off` | `metadata` | `aggregates` | `excerpts` |
+|---|---|---|---|---|
+| Racine visible dans `describe_workspace` | non | oui | oui | oui |
+| `list_files`, `search` sur les noms, lot `inventory` | non | oui | non | oui |
+| `search` sur le texte, `fetch`, lot `find_terms` | non | non | non | oui |
+| Lot `aggregate_csv` sur un profil validé | non | non | oui | oui |
+
+- `mcp: excerpts` sur un montage en `index: metadata` est refusé à la validation, car aucun texte ne serait disponible.
+- Le manifeste déclare un maximum. Les permissions actives restent sous le contrôle de la console. Restaurer un ancien commit ou importer un manifeste ne réactive jamais un compte, un droit ou une connexion sans validation.
 
 Git conserve la structure, les fichiers locaux et les productions approuvées. Le cache, l’index, les jetons, les fichiers temporaires et les copies cloud restent hors du dépôt. Un clone restitue les éléments versionnés. Reconnecter les fournisseurs et reconstruire l’index reste nécessaire.
 
@@ -113,13 +131,15 @@ Git conserve la structure, les fichiers locaux et les productions approuvées. L
 
 ### 5.1 Accès et compatibilité
 
-Le serveur expose `/mcp` en **Streamable HTTP**. L’implémentation utilise un SDK MCP maintenu, précise les versions prises en charge dans chaque livraison et teste le protocole réellement utilisé par chaque client. Les fonctions essentielles passent par les outils `tools/list` et `tools/call`. Aucune interface intégrée, ressource MCP, notification en arrière-plan ou extension de tâches n’est indispensable.
+Le serveur expose `/mcp` en **Streamable HTTP**. L’implémentation utilise un SDK MCP maintenu, précise les versions prises en charge dans chaque livraison et teste le protocole réellement utilisé par chaque client. La révision 2026-07-28 est sans session : chaque requête porte sa version et ses capacités, et le serveur n’émet aucune requête vers le client. Le serveur accepte aussi les révisions antérieures fondées sur `initialize`. Aucun état fonctionnel ne dépend donc d’une session MCP. Les fonctions essentielles passent par les outils `tools/list` et `tools/call`. Aucune interface intégrée, ressource MCP, notification en arrière-plan ou extension de tâches n’est indispensable.
 
 | Client visé | Chemin de connexion | Vérification avant mise en service |
 |---|---|---|
 | Client MCP exécuté sur le réseau local | Adresse privée accessible au processus client | Authentification et test d’un appel en lecture |
-| Claude avec connecteur distant | URL HTTPS sur le port 443 accessible depuis Anthropic ou tunnel compatible | Autorisation du connecteur, authentification, recherche et lecture |
-| ChatGPT avec application MCP personnalisée | URL HTTPS accessible depuis OpenAI ou tunnel compatible | Disponibilité selon l’offre et les règles de l’espace, découverte des outils et test de lecture |
+| Claude avec connecteur distant | URL HTTPS sur le port 443 accessible depuis Anthropic ou tunnel compatible | Autorisation du connecteur, authentification OAuth ou jeton fixe dans l’en-tête `Authorization`, recherche et lecture |
+| ChatGPT avec application MCP personnalisée | URL HTTPS accessible depuis OpenAI ou tunnel compatible | Offre Business, Enterprise ou Edu et client web selon la documentation consultée, OAuth, découverte des outils et test de lecture |
+
+**Risque produit** — Une personne qui ne dispose que d’une offre ChatGPT individuelle ne peut pas, à cette date, connecter un serveur MCP personnalisé. Le critère A02 suppose un espace ChatGPT éligible.
 
 Un connecteur distant ne peut pas utiliser directement le `localhost` du serveur personnel. Le mode distant est désactivé à l’installation. Lorsqu’il est activé, seuls le point d’accès MCP et les routes nécessaires à l’authentification sont publiés. La console d’administration reste privée. Les capacités des clients évoluent, voir les [références techniques](#12-références-techniques).
 
@@ -133,10 +153,10 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 | `list_files` | `folder_id, filters?, cursor?, limit?` | Enfants directs autorisés, type, version et curseur |
 | `search` | `query, folder_ids?, filters?, cursor?, limit?` | Résultats classés avec `id, title, url`, version et extrait si permis |
 | `fetch` | `id, version?, locator?, cursor?, max_chars?` | Texte borné, repères, version effectivement lue et suite éventuelle |
-| `start_job` | `selection, operation, idempotency_key, dry_run?` | Estimation si simulation, sinon identifiant durable et état initial |
+| `start_job` | `selection, operation, idempotency_key?, dry_run?` (clé obligatoire hors simulation) | Estimation si simulation, sinon identifiant durable et état initial |
 | `get_job` | `job_id` | Progression, couverture, erreurs, prochain délai de consultation conseillé |
 | `read_result` | `job_id, view?, group_id?, cursor?, limit?` | Synthèse, groupes, références ou anomalies paginés selon les droits |
-| `cancel_job` | `job_id` | Demande d’arrêt et dernier point de reprise |
+| `cancel_job` | `job_id` | Demande d’arrêt définitif et dernier point validé, à des fins de diagnostic |
 | `propose_change` | `path, base_commit, content, source_refs, idempotency_key` | Identifiant du brouillon, aperçu du diff et état de validation |
 | `get_change` | `change_id` | État du brouillon et identifiant du commit après approbation |
 
@@ -144,7 +164,8 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 
 - Le contexte d’espace et l’identité proviennent du jeton. L’assistant ne peut pas les substituer par des paramètres. Les identifiants opaques ne constituent jamais une preuve d’autorisation.
 - La recherche accepte une expression ou des termes et des filtres structurés sur le type, l’extension et la date de modification. Les dates sont en ISO 8601, les intervalles sont fermés à gauche et ouverts à droite. Le tri est stable avec départage par identifiant.
-- Les outils de découverte retournent 20 éléments par défaut, 100 au maximum. Un appel de lecture restitue au plus 12 000 caractères. La réponse sérialisée est plafonnée à 64 Kio. Renvoyer un curseur si l’une des limites est atteinte. Aucun contenu n’est coupé silencieusement.
+- Les outils de découverte retournent 20 éléments par défaut, 100 au maximum. Un appel de lecture restitue au plus 12 000 caractères Unicode. La réponse sérialisée est plafonnée à 64 Kio (65 536 octets), ce qui peut réduire le nombre de caractères rendus. Renvoyer un curseur si l’une des limites est atteinte. Aucun contenu n’est coupé silencieusement.
+- Sur un montage en `metadata`, `search` ne porte que sur les noms et `fetch` renvoie `POLICY_DENIED`.
 - Le curseur opaque est lié à la requête, à l’identité, aux permissions et à la génération d’index. Il expire après 15 minutes. Un changement incompatible renvoie `CURSOR_EXPIRED` et demande une nouvelle lecture.
 - Les résultats sont fournis sous forme structurée et dans une représentation textuelle JSON équivalente pour les clients qui en ont besoin. Le plafond s’applique à l’ensemble. Seuls les outils sans effet de bord sont déclarés en lecture seule.
 - Un client limité à la recherche et à la lecture peut utiliser `search` et `fetch`. Les opérations par lot exigent un client capable d’appeler les outils correspondants. La console peut aussi lancer un lot et en afficher les résultats.
@@ -180,6 +201,10 @@ Les erreurs du protocole suivent MCP. Les échecs métier passent par un résult
 | `INDEX_INCOMPLETE` | Signaler les limites, proposer d’attendre ou de réduire le périmètre |
 | `RATE_LIMITED` / `SOURCE_UNAVAILABLE` | Respecter le délai de reprise, conserver le travail déjà effectué |
 | `LIMIT_EXCEEDED` | Préciser le plafond atteint et proposer une subdivision |
+| `INVALID_ARGUMENT` | Paramètre mal formé ou hors bornes, indiquer la contrainte |
+| `CURSOR_EXPIRED` | Recommencer la lecture ou la recherche sans curseur |
+| `VERSION_UNAVAILABLE` | La version citée n’existe plus, ne pas substituer la version courante |
+| `IDEMPOTENCY_CONFLICT` | Clé déjà utilisée avec un autre corps, choisir une nouvelle clé |
 | `VERSION_CONFLICT` | Relire la version et produire une nouvelle proposition |
 | `RESULT_EXPIRED` | Proposer de relancer le traitement avec une nouvelle sélection |
 
@@ -206,7 +231,7 @@ Une sélection contient des `folder_ids` et des filtres, ou une liste de `docume
 5. **Restituer.** Conserver une synthèse compacte, des résultats paginés et un manifeste privé des sources. Un résultat n’est complet que si la sélection était à jour, que tous les candidats ont été traités et qu’aucune ligne attendue n’a été rejetée.
 6. **Expirer.** Purger les résultats temporaires après sept jours par défaut. Les productions Git approuvées suivent la politique de conservation du dépôt. Le propriétaire peut retrouver les identifiants des lots récents dans la console et les réutiliser avec la connexion d’origine.
 
-États possibles d’un lot — `queued`, `running`, `paused`, `completed`, `partial`, `failed`, `cancelled`. Les lots interrompus par un redémarrage reprennent au dernier point validé. Un arrêt demandé est définitif pour le lot. Son dernier point validé reste consultable à des fins de diagnostic. Un résultat partiel porte toujours un avertissement, y compris si aucun document n’a pu être exploité. Une sélection à jour et réellement vide est un succès avec zéro candidat.
+États possibles d’un lot — `queued`, `running`, `paused`, `completed`, `partial`, `failed`, `cancelled`. L’état `paused` est décidé par le serveur (quota fournisseur, disque presque plein) ou par le propriétaire dans la console. Aucun outil MCP ne le provoque. Les lots interrompus par un redémarrage reprennent au dernier point validé. Un arrêt demandé est définitif pour le lot. Son dernier point validé reste consultable à des fins de diagnostic. Un résultat partiel porte toujours un avertissement, y compris si aucun document n’a pu être exploité. Une sélection à jour et réellement vide est un succès avec zéro candidat.
 
 Une clé d’idempotence est liée à l’espace, à la connexion, à l’opération et au corps normalisé. Pendant la durée de conservation, rejouer la même demande retourne le même identifiant. Réutiliser la clé avec un autre corps échoue explicitement.
 
@@ -240,7 +265,7 @@ Arguments de `start_job` pour le parcours des ventes. Les identifiants de dossie
 }
 ```
 
-Le profil fixe l’encodage, le séparateur, les types, les colonnes obligatoires, les valeurs nulles et le fuseau horaire. Les opérations d’agrégation autorisées sont `sum`, `count`, `min`, `max` et `avg` sur des colonnes compatibles. Les filtres acceptent `eq`, `in`, `gte` et `lt`. Les montants utilisent une représentation décimale exacte. Les devises restent séparées. Toute colonne inconnue, expression libre ou requête SQL brute est refusée.
+Les profils sont définis dans la console et versionnés dans `.gitdrive/profiles/<nom>.yaml`. Importer un profil ne l’active pas. Le profil fixe l’encodage, le séparateur, les types, les colonnes obligatoires, les valeurs nulles et le fuseau horaire. Les opérations d’agrégation autorisées sont `sum`, `count`, `min`, `max` et `avg` sur des colonnes compatibles. Les filtres acceptent `eq`, `in`, `gte` et `lt`. Les montants utilisent une représentation décimale exacte. Les devises restent séparées. Toute colonne inconnue, expression libre ou requête SQL brute est refusée.
 
 Exemple fictif d’une première page de `read_result`. L’assistant doit annoncer que quatre fichiers manquent au calcul.
 
@@ -263,7 +288,7 @@ Exemple fictif d’une première page de `read_result`. L’assistant doit annon
      "total_ht": "1865023.40", "ventes": 807104}
   ],
   "warnings": [{"code": "MISSING_COLUMN", "files": 4}],
-  "next_cursor": "page_02"
+  "next_cursor": "b3BhcXVlLWZpY3RpZg"
 }
 ```
 
@@ -290,8 +315,8 @@ Le serveur estime d’abord la charge sur un échantillon. Il enregistre par doc
 
 ### 7.1 Synchronisation
 
-- **Google Drive.** Obtenir un jeton de départ avant l’inventaire initial, parcourir les sous-arbres autorisés, puis rejouer les changements avec `changes.list`. Une disparition peut signaler une perte d’accès. Suspendre la visibilité avant de chercher à distinguer retrait et suppression.
-- **OneDrive.** Suivre les pages Microsoft Graph `delta` jusqu’au `deltaLink`. Utiliser les identifiants du drive et de l’élément pour gérer les renommages. Le flux peut regrouper plusieurs changements successifs.
+- **Google Drive.** Obtenir un jeton de départ (`changes.getStartPageToken`) avant l’inventaire initial, parcourir les sous-arbres autorisés, puis rejouer les changements avec `changes.list`. Une disparition peut signaler une perte d’accès. Suspendre la visibilité avant de chercher à distinguer retrait et suppression.
+- **OneDrive.** Suivre les pages Microsoft Graph `delta` jusqu’au `deltaLink`. Le flux `delta` ne fournit pas `parentReference.path` et ne renvoie pas les descendants d’un dossier renommé. Reconstruire les chemins à partir des identifiants du drive, de l’élément et de son parent. Suivre la racine du drive et filtrer localement. Garder la dernière occurrence d’un élément répété. Sur `410 Gone`, reprendre l’énumération complète depuis l’URL de l’en-tête `Location`. Le flux peut regrouper plusieurs changements successifs.
 - **Local.** Indexer les fichiers autorisés du commit courant. Ignorer `.git`, les secrets, les liens symboliques, les brouillons non validés et les fichiers de configuration privés.
 - **Reprise.** Enregistrer le curseur après application durable des changements. Si un curseur devient invalide, reconstruire le périmètre concerné. Sur limitation de débit, respecter le délai fournisseur puis reprendre avec temporisation progressive.
 - **Fraîcheur.** Interroger les sources toutes les cinq minutes par défaut et vérifier périodiquement la cohérence des sous-arbres. Afficher le dernier succès par source, le nombre de documents en attente et les erreurs. Une source indisponible ne doit jamais apparaître comme un dossier vide.
@@ -309,11 +334,11 @@ Certains flux de changements couvrent un drive entier. Filtrer les événements 
 | XLSX et Google Sheets | Valeurs disponibles par feuille, export XLSX si nécessaire | Feuille et plage de cellules |
 | Scan sans texte, image, fichier chiffré, format inconnu | Métadonnées et motif d’indisponibilité | Aucun extrait inventé |
 
-Les conversions sont des représentations dérivées. Ne pas exécuter de macros, recalculer les formules ni charger de ressources externes. Une limite d’export ou une extraction partielle doit être visible. Les versions des parseurs font partie de la clé de cache. Un changement de parseur peut déclencher une réindexation sans modifier les sources.
+Les conversions sont des représentations dérivées. Ne pas exécuter de macros, recalculer les formules ni charger de ressources externes. L’export Google (`files.export`) est limité à 10 Mo. Un document plus lourd est signalé comme indisponible. Une limite d’export ou une extraction partielle doit être visible. Les versions des parseurs font partie de la clé de cache. Un changement de parseur peut déclencher une réindexation sans modifier les sources.
 
 ### 7.3 Index et provenance
 
-Les fragments suivent les paragraphes, pages ou lignes et conservent leurs coordonnées. La première version utilise un index lexical classé par pertinence. Les filtres d’espace et de droits sont appliqués avant le classement, le comptage et la génération d’extraits. Les occurrences dans des fragments qui se chevauchent sont dédupliquées par position.
+Les fragments suivent les paragraphes, pages ou lignes et conservent leurs coordonnées. La première version utilise un index lexical classé par pertinence, insensible à la casse et aux accents, sans racinisation : « reconduction » ne retrouve pas « reconduit ». Les filtres d’espace et de droits sont appliqués avant le classement, le comptage et la génération d’extraits. Les occurrences dans des fragments qui se chevauchent sont dédupliquées par position.
 
 Une référence de preuve contient au minimum l’espace, le document, la version observée, le repère et la date d’extraction. La console permet de remonter d’un calcul à son manifeste. En cas de perte d’accès, aucune ancienne référence ne permet de contourner les permissions courantes.
 
@@ -323,9 +348,13 @@ Une référence de preuve contient au minimum l’espace, le document, la versio
 
 Deux autorisations indépendantes sont nécessaires. Le fournisseur cloud autorise GitDrive à lire les fichiers du propriétaire. GitDrive autorise ensuite une connexion MCP à effectuer certaines opérations sur une partie de ces fichiers. Les jetons Google et Microsoft ne sont jamais transmis au client MCP.
 
-- Utiliser OAuth pour l’accès HTTP distant selon la spécification MCP, avec découverte du serveur d’autorisation, validation de l’émetteur, de l’audience, de l’expiration et des portées. Utiliser PKCE pour le flux par code. Valider les origines HTTP et limiter les redirections aux adresses enregistrées.
+- Utiliser OAuth pour l’accès HTTP distant selon la spécification MCP, avec découverte du serveur d’autorisation, validation de l’émetteur, de l’audience, de l’expiration et des portées. Utiliser PKCE pour le flux par code. En tant que serveur de ressources, publier les métadonnées RFC 9728 et répondre `401` ou `403` avec `WWW-Authenticate` et la portée requise. N’accepter que les jetons émis pour l’URI canonique du serveur (RFC 8707). Valider les origines HTTP et limiter les redirections aux adresses enregistrées.
+- GitDrive embarque son propre serveur d’autorisation, limité au compte propriétaire, pour rester autonome. Il prend en charge les documents de métadonnées client (CIMD) et les clients préenregistrés. L’enregistrement dynamique (DCR), déprécié par MCP, n’est ajouté que si un client visé l’exige. Il émet des jetons d’actualisation et annonce `offline_access` dans ses propres métadonnées, mais pas dans celles de la ressource. La récupération d’un document CIMD est protégée contre les accès au réseau privé (SSRF).
+- Pour un client local, ou un connecteur qui accepte un secret fixe, le propriétaire peut créer un jeton révocable, lié à un espace, à des portées et à une expiration. Seule son empreinte est stockée.
+- Google Drive exige `drive.readonly`, portée restreinte donnant accès à tout le drive. `drive.file` est plus étroite, mais ne couvre que les fichiers ouverts ou partagés avec l’application et ne convient pas au suivi d’un dossier. Microsoft Graph demande `Files.Read` et `offline_access`.
+- Chaque installation utilise ses propres identifiants OAuth. Avec un projet Google externe laissé en statut « Testing », le jeton d’actualisation expire après 7 jours. L’assistant d’installation doit le signaler et guider vers un type « Internal » ou un statut « In production ».
 - Demander les permissions déléguées minimales compatibles avec l’usage. Si un fournisseur exige un consentement plus large que les dossiers choisis, l’indiquer avant connexion. Ne jamais présenter le filtre local comme une garantie imposée par le fournisseur.
-- Séparer les droits `catalog.read`, `content.read`, `jobs.run` et `drafts.write`. Aucun droit MCP ne permet d’administrer les comptes, de changer les politiques ou d’approuver un brouillon.
+- Séparer les droits `catalog.read`, `content.read`, `jobs.run` et `drafts.write`. `list_files` exige le premier, `search` sur le texte et `fetch` le deuxième. `find_terms` exige `jobs.run` et `content.read`. Aucun droit MCP ne permet d’administrer les comptes, de changer les politiques ou d’approuver un brouillon.
 - Calculer les droits effectifs par intersection des droits du fournisseur, de l’espace, du montage et de la connexion. Les exclusions sont prioritaires. Une connexion à un espace professionnel ne peut pas découvrir l’existence de l’espace personnel. En V1, deux espaces indépendants ont des dépôts, des index et des caches distincts.
 - Toute révocation locale prend effet au prochain appel et interrompt les lots concernés. Pour les sources distantes, fixer une durée maximale de validité de la vérification des accès, cinq minutes par défaut. Au-delà, bloquer les réponses concernées si la vérification échoue. Permettre un contrôle en ligne avant chaque lecture sensible.
 - À la détection d’un retrait, invalider aussi les extraits, curseurs, résultats dérivés et brouillons concernés. Suspendre l’exposition MCP des rapports Git liés jusqu’à révision. Purger les données dérivées hors Git sous 24 heures. Les commits et sauvegardes déjà créés nécessitent une politique de conservation propre.
@@ -427,8 +456,32 @@ Les arbitrages à confirmer pendant le pilote concernent le corpus dominant (doc
 
 Documentation officielle consultée le 27 décembre 2026. Vérifier les versions des clients, les conditions d’accès et les autorisations OAuth à chaque livraison.
 
-- MCP — [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports), [autorisation](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) et [outils](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+- MCP — [Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports), [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http), [autorisation](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) et [outils](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 - OpenAI — [Connexion de serveurs MCP personnalisés dans ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
 - Anthropic — [Connecteurs distants et prérequis réseau de Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+- Google OAuth — [Expiration des jetons d’actualisation](https://developers.google.com/identity/protocols/oauth2).
 - Google Drive — [Choix des autorisations](https://developers.google.com/workspace/drive/api/guides/api-specific-auth?hl=fr), [suivi des changements](https://developers.google.com/workspace/drive/api/reference/rest/v3/changes/list), [retrait d’un objet](https://developers.google.com/workspace/drive/api/reference/rest/v3/changes), [formats d’export](https://developers.google.com/workspace/drive/api/guides/ref-export-formats?hl=fr) et [limites de files.export](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/export).
 - Microsoft Graph — [Synchronisation delta, permissions et limites de suivi](https://learn.microsoft.com/en-us/graph/api/driveitem-delta?view=graph-rest-1.0).
+
+## Annexe A — Corrections de la v0.2
+
+La version d’origine reste consultable dans l’historique Git de ce fichier.
+
+| Section | Problème relevé dans la v0.1 | Correction |
+|---|---|---|
+| 1 | Le sens du « pont » entre les drives et Git restait implicite | Lecture depuis les clouds, écriture vers Git uniquement |
+| 4.2 | Les fichiers Git locaux étaient une source V1 sans moyen de les déclarer | Fournisseur `git`, tout fichier non déclaré reste invisible |
+| 4.2 | Les rapports approuvés n’avaient aucun mode de lecture, alors que le parcours 2.3 les relit | `index` et `mcp` sur les sorties |
+| 4.2 | Les modes MCP n’étaient pas reliés aux outils | Matrice des capacités et refus des combinaisons impossibles |
+| 5.1 | Le caractère sans session de MCP 2026-07-28 n’était pas pris en compte | Aucun état fonctionnel lié à une session |
+| 5.1 | L’offre ChatGPT requise contredisait potentiellement la cible « une personne » | Risque explicite sur A02 |
+| 5.2 | Clé d’idempotence obligatoire même en simulation | Obligatoire seulement hors `dry_run` |
+| 5.2, 6.2 | `cancel_job` annonçait une reprise, alors que l’arrêt est définitif | Dernier point validé, pour diagnostic |
+| 5.4 | Des codes utilisés dans le texte manquaient au tableau | Ajout de quatre codes |
+| 6.2 | Origine de l’état `paused` non définie | Serveur ou console seulement |
+| 6.3 | Emplacement des profils non défini, curseur d’exemple lisible | Fichiers versionnés sans activation, curseur opaque |
+| 7.1 | Les limites du flux `delta` (chemin absent, `410 Gone`) étaient omises | Arbre reconstruit par identifiants et reprise complète |
+| 7.2 | Limite d’export Google non chiffrée | 10 Mo, indisponibilité signalée |
+| 7.3 | Comportement linguistique de la recherche non précisé | Casse et accents ignorés, pas de racinisation |
+| 8.1 | Le serveur d’autorisation OAuth n’était pas désigné | Serveur embarqué, CIMD, jetons fixes révocables |
+| 8.1 | Portées cloud et expiration à 7 jours en mode « Testing » non mentionnées | Portées nommées et avertissement à l’installation |
