@@ -1,0 +1,25 @@
+---
+name: add-mcp-tool
+description: Procédure pour ajouter ou modifier un outil MCP de GitDrive (contrat, droits, limites, tests, documentation). À utiliser pour start_job, get_job, read_result, propose_change et tout changement d'entrée ou de sortie d'un outil existant.
+---
+
+# Ajouter ou modifier un outil MCP
+
+1. **Contrat.** Lire `docs/SPECIFICATIONS.md` §5.2 à §5.4 (et §6 pour les lots, §8 pour les droits). Les noms d'outils et de champs
+   sont stables : ne pas renommer un champ publié.
+2. **Service**, dans `internal/service`. Prendre `List` comme modèle :
+   - types `XxxRequest` et résultat, avec les étiquettes `json` et `jsonschema` : le schéma en est déduit ;
+   - `s.begin(ctx, conn)`, puis `defer ss.close()` ;
+   - droits par `ss.roots`, `ss.available(root)` et `ss.textAllowed(root)`. Objet hors périmètre : `errNotFound` ;
+   - bornes par `checkLimit` et `fits`, pagination par `fingerprint`, `offset` et `nextCursor` ;
+   - échecs métier par `fail(Code…, "message en français")`. Toute autre erreur devient `INTERNAL`.
+3. **Déclaration** avec `addTool` dans `mcpServer` (`internal/server/server.go`), sous la portée requise. La description
+   s'adresse à l'assistant : dire quand appeler l'outil et comment poursuivre.
+   `addTool` marque l'outil en lecture seule et idempotent : l'adapter pour un outil qui a des effets.
+   Une nouvelle portée s'ajoute à `control.Scopes` ; vérifier alors les droits accordés par défaut à la création d'un jeton.
+4. **Tests** dans `internal/server`, par le protocole avec `setup`, `connect` et `call`. Couvrir au moins :
+   le cas nominal, une portée manquante (`TestScopes`), les racines `off`, `metadata` et `aggregates` (`TestIsolationBetweenModes`),
+   les exclusions, la pagination et les arguments invalides.
+5. **Essai réel** : `scripts/dev.sh start`, puis `scripts/dev.sh call OUTIL '{…}'`.
+6. **Documentation** : tableau des outils du README, `docs/PLAN.md`, et la spécification si le contrat change.
+7. `scripts/check.sh`.

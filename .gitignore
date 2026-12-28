@@ -12,3 +12,8 @@ coverage.*
 *.db-shm
 *.db-wal
 .env
+
+# Instance locale de scripts/dev.sh et réglages personnels des agents
+/.dev/
+/.claude/settings.local.json
+/CLAUDE.local.md

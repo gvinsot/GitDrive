@@ -1,0 +1,70 @@
+# Architecture du code
+
+Ce document décrit le code existant. Le comportement visé est dans les [spécifications](SPECIFICATIONS.md),
+l'avancement dans le [plan](PLAN.md).
+
+## Paquets
+
+Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus de lui dans ce tableau.
+
+| Paquet | Rôle | Points d'entrée |
+|---|---|---|
+| `internal/manifest` | Analyse stricte de `.gitdrive.yaml`, modes, exclusions | `Parse`, `Root`, `Mount.Excluded` |
+| `internal/secret` | Chiffrement avec une clé hors du volume de données | `Load`, `Box.Seal` |
+| `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `ParserVersion` |
+| `internal/gitrepo` | Dépôts des espaces, par l'exécutable `git` | `Repo.Files`, `Repo.CommitFile` |
+| `internal/control` | Base privée : politiques, connexions, comptes, clé de console | `Store` |
+| `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector`, `Accounts` |
+| `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives) |
+| `internal/workspace` | Actions du propriétaire sur un espace | `Manager.Approve`, `Manager.AddMount` |
+| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs | `Describe`, `List`, `Search`, `Fetch` |
+| `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
+| `internal/console` | Interface web du propriétaire, HTML rendu par le serveur | `New`, `assets/` |
+| `cmd/gitdrive` | Commandes et configuration par variables d'environnement | `run`, `serve` |
+
+## Flux
+
+**Approbation.** Le manifeste commité est relu par `workspace.Manager.Approve`, qui en copie le contenu dans
+`control.db`. Tout le reste lit cette copie.
+
+**Indexation.** `Server.Run` appelle `Sync` à chaque `GITDRIVE_SYNC_INTERVAL` : `Index.Sync` indexe le commit courant.
+Pour les drives, des tâches de fond exécutent `cloudStep` : `Remote.Poll` suit les changements et vérifie
+l'accès, `Remote.Extract` télécharge et découpe les textes en attente.
+
+**Appel MCP.** `/mcp` → contrôle de l'origine → jeton (`Server.verify`) → `mcpServer`, qui ne déclare que les outils permis
+par les portées → `addTool`, qui journalise et met en forme les erreurs → `service`. Chaque méthode commence par
+`Service.begin` :
+
+- une transaction de lecture, donc une vue cohérente de l'index ;
+- les racines visibles, hors `off` ;
+- `INDEX_INCOMPLETE` tant que l'index n'a pas appliqué la politique active ;
+- le blocage des drives dont l'accès n'est plus vérifié depuis `GITDRIVE_ACCESS_TTL`.
+
+**Console.** Elle appelle les mêmes méthodes de `service` : la simulation montre exactement ce que voit un assistant.
+
+## Données
+
+| Emplacement | Contenu | Reconstructible |
+|---|---|---|
+| `GITDRIVE_DB_DIR/control.db` | Politiques approuvées, empreintes des jetons, comptes chiffrés | Non |
+| `GITDRIVE_DB_DIR/index-ESPACE.db` | Noms, textes, positions de synchronisation | Oui |
+| `GITDRIVE_REPOS_DIR/ESPACE` | Dépôt Git de l'espace, avec `.gitdrive.yaml` | Non |
+| `GITDRIVE_KEY_FILE` | Clé de chiffrement des comptes | Non |
+
+## Où modifier quoi
+
+| Besoin | Fichiers |
+|---|---|
+| Outil MCP | `internal/service/service.go`, `internal/server/server.go` (skill `add-mcp-tool`) |
+| Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
+| Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
+| Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
+| Page de console | `internal/console` : route dans `console.go`, gabarit dans `assets/` |
+| Commande ou variable | `cmd/gitdrive/main.go` : `usage`, `run`, `serve` |
+
+## Tests
+
+`internal/server` porte l'essentiel : `setup` crée un espace complet et un serveur HTTP, `connect` un vrai client MCP, `call`
+exécute un outil et vérifie la taille de la réponse. `bothProviders` rejoue un test sur Google et OneDrive simulés,
+`openConsole` pilote la console. `cloud`, `console`, `control`, `index` et `service` n'ont pas de tests propres : ils sont
+couverts par là.

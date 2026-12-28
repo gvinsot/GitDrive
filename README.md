@@ -96,9 +96,11 @@ ChatGPT n'est pas pris en charge pour le moment.
 Go 1.27 et Git suffisent, sans CGO. `pdftotext` (Poppler) est nécessaire pour lire les PDF.
 
 ```sh
-go vet ./... && go test ./...
-go run ./cmd/gitdrive serve
+scripts/check.sh        # format, modules, vet et tests
+scripts/dev.sh start    # instance locale jetable avec un espace de démonstration
 ```
+
+[Architecture](docs/ARCHITECTURE.md) · [Consignes pour les agents IA](AGENTS.md)
 
 ## Licence
 
