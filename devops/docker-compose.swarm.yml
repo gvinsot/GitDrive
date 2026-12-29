@@ -1,0 +1,82 @@
+# Stack Docker Swarm déployée par PulsarCD, derrière l'edge Traefik + WAF du cluster.
+# Réglages : devops/.env, à partir de devops/.env.example. Mode d'emploi : docs/PULSARCD.md
+services:
+  gitdrive:
+    image: registry.methodinfo.fr/gitdrive:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${VERSION:-dev}
+    environment:
+      # La console n'est jamais publiée, et le réseau proxy est partagé avec d'autres stacks.
+      - GITDRIVE_CONSOLE_ADDR=off
+      - GITDRIVE_ALLOWED_ORIGINS=${GITDRIVE_ALLOWED_ORIGINS:-}
+      - GITDRIVE_GOOGLE_CLIENT_ID=${GITDRIVE_GOOGLE_CLIENT_ID:-}
+      # Suffixe _SECRET : PulsarCD en fait un secret Docker, lu dans /run/secrets.
+      - GITDRIVE_GOOGLE_CLIENT_SECRET=${GITDRIVE_GOOGLE_CLIENT_SECRET:-}
+      - GITDRIVE_MICROSOFT_CLIENT_ID=${GITDRIVE_MICROSOFT_CLIENT_ID:-}
+      - GITDRIVE_MICROSOFT_TENANT=${GITDRIVE_MICROSOFT_TENANT:-common}
+    networks:
+      - proxy
+    volumes:
+      - gitdrive-db:/data/db
+      - gitdrive-repos:/data/repos
+      # Clé de chiffrement des comptes : à sauvegarder séparément des données.
+      - gitdrive-keys:/secrets
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 536870912
+    read_only: true
+    cap_drop:
+      - ALL
+    # Ignoré par les versions de Docker qui ne le gèrent pas dans une stack.
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "gitdrive", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      # Une seule instance : SQLite et les dépôts Git sont sur des volumes locaux.
+      replicas: 1
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 5s
+      placement:
+        constraints:
+          # Les volumes ne suivent pas le service d'un nœud à l'autre.
+          - node.hostname == ${GITDRIVE_NODE_HOSTNAME:?GITDRIVE_NODE_HOSTNAME doit nommer le noeud qui porte les volumes}
+      resources:
+        limits:
+          memory: 4G
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.services.gitdrive.loadbalancer.server.port=8080"
+
+        # HTTPS : seul /mcp est public, les sondes restent internes
+        - "traefik.http.routers.gitdrive.rule=Host(`${TRAEFIK_HOST:?TRAEFIK_HOST doit contenir le nom public}`) && Path(`/mcp`)"
+        - "traefik.http.routers.gitdrive.entrypoints=websecure"
+        - "traefik.http.routers.gitdrive.tls.certresolver=letsencrypt"
+        - "traefik.http.routers.gitdrive.middlewares=global@file"
+        - "traefik.http.routers.gitdrive.service=gitdrive"
+
+        # HTTP : redirection vers HTTPS
+        - "traefik.http.routers.gitdrive-http.rule=Host(`${TRAEFIK_HOST}`) && Path(`/mcp`)"
+        - "traefik.http.routers.gitdrive-http.entrypoints=web"
+        - "traefik.http.routers.gitdrive-http.middlewares=redirect-to-https@file"
+        - "traefik.http.routers.gitdrive-http.service=noop@internal"
+
+networks:
+  proxy:
+    external: true
+
+volumes:
+  gitdrive-db:
+  gitdrive-repos:
+  gitdrive-keys:

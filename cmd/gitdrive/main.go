@@ -47,13 +47,18 @@ GITDRIVE_ALLOWED_ORIGINS (origines de navigateur, séparées par des virgules),
 GITDRIVE_CONSOLE_ADDR (127.0.0.1:8081, ou off), GITDRIVE_CONSOLE_HOSTS (noms admis, hors machine locale),
 GITDRIVE_KEY_FILE (secrets/gitdrive.key), GITDRIVE_CLOUD_INTERVAL (2m), GITDRIVE_ACCESS_TTL (5m),
 GITDRIVE_GOOGLE_CLIENT_ID, GITDRIVE_GOOGLE_CLIENT_SECRET,
-GITDRIVE_MICROSOFT_CLIENT_ID, GITDRIVE_MICROSOFT_TENANT (common)
+GITDRIVE_MICROSOFT_CLIENT_ID, GITDRIVE_MICROSOFT_TENANT (common).
+Une variable GITDRIVE_* vide est lue dans /run/secrets/NOM si ce fichier existe (secrets Docker).
 `
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+	err := loadSecrets(secretsDir)
+	if err == nil {
+		err = run(ctx, os.Args[1:], os.Stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "gitdrive:", err)
 		os.Exit(1)
 	}

@@ -7,6 +7,7 @@ approuvés sont conservés dans Git.
 - [Spécifications](docs/SPECIFICATIONS.md)
 - [Connecter Google Drive et OneDrive](docs/CONNECTEURS.md)
 - [Utiliser la console](docs/CONSOLE.md)
+- [Déployer avec PulsarCD](docs/PULSARCD.md) (Docker Swarm)
 - [Plan et avancement](docs/PLAN.md)
 
 > **État : prototype (lot 2).** Les dossiers Google Drive et OneDrive choisis et les dépôts Git locaux sont
@@ -90,6 +91,8 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `GITDRIVE_GOOGLE_CLIENT_ID`, `_SECRET` | vide | Client OAuth Google |
 | `GITDRIVE_MICROSOFT_CLIENT_ID`, `_TENANT` | vide, `common` | Application Microsoft Entra |
 | `GITDRIVE_ALLOWED_ORIGINS` | vide | Origines de navigateur admises sur `/mcp` |
+
+Une variable `GITDRIVE_*` vide est lue dans `/run/secrets/NOM` si ce fichier existe (secrets Docker).
 
 ## Développer
 

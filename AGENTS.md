@@ -23,6 +23,7 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
 - [docs/SPECIFICATIONS.md](docs/SPECIFICATIONS.md) : référence longue. Lire la section utile (`grep -n '^##'`) : §4 manifeste,
   §5 contrat MCP, §6 lots, §7 indexation, §8 sécurité, §10 recette. L'annexe B prime : décisions du propriétaire.
 - [docs/CONNECTEURS.md](docs/CONNECTEURS.md), [docs/CONSOLE.md](docs/CONSOLE.md) : modes d'emploi du propriétaire.
+- [docs/PULSARCD.md](docs/PULSARCD.md) : stack Swarm de `devops/`, déployée par PulsarCD.
 
 ## Règles à ne pas enfreindre
 
@@ -43,8 +44,8 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
   sans réseau externe : les drives sont simulés par `fakeCloud`.
 - Pas de nouvelle dépendance sans nécessité. Garder `CGO_ENABLED=0` possible.
 - Une modification met à jour la documentation concernée, et les cases de `docs/PLAN.md` si un critère est **vérifié**.
-- Une nouvelle variable `GITDRIVE_*` se déclare dans l'aide de `cmd/gitdrive/main.go`, le README, et `compose.yaml` si elle
-  est réglable en conteneur.
+- Une nouvelle variable `GITDRIVE_*` se déclare dans l'aide de `cmd/gitdrive/main.go` et le README. Si elle est réglable en
+  conteneur, l'ajouter aussi à `compose.yaml`, à la stack de `devops/` et aux deux `.env.example`.
 
 ## Pièges
 

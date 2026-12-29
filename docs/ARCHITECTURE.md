@@ -60,7 +60,7 @@ par les portées → `addTool`, qui journalise et met en forme les erreurs → `
 | Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
 | Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
 | Page de console | `internal/console` : route dans `console.go`, gabarit dans `assets/` |
-| Commande ou variable | `cmd/gitdrive/main.go` : `usage`, `run`, `serve` |
+| Commande ou variable | `cmd/gitdrive/main.go` : `usage`, `run`, `serve` ; secrets Docker dans `secrets.go` |
 
 ## Tests
 
