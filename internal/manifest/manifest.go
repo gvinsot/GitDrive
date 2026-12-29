@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -24,6 +26,9 @@ const (
 	ProviderGit         = "git"
 	ProviderGoogleDrive = "google_drive"
 	ProviderOneDrive    = "onedrive"
+	// ProviderRepository is a separate repository kept next to the one of the
+	// workspace, created empty or copied from an https address.
+	ProviderRepository = "git_repository"
 )
 
 // Index modes.
@@ -51,6 +56,11 @@ var aliasRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 // ValidAlias reports whether s may name a cloud account.
 func ValidAlias(s string) bool { return aliasRE.MatchString(s) }
 
+var repositoryRE = regexp.MustCompile(`^[a-z0-9]{8,64}$`)
+
+// ValidRepository reports whether s may identify a separate repository.
+func ValidRepository(s string) bool { return repositoryRE.MatchString(s) }
+
 // Manifest is the content of .gitdrive.yaml.
 type Manifest struct {
 	Version   int      `yaml:"version"`
@@ -63,14 +73,18 @@ type Manifest struct {
 
 // Mount maps a virtual path to a source.
 type Mount struct {
-	Path     string   `yaml:"path"`
-	Provider string   `yaml:"provider"`
-	Account  string   `yaml:"account"`
-	DriveID  string   `yaml:"drive_id"`
-	FolderID string   `yaml:"folder_id"`
-	Index    string   `yaml:"index"`
-	MCP      string   `yaml:"mcp"`
-	Exclude  []string `yaml:"exclude"`
+	Path     string `yaml:"path"`
+	Provider string `yaml:"provider"`
+	Account  string `yaml:"account"`
+	DriveID  string `yaml:"drive_id"`
+	FolderID string `yaml:"folder_id"`
+	// Repository identifies the local copy of a git_repository mount. URL is
+	// where it is updated from, empty if it only exists here.
+	Repository string   `yaml:"repository"`
+	URL        string   `yaml:"url"`
+	Index      string   `yaml:"index"`
+	MCP        string   `yaml:"mcp"`
+	Exclude    []string `yaml:"exclude"`
 
 	excludeREs []*regexp.Regexp
 }
@@ -145,7 +159,22 @@ func (mt *Mount) validate() error {
 	if err := validatePath(mt.Path); err != nil {
 		return err
 	}
+	if mt.Provider != ProviderRepository && (mt.Repository != "" || mt.URL != "") {
+		return errors.New("only a git_repository mount takes a repository or a url")
+	}
 	switch mt.Provider {
+	case ProviderRepository:
+		if mt.Account != "" || mt.DriveID != "" || mt.FolderID != "" {
+			return errors.New("a git_repository mount takes no account, drive_id or folder_id")
+		}
+		if !ValidRepository(mt.Repository) {
+			return fmt.Errorf("invalid repository identifier %q", mt.Repository)
+		}
+		if mt.URL != "" {
+			if err := ValidateURL(mt.URL); err != nil {
+				return err
+			}
+		}
 	case ProviderGit:
 		if mt.Account != "" || mt.DriveID != "" || mt.FolderID != "" {
 			return errors.New("a git mount takes no account, drive_id or folder_id")
@@ -161,7 +190,7 @@ func (mt *Mount) validate() error {
 	default:
 		return fmt.Errorf("unknown provider %q", mt.Provider)
 	}
-	if mt.Provider != ProviderGit && !ValidAlias(mt.Account) {
+	if (mt.Provider == ProviderGoogleDrive || mt.Provider == ProviderOneDrive) && !ValidAlias(mt.Account) {
 		return fmt.Errorf("invalid account alias %q", mt.Account)
 	}
 	if err := validateModes(&mt.Index, &mt.MCP); err != nil {
@@ -222,11 +251,26 @@ func validateModes(index, mcp *string) error {
 	return nil
 }
 
+// ValidateURL checks the address of a repository. It is written in the
+// manifest, hence it must not hold any credentials.
+func ValidateURL(address string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host == "" || strings.Trim(u.Path, "/") == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsFunc(address, unicode.IsControl) {
+		return errors.New("url must look like https://host/path, without user, password or parameters")
+	}
+	return nil
+}
+
+// ValidatePath checks a path of the virtual tree. It refuses the locations
+// reserved to git and to GitDrive.
+func ValidatePath(p string) error { return validatePath(p) }
+
 func validatePath(p string) error {
 	if !strings.HasPrefix(p, "/") || p == "/" || path.Clean(p) != p {
 		return errors.New("path must be absolute, normalized and different from /")
 	}
-	if strings.ContainsAny(p, "\\\x00\r\n") {
+	if strings.ContainsRune(p, '\\') || strings.ContainsFunc(p, unicode.IsControl) {
 		return errors.New("path contains a forbidden character")
 	}
 	for seg := range strings.SplitSeq(p[1:], "/") {
@@ -309,7 +353,9 @@ func (r Root) Excluded(p string) bool { return r.mount != nil && r.mount.Exclude
 func (r Root) Mount() *Mount { return r.mount }
 
 // Remote reports whether the files come from a cloud account.
-func (r Root) Remote() bool { return r.Provider != ProviderGit }
+func (r Root) Remote() bool {
+	return r.Provider == ProviderGoogleDrive || r.Provider == ProviderOneDrive
+}
 
 // NamesVisible reports whether file names may leave through MCP.
 func (r Root) NamesVisible() bool { return r.MCP == MCPMetadata || r.MCP == MCPExcerpts }

@@ -1,0 +1,123 @@
+{{define "home"}}{{template "top" .}}
+<div class="hero"><h1>Espaces</h1><p>Choisir un espace pour ouvrir ses fichiers. Chacun est un dépôt Git isolé des autres.</p></div>
+<div class="cards spaces">
+{{range .Data.Spaces}}<a class="card" href="/spaces/{{.Name}}"><span class="tile">{{icon "files"}}</span><strong>{{.Name}}</strong>
+<small>{{plural .Items "élément" "éléments"}} à la racine</small>
+<span class="card-end">{{range .Providers}}<span title="{{label .}}">{{icon .}}</span>{{end}}
+{{if .Problem}}<span class="chip bad">Configuration illisible</span>{{else if .Pending}}<span class="chip pending">Partage à approuver</span>{{end}}</span></a>{{end}}
+<form class="card create" method="post" action="/spaces"><span class="tile">{{icon "plus"}}</span><label for="name"><strong>Nouvel espace</strong></label>
+<div class="inline"><input id="name" name="name" required pattern="[a-z0-9][a-z0-9\-]*" maxlength="63" placeholder="atlas" title="Minuscules, chiffres et tirets"><button>Créer</button></div>
+<small>Minuscules, chiffres et tirets</small></form>
+</div>{{template "bottom" .}}{{end}}
+
+{{define "folder"}}{{template "top" .}}{{with .Data}}{{$ws := .Space}}
+<div class="toolbar">{{template "crumbs" .Crumbs}}
+<div class="actions">
+{{with .Original}}<a class="button quiet" href="{{.}}" target="_blank" rel="noopener noreferrer">{{icon "external"}}Ouvrir l'original</a>{{end}}
+{{if .Root}}{{if and .IsRoot .Root.Mount}}{{if .Root.Mount.URL}}<form method="post" action="/spaces/{{$ws}}/refresh"><input type="hidden" name="path" value="{{.Path}}"><button class="quiet">{{icon "refresh"}}Actualiser</button></form>{{end}}{{end}}{{end}}
+{{if not .ReadOnly}}<button popovertarget="pop-new">{{icon "plus"}}Nouveau</button>
+<div popover id="pop-new" class="menu-list">
+<button popovertarget="pop-file">{{icon "new-file"}}Fichier</button>
+<a href="/spaces/{{$ws}}/new-folder?in={{.Path}}">{{icon "folder"}}Dossier, drive ou dépôt</a></div>
+<div popover id="pop-file" class="dialog"><h2>Nouveau fichier</h2>{{template "file-form" (dict "Space" $ws "In" .Path "Name" "" "Type" "md" "Types" fileTypes)}}</div>{{end}}
+{{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer ce dossier" title="Supprimer ce dossier">{{icon "trash"}}</button>
+<div popover id="pop-delete" class="dialog"><h2>Supprimer ce dossier ?</h2><p>Tous ses fichiers sont supprimés. Ils restent dans l'historique Git.</p>
+<form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
+</div></div>
+<div class="facts">
+{{if .Root}}{{if ne .Root.Provider "git"}}<span class="chip source">{{icon .Root.Provider}}{{label .Root.Provider}}</span>{{end}}{{if .Root.Output}}<span class="chip">Livrables</span>{{end}}{{end}}
+{{if .Path}}{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}{{end}}
+{{if .ReadOnly}}<span class="chip">Lecture seule</span>{{end}}
+{{if .Root}}{{with .Root.Mount}}{{with .URL}}<small>Copie de {{.}}</small>{{end}}{{end}}{{end}}</div>
+
+{{if .Folders}}<h2 class="group">Dossiers</h2><div class="cards folders">
+{{range .Folders}}<a class="card{{if .Hidden}} muted{{end}}" href="{{.URL}}">{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}
+<span class="card-text"><strong>{{.Name}}</strong><small>{{if .Hidden}}Exclu du partage{{else if and .Provider (ne .Provider "git")}}{{label .Provider}}{{else if ge .Items 0}}{{plural .Items "élément" "éléments"}}{{end}}</small></span>
+{{with .Sharing}}{{if .Pending}}<span class="dot" title="Partage à approuver"></span>{{else if ne .Mode "off"}}<span class="seen" title="Assistants : {{mode .Mode}}">{{icon "eye"}}</span>{{end}}{{end}}</a>{{end}}</div>{{end}}
+{{if .Files}}<h2 class="group">Fichiers</h2><table class="listing"><thead><tr><th>Nom</th><th>Modifié</th><th>Taille</th></tr></thead><tbody>
+{{range .Files}}<tr{{if .Hidden}} class="muted"{{end}}><td><a href="{{.URL}}"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span><span>{{.Name}}</span>{{if .Hidden}}<small>exclu du partage</small>{{end}}</a></td><td>{{day .Modified}}</td><td>{{size .Size}}</td></tr>{{end}}
+</tbody></table>{{end}}
+{{if not (or .Files .Folders)}}<div class="empty">{{icon "folder"}}<p>Ce dossier est vide.</p>{{if not .ReadOnly}}<p><button popovertarget="pop-file">{{icon "plus"}}Créer un fichier</button></p>{{end}}</div>{{end}}
+{{with .Next}}<p><a class="button quiet" href="{{.}}">Éléments suivants</a></p>{{end}}
+{{with .Readme}}<section class="panel readme markdown">{{.HTML}}</section>{{end}}
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "file"}}{{template "top" .}}{{with .Data}}{{$ws := .Space}}
+<div class="toolbar">{{template "crumbs" .Crumbs}}
+<div class="actions">
+{{if .Preview.Pretty}}<div class="tabs"><a href="{{.Here}}"{{if not .Source}} aria-current="true"{{end}}>Mis en forme</a><a href="{{.Here}}{{if .Original}}&amp;{{else}}?{{end}}view=source"{{if .Source}} aria-current="true"{{end}}>Source</a></div>{{end}}
+{{with .Original}}<a class="button quiet" href="{{.}}" target="_blank" rel="noopener noreferrer">{{icon "external"}}Ouvrir l'original</a>{{end}}
+{{with .Download}}<a class="button quiet icon-only" href="{{.}}" download aria-label="Télécharger" title="Télécharger">{{icon "download"}}</a>{{end}}
+{{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer" title="Supprimer">{{icon "trash"}}</button>
+<div popover id="pop-delete" class="dialog"><h2>Supprimer {{.Name}} ?</h2><p>Le fichier reste dans l'historique Git.</p>
+<form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
+{{if .CanEdit}}<a class="button" href="{{.Here}}?edit=1">{{icon "edit"}}Modifier</a>{{end}}
+</div></div>
+<div class="facts"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span>{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}
+<small>{{size .Size}} · modifié le {{day .Modified}}</small></div>
+{{template "preview" .}}
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "preview"}}{{$image := .Image}}{{$name := .Name}}{{with .Preview}}
+{{with .Problem}}<p class="problem">{{icon "warning"}}<span>{{.}}</span></p>{{end}}{{with .Notice}}<p class="notice">{{.}}</p>{{end}}
+{{if eq .Kind "markdown"}}<article class="panel markdown">{{.HTML}}</article>
+{{else if eq .Kind "data"}}<div class="panel data">{{range .Data}}{{template "node" .}}{{end}}</div>
+{{else if eq .Kind "table"}}<div class="panel flush"><table class="sheet">{{range $i, $row := .Rows}}{{if eq $i 0}}<thead><tr>{{range $row}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{else}}<tr>{{range $row}}<td>{{.}}</td>{{end}}</tr>{{end}}{{end}}</tbody></table></div>
+{{else if eq .Kind "text"}}<div class="panel flush"><pre class="code">{{range .Lines}}<span>{{.}}
+</span>{{end}}</pre></div>
+{{else if eq .Kind "image"}}<div class="panel picture"><img src="{{$image}}" alt="{{$name}}"></div>
+{{else if eq .Kind "pages"}}<article class="panel pages">{{range .Pages}}{{if .Page}}<h2>Page {{.Page}}</h2>{{else if .Section}}<h2>{{.Section}}</h2>{{end}}<div class="prose">{{.Text}}</div>{{end}}</article>{{end}}
+{{end}}{{end}}
+
+{{define "node"}}{{if or (eq .Kind "map") (eq .Kind "list")}}<details{{if .Open}} open{{end}}><summary>{{if .Named}}<span class="key">{{.Key}}</span>{{end}}<small>{{if eq .Kind "map"}}{{plural (len .Children) "champ" "champs"}}{{else}}{{plural (len .Children) "valeur" "valeurs"}}{{end}}</small></summary>
+<ul{{if eq .Kind "list"}} class="numbered"{{end}}>{{range .Children}}<li>{{template "node" .}}</li>{{end}}</ul></details>
+{{else}}<div class="leaf">{{if .Named}}<span class="key">{{.Key}}</span>{{end}}<span class="v-{{.Kind}}">{{if and (eq .Kind "string") (eq .Value "")}}<small>vide</small>{{else}}{{.Value}}{{end}}</span></div>{{end}}{{end}}
+
+{{define "editor"}}{{template "top" .}}{{with .Data}}
+<form method="post" action="/spaces/{{.Space}}/save" class="editor">
+<input type="hidden" name="path" value="{{.Path}}"><input type="hidden" name="blob" value="{{.Blob}}">
+<div class="toolbar">{{template "crumbs" .Crumbs}}<div class="actions"><a class="button quiet" href="{{.Here}}">Annuler</a><button>Enregistrer</button></div></div>
+<textarea name="text" spellcheck="false" autofocus aria-label="Contenu de {{.Name}}">
+{{.Text}}</textarea>
+<label class="message">Description de la modification, facultative <input name="message" maxlength="200" autocomplete="off" placeholder="Modifie {{.Name}}"></label>
+</form>{{end}}{{template "bottom" .}}{{end}}
+
+{{define "file-form"}}<form method="post" action="/spaces/{{.Space}}/new-file" class="stack"><input type="hidden" name="in" value="{{.In}}">
+<label>Nom <input name="name" value="{{.Name}}" required maxlength="200" autocomplete="off" autofocus placeholder="compte-rendu"></label>
+<fieldset class="choices small"><legend>Type</legend>{{$t := .Type}}{{range .Types}}<label class="choice"><input type="radio" name="type" value="{{.Ext}}"{{if eq .Ext $t}} checked{{end}}><span class="ext ext-{{badge (print "x." .Ext)}}">{{ext (print "x." .Ext)}}</span><span><strong>{{.Name}}</strong><small>{{.Hint}}</small></span></label>{{end}}</fieldset>
+<p class="hint">Un nom avec extension, comme <code>notes.toml</code>, la conserve.</p>
+<button>Créer et rédiger</button></form>{{end}}
+
+{{define "new-file"}}{{template "top" .}}{{with .Data}}{{template "crumbs" .Crumbs}}<section class="panel narrow"><h1>Nouveau fichier</h1>{{template "file-form" .}}</section>{{end}}{{template "bottom" .}}{{end}}
+
+{{define "new-folder"}}{{template "top" .}}{{with .Data}}{{$kind := .Kind}}{{template "crumbs" .Crumbs}}
+<section class="panel narrow"><h1>Nouveau dossier</h1>
+<form method="post" action="/spaces/{{.Space}}/new-folder" class="stack folder-form"><input type="hidden" name="in" value="{{.In}}">
+<label>Nom <input name="name" value="{{.Name}}" required maxlength="200" autocomplete="off" autofocus placeholder="Contrats"></label>
+{{if .Covering}}<input type="hidden" name="kind" value="local">
+<p class="notice">Ce dossier sera créé dans le dépôt Git, avec les droits de {{.Covering}}. Pour monter un drive ou un sous-dépôt, partir d'un dossier qui n'est pas déjà partagé, comme <a href="/spaces/{{.Space}}/new-folder">la racine de l'espace</a>.</p>
+<button>Créer le dossier</button>
+{{else}}<fieldset class="choices"><legend>Contenu</legend>
+<label class="choice"><input type="radio" name="kind" value="local"{{if eq $kind "local"}} checked{{end}}>{{icon "folder"}}<span><strong>Dossier local</strong><small>Vide, dans le dépôt Git de l'espace</small></span></label>
+{{range .Drives}}<label class="choice"><input type="radio" name="kind" value="{{.Provider}}"{{if eq $kind .Provider}} checked{{end}}>{{icon .Provider}}<span><strong>{{label .Provider}}</strong><small>Monter un dossier du drive, en lecture seule</small></span></label>{{end}}
+<label class="choice"><input type="radio" name="kind" value="git_repository"{{if eq $kind "git_repository"}} checked{{end}}>{{icon "git_repository"}}<span><strong>Sous-dépôt Git</strong><small>Historique séparé, neuf ou copié</small></span></label></fieldset>
+{{range .Drives}}<div class="when when-{{.Provider}}">{{if not .Configured}}<p class="notice warn">Ce fournisseur n'est pas encore configuré sur le serveur : voir <code>docs/CONNECTEURS.md</code>.</p>{{end}}
+<label>Compte {{label .Provider}} <select name="account_{{.Provider}}">{{range .Accounts}}<option value="{{.Value}}">{{.Label}}</option>{{end}}<option value="">Connecter un nouveau compte…</option></select></label>
+<p class="hint">Étape suivante : choisir le dossier du drive à monter.</p></div>{{end}}
+<div class="when when-git_repository"><label>Adresse à copier, facultative <input name="url" type="url" value="{{.URL}}" placeholder="https://github.com/organisation/projet.git" pattern="https://.+"></label>
+<p class="hint">Sans adresse, un dépôt vide et modifiable est créé. Avec une adresse, la branche par défaut d'un dépôt public est copiée en lecture seule, puis actualisée automatiquement.</p></div>
+<button>Continuer</button>{{end}}
+</form></section>{{end}}{{template "bottom" .}}{{end}}
+
+{{define "search"}}{{template "top" .}}{{with .Data}}
+<h1>Recherche{{with .Query}} : {{.}}{{end}}</h1>
+<h2 class="group">Fichiers et dossiers</h2>
+{{if .Names}}<ul class="results">{{range .Names}}<li><a href="{{.URL}}">{{if .Folder}}{{icon "folder"}}{{else}}<span class="ext ext-{{badge .Name}}">{{ext .Name}}</span>{{end}}<span>{{.Name}}</span></a></li>{{end}}</ul>
+{{if .Limited}}<p class="notice">Seuls les {{len .Names}} premiers noms sont affichés : préciser la recherche.</p>{{end}}
+{{else}}<p class="hint">Aucun nom ne correspond dans les dépôts Git.</p>{{end}}
+<h2 class="group">Textes partagés avec les assistants, drives compris</h2>
+{{with .Refusal}}<p class="notice">{{.}}</p>{{end}}
+{{if .Hits}}<ul class="results">{{range .Hits}}<li>{{if .URL}}<a href="{{.URL}}">{{else}}<div>{{end}}<span class="ext ext-{{badge .Title}}">{{ext .Title}}</span><span><strong>{{.Title}}</strong> <small>{{.Path}}</small>{{with .Snippet}}<span class="snippet">{{.}}</span>{{end}}</span>{{if .URL}}</a>{{else}}</div>{{end}}</li>{{end}}</ul>
+{{with .More}}<p><a class="button quiet" href="{{.}}">Tous les résultats</a></p>{{end}}
+{{else if not .Refusal}}<p class="hint">Aucun texte ne correspond. Les dossiers invisibles pour les assistants ne sont pas indexés.</p>{{end}}
+{{end}}{{template "bottom" .}}{{end}}

@@ -28,7 +28,7 @@ USAGE
 
 # Le PID peut avoir été réutilisé : vérifier qu'il s'agit bien de notre binaire.
 running() {
-  [[ -f "$dev/pid" ]] && [[ "$(ps -p "$(cat "$dev/pid")" -o args= 2>/dev/null)" == "$bin serve"* ]]
+  [[ -f "$dev/pid" ]] && [[ "$(ps -ww -p "$(cat "$dev/pid")" -o args= 2>/dev/null)" == "$bin serve"* ]]
 }
 
 stop() {

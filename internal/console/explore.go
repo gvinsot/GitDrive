@@ -90,7 +90,7 @@ func (c *console) explore(r *request) (*result, error) {
 	if next != nil {
 		data.Next = link([]string{"spaces", ws, "explore"}, "as", as, "folder", folder, "q", query, "cursor", *next)
 	}
-	return &result{page: "explore", title: "Explorateur · " + ws, data: data}, nil
+	return &result{page: "explore", title: "Vue des assistants", space: ws, section: "explore", data: data}, nil
 }
 
 func refusal(current string, err error) (string, error) {
@@ -122,5 +122,5 @@ func (c *console) read(r *request) (*result, error) {
 	if data.Document != nil && data.Document.NextCursor != nil {
 		data.Next = link([]string{"spaces", ws, "read"}, "as", as, "id", id, "cursor", *data.Document.NextCursor)
 	}
-	return &result{page: "read", title: "Lecture · " + ws, data: data}, nil
+	return &result{page: "read", title: "Lecture", space: ws, section: "explore", data: data}, nil
 }

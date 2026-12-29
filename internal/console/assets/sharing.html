@@ -1,0 +1,99 @@
+{{define "sharing"}}{{template "top" .}}
+{{with .Data}}{{$ws := .Name}}
+<h1>Partage et droits</h1><p class="hint">Ce que les assistants connectés à cet espace peuvent voir. Tout le reste leur est invisible.</p>
+{{with .Problem}}<p class="problem">Manifeste commité illisible : {{.}}</p>{{end}}
+{{with .Indexing}}<p class="notice">Index : {{.}}.</p>{{end}}
+{{if .Pending}}<section class="panel review">
+<h2>Changements à approuver</h2>
+{{if .Changes}}<table><thead><tr><th>Dossier</th><th>Aujourd'hui</th><th>Après approbation</th></tr></thead><tbody>
+{{range .Changes}}<tr><td><strong>{{.Path}}</strong></td><td>{{or .Before "absent"}}</td><td>{{or .After "retiré"}}</td></tr>{{end}}
+</tbody></table>{{else}}<p>Aucun droit ne change : seuls la présentation, les commentaires ou les formats de sortie diffèrent.</p>{{end}}
+<p class="hint">Tout nom ou texte rendu visible peut être transmis au fournisseur de l'assistant. Une révocation ne rappelle pas ce qui a déjà été transmis.</p>
+<form method="post" action="/spaces/{{$ws}}/approve"><input type="hidden" name="hash" value="{{.Hash}}"><button>{{icon "shield"}}Approuver ces droits</button></form>
+</section>{{end}}
+<section class="panel"><h2>Dossiers actifs</h2>
+{{if .Roots}}<table><thead><tr><th>Dossier</th><th>Assistants</th><th>État</th><th></th></tr></thead><tbody>
+{{range .Roots}}<tr><td><a href="{{files $ws .Path}}">{{if eq .Provider "git"}}{{icon "folder"}}{{else}}{{icon .Provider}}{{end}}</a> <a href="{{files $ws .Path}}">{{.Path}}</a>{{if .Output}} <small>livrables</small>{{end}}<br><small>{{.Rights}}</small></td>
+<td><span class="chip mode-{{.MCP}}">{{mode .MCP}}</span></td>
+<td>{{if eq .MCP "off"}}non indexé{{else if .Info}}{{label .Info.Status}}{{with .Info.Reason}} : {{label .}}{{end}}{{if .Info.Documents}}<br><small>{{.Info.Documents}} documents, {{.Info.Pending}} en attente, {{.Info.Unavailable}} sans texte</small>{{end}}{{with .Info.VerifiedAt}}<br><small>accès vérifié {{.}}</small>{{end}}{{end}}</td>
+<td><a class="button quiet small" href="/spaces/{{$ws}}/root?path={{.Path}}">Modifier</a></td></tr>{{end}}
+</tbody></table>{{else}}<p>Aucun dossier n'est partagé.</p>{{end}}
+<p class="hint">Pour partager un autre dossier, l'ouvrir dans <a href="/spaces/{{$ws}}">les fichiers</a> et choisir « Invisible ».</p></section>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "connections"}}{{template "top" .}}{{with .Data}}{{$ws := .Name}}
+<h1>Connexions</h1><p class="hint">Chaque assistant se connecte avec son propre jeton, révocable à tout moment.</p>
+<section class="panel">{{if .Connections}}<table><thead><tr><th>Nom</th><th>Droits</th><th>Expire le</th><th>État</th><th></th></tr></thead><tbody>
+{{range .Connections}}<tr><td><strong>{{.Name}}</strong><br><small class="tight">{{.ID}}</small></td><td>{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{label $s}}{{end}}</td><td class="tight">{{date .Expires}}</td><td class="tight">{{.State}}</td>
+<td>{{if eq .State "active"}}<div class="row tight"><a class="button quiet small" href="/spaces/{{$ws}}/explore?as={{.ID}}">Simuler</a>
+<form method="post" action="/spaces/{{$ws}}/connections/{{.ID}}"><button class="danger small">Révoquer</button></form></div>{{end}}</td></tr>{{end}}
+</tbody></table>{{else}}<p>Aucune connexion.</p>{{end}}</section>
+<section class="panel"><h2>Nouvelle connexion</h2>
+<form method="post" action="/spaces/{{$ws}}/connections" class="row">
+<label>Nom <input name="name" required maxlength="100" placeholder="claude"></label>
+<label>Durée, en jours <input name="days" type="number" min="1" max="366" value="90" required></label>
+<fieldset><legend>Droits</legend>{{range .Scopes}}<label class="check"><input type="checkbox" name="scope" value="{{.}}" checked> {{label .}}</label>{{end}}</fieldset>
+<button>Créer</button></form></section>
+{{end}}{{template "bottom" .}}{{end}}
+
+
+{{define "share-folder"}}{{template "top" .}}{{with .Data}}<section class="panel narrow"><h1>Partager {{.Path}}</h1>
+<p class="hint">Le dossier et tout ce qu'il contiendra sont partagés avec les assistants, après votre approbation.</p>
+<form method="post" action="/spaces/{{.Space}}/mounts" class="stack"><input type="hidden" name="provider" value="git"><input type="hidden" name="path" value="{{.Path}}">
+{{template "modes" (dict "Index" "fulltext" "MCP" "excerpts" "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
+{{template "exclude" ""}}<div class="row"><button>Enregistrer</button><a class="button quiet" href="{{files .Space .Path}}">Annuler</a></div></form></section>{{end}}{{template "bottom" .}}{{end}}
+
+{{define "root"}}{{template "top" .}}
+{{with .Data}}<section class="panel narrow"><h1>Partage de {{.Root.Path}}</h1><p class="hint">{{label .Root.Provider}} · <a href="{{files .Space .Root.Path}}">ouvrir le dossier</a></p>
+<form method="post" action="/spaces/{{.Space}}/root" class="stack"><input type="hidden" name="path" value="{{.Root.Path}}">
+{{template "modes" (dict "Index" .Root.Index "MCP" .Root.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
+{{if not .Root.Output}}{{template "exclude" .Exclude}}{{end}}
+<button>Enregistrer</button></form></section>
+<section class="panel narrow"><h2>{{if eq .Root.Provider "git"}}Arrêter le partage{{else}}Démonter{{end}}</h2>
+<p>{{if eq .Root.Provider "git"}}Le dossier reste dans l'espace, invisible pour les assistants.{{else if eq .Root.Provider "git_repository"}}Le dossier disparaît de l'espace. Le dépôt reste sur le serveur, sous l'identifiant <code>{{.Root.Mount.Repository}}</code>, mais la console ne permet pas de le remonter.{{else}}Le dossier disparaît de l'espace. Aucun fichier du drive n'est supprimé.{{end}}</p>
+<form method="post" action="/spaces/{{.Space}}/root/remove"><input type="hidden" name="path" value="{{.Root.Path}}"><button class="danger">{{if eq .Root.Provider "git"}}Arrêter le partage{{else}}Démonter{{end}}</button></form></section>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "token"}}{{template "top" .}}
+{{with .Data}}<section class="panel narrow"><h1>Nouvelle connexion</h1><p>Jeton de « {{.Connection.Name}} », valable jusqu'au {{date .Connection.Expires}}. <strong>Il n'est affiché qu'une fois.</strong></p>
+<pre class="secret">{{.Token}}</pre>
+<p>Dans Claude, choisir l'authentification par clé, envoyée en <code>Authorization: Bearer</code>.</p>
+<p><a class="button" href="/spaces/{{.Space}}/connections">Terminé</a></p></section>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "explore"}}{{template "top" .}}
+{{with .Data}}{{$ws := .Space}}{{$as := .As}}{{$read := .CanRead}}
+<h1>Vue des assistants</h1><p class="hint">Exactement ce que les outils MCP répondent à la connexion choisie.{{if .Folder}} La recherche porte sur le dossier ouvert.{{end}}</p>
+<form method="get" action="/spaces/{{$ws}}/explore" class="row">
+<label>Voir comme <select name="as">{{range .Viewers}}<option value="{{.Value}}"{{if eq .Value $as}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label>Rechercher <input type="search" name="q" value="{{.Query}}" maxlength="500"></label>
+{{with .Folder}}<input type="hidden" name="folder" value="{{.}}">{{end}}<button>Afficher</button>
+{{if or .Folder .Query}}<a class="button quiet" href="/spaces/{{$ws}}/explore?as={{$as}}">Tous les dossiers</a>{{end}}</form>
+{{with .Refusal}}<p class="problem">{{.}}</p>{{end}}
+
+{{with .Workspace}}{{range .Warnings}}<p class="notice">{{.Message}}</p>{{end}}
+<section class="panel">{{if .Roots}}<table><thead><tr><th>Dossier</th><th>Origine</th><th>Droits</th><th>État</th></tr></thead><tbody>
+{{range .Roots}}<tr><td><a href="/spaces/{{$ws}}/explore?as={{$as}}&amp;folder={{.ID}}">{{.Path}}</a></td><td>{{label .Provider}}</td><td>{{mode .MCP}}</td><td>{{label .Status}}{{with .Reason}} : {{label .}}{{end}}</td></tr>{{end}}
+</tbody></table>{{else}}<p>Aucun dossier n'est visible.</p>{{end}}</section>{{end}}
+
+{{with .List}}<h2>{{.Path}}</h2><section class="panel">
+{{if .Entries}}<table><thead><tr><th>Nom</th><th>Modifié</th><th>Texte</th></tr></thead><tbody>
+{{range .Entries}}<tr>{{if eq .Kind "folder"}}<td><a href="/spaces/{{$ws}}/explore?as={{$as}}&amp;folder={{.ID}}">{{.Name}}/</a></td><td></td><td></td>
+{{else}}<td>{{if and $read (eq .TextStatus "indexed")}}<a href="/spaces/{{$ws}}/read?as={{$as}}&amp;id={{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td>{{.ModifiedAt}}</td><td>{{if eq .TextStatus "unavailable"}}sans texte : {{.Reason}}{{else}}{{label .TextStatus}}{{end}}</td>{{end}}</tr>{{end}}
+</tbody></table>{{else}}<p>Dossier vide.</p>{{end}}</section>{{end}}
+
+{{with .Search}}{{range .Warnings}}<p class="notice">{{.Message}}</p>{{end}}<section class="panel">
+{{if .Results}}<ul class="hits">{{range .Results}}<li>{{if and $read .Locator}}<a href="/spaces/{{$ws}}/read?as={{$as}}&amp;id={{.ID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <small>{{.Path}}{{with .Locator}}{{if .Page}} · page {{.Page}}{{end}}{{with .Section}} · {{.}}{{end}} · lignes {{.LineStart}}–{{.LineEnd}}{{end}}</small>{{with .Snippet}}<blockquote>{{.}}</blockquote>{{end}}</li>{{end}}</ul>
+{{else}}<p>Aucun résultat. Une recherche classée ne prouve pas une absence.</p>{{end}}</section>{{end}}
+{{with .Next}}<p><a class="button quiet" href="{{.}}">Suite</a></p>{{end}}
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "read"}}{{template "top" .}}
+{{with .Data}}<p><a href="/spaces/{{.Space}}/explore?as={{.As}}">Retour à la vue des assistants</a></p>
+{{with .Refusal}}<p class="problem">{{.}}</p>{{end}}
+{{with .Document}}<h1>{{.Title}}</h1>
+<p><small>Version {{.Version}} · indexé le {{.IndexedAt}}{{if .Locator.Page}} · page {{.Locator.Page}}{{end}} · lignes {{.Locator.LineStart}}–{{.Locator.LineEnd}}</small></p>
+{{if web .URL}}<p><a href="{{.URL}}" rel="noopener noreferrer">Ouvrir l'original</a> <small>(peut être plus récent)</small></p>{{end}}
+<pre class="text">{{.Text}}</pre>{{end}}
+{{with .Next}}<p><a class="button quiet" href="{{.}}">Suite</a></p>{{end}}
+{{end}}{{template "bottom" .}}{{end}}

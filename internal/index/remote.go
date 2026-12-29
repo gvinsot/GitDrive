@@ -27,6 +27,8 @@ const (
 	SourceRevoked      = "ACCESS_REVOKED"
 	SourceGone         = "FOLDER_NOT_FOUND"
 	SourceFailing      = "SOURCE_ERROR"
+	// SourceNoRepository concerns git_repository roots.
+	SourceNoRepository = "REPOSITORY_NOT_FOUND"
 )
 
 const (

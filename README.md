@@ -24,8 +24,8 @@ docker compose exec gitdrive gitdrive workspace init atlas
 docker compose exec gitdrive gitdrive console key
 ```
 
-La dernière commande donne la clé de la [console](docs/CONSOLE.md), ouverte sur <http://127.0.0.1:8081>. Les étapes 2
-et 4 ci-dessous peuvent aussi s'y faire.
+La dernière commande donne la clé de la [console](docs/CONSOLE.md), ouverte sur <http://127.0.0.1:8081>. Les étapes
+1 à 4 ci-dessous peuvent aussi s'y faire, dans un explorateur de fichiers.
 
 1. Ajouter des fichiers texte dans `data/repos/atlas/Documents/`.
 2. Dans `data/repos/atlas/.gitdrive.yaml`, choisir ce qui est exposé, par exemple `mcp: excerpts`.
@@ -90,10 +90,10 @@ l'arrivée des lots n'a pas `jobs.run` : en créer un nouveau pour les utiliser.
 | `GITDRIVE_PUBLIC_URL` | vide | Adresse `https://` de la console si elle est publiée, sans chemin |
 | `GITDRIVE_OWNER_EMAILS` | vide | Adresses admises par la connexion Google ou Microsoft |
 | `GITDRIVE_DB_DIR` | `data/db` | Jetons (empreintes), politiques et index : **données sensibles** |
-| `GITDRIVE_REPOS_DIR` | `data/repos` | Un dépôt Git par espace |
+| `GITDRIVE_REPOS_DIR` | `data/repos` | Un dépôt Git par espace, et leurs sous-dépôts dans `.repositories` |
 | `GITDRIVE_SYNC_INTERVAL` | `5s` | Fréquence de détection des commits |
 | `GITDRIVE_KEY_FILE` | `secrets/gitdrive.key` | Clé de chiffrement des comptes, à sauvegarder hors de `data` |
-| `GITDRIVE_CLOUD_INTERVAL` | `2m` | Fréquence de détection des changements sur les drives |
+| `GITDRIVE_CLOUD_INTERVAL` | `2m` | Fréquence de détection des changements sur les drives et les dépôts copiés |
 | `GITDRIVE_ACCESS_TTL` | `5m` | Durée pendant laquelle un accès vérifié reste valable |
 | `GITDRIVE_GOOGLE_CLIENT_ID`, `_SECRET` | vide | Client OAuth Google |
 | `GITDRIVE_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` | vide, vide, `common` | Application Microsoft Entra |

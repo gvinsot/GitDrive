@@ -36,7 +36,8 @@ func (r Repo) command(ctx context.Context, args ...string) *exec.Cmd {
 		abs = r.Dir
 	}
 	base := []string{"-c", "safe.directory=" + abs, "-c", "core.hooksPath=/dev/null",
-		"-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-C", abs}
+		"-c", "core.fsmonitor=false", "-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
+		"-c", "commit.gpgSign=false", "-C", abs}
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
 	for _, kv := range os.Environ() {
 		// GIT_DIR and friends would redirect the command to another repository.
@@ -46,11 +47,18 @@ func (r Repo) command(ctx context.Context, args ...string) *exec.Cmd {
 	}
 	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	// A helper process may outlive git and keep its output open.
+	cmd.WaitDelay = 2 * time.Second
 	return cmd
 }
 
 func (r Repo) run(ctx context.Context, args ...string) ([]byte, error) {
+	return r.runInput(ctx, nil, args...)
+}
+
+func (r Repo) runInput(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := r.command(ctx, args...)
+	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

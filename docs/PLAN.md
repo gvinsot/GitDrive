@@ -13,6 +13,7 @@ de sortie sont vérifiés. État au 29 décembre 2026.
 | Git | Exécutable natif, contenu commité seulement | Ni lien symbolique de l'hôte, ni brouillon exposé |
 | Politique | Copie du manifeste approuvée, en base privée | Un commit ne peut pas élargir les droits |
 | Console | HTML rendu par le serveur, sans script | Aucune chaîne de compilation, politique de contenu stricte. Remplace le TypeScript proposé à l'origine |
+| Markdown | `goldmark`, sans HTML brut | Conforme à CommonMark, sans dépendance, liens dangereux neutralisés |
 | Curseurs | Signés (HMAC), clé en mémoire | Liés à la requête, à la connexion et à l'index. Un redémarrage les expire |
 
 ## Lots
@@ -64,6 +65,9 @@ de sortie sont vérifiés. État au 29 décembre 2026.
 - [x] Connexions : création, révocation, simulation par les mêmes fonctions que les outils MCP
 - [x] Explorateur, recherche et lecture, [mode d'emploi](CONSOLE.md)
 - [x] Publication en HTTPS avec connexion Google ou Microsoft, limitée aux adresses du propriétaire
+- [x] Interface d'explorateur : choix de l'espace, arborescence, création, édition et suppression de fichiers et dossiers
+- [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX, images
+- [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
 - [ ] Essai par le propriétaire avec de vrais comptes
 
 *Sortie : A01, A03, A04, A05, A08 (lecture), A10. Nécessite des identifiants OAuth et quatre comptes de test.*
@@ -127,7 +131,12 @@ de sortie sont vérifiés. État au 29 décembre 2026.
 
 ## Limites connues du lot 2b
 
-- L'explorateur ne montre que ce qui est indexé. Les fichiers d'un dossier `off` ou `aggregates` n'y figurent pas.
+- La vue des assistants ne montre que ce qui est indexé. Les fichiers d'un dossier `off` ou `aggregates` n'y figurent pas.
+- Sous-dépôt copié : dépôts publics seulement, branche par défaut, première copie en 45 secondes au plus. Si le dépôt distant
+  disparaît, la dernière copie reste servie jusqu'au démontage.
+- Un sous-dépôt démonté reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
+- L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique. Un drive monté y est lu en direct : sa
+  navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
 - L'aperçu avant montage s'arrête à 500 éléments et le signale.
 - La console ne chiffre pas ses échanges : y accéder depuis la machine, ou par un tunnel SSH ou un proxy HTTPS privé.
 - Les sessions sont en mémoire : un redémarrage déconnecte. Il n'y a qu'un propriétaire.

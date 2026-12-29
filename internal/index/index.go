@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"strconv"
 	"strings"
@@ -81,6 +83,9 @@ type State struct {
 	Generation   int64
 	Commit       string
 	ManifestHash string
+	// Repositories gives the indexed commit of each git_repository root, empty
+	// if its repository could not be read.
+	Repositories map[string]string
 	SyncedAt     time.Time
 }
 
@@ -164,6 +169,11 @@ func ReadState(ctx context.Context, tx *sql.Tx) (State, error) {
 	}
 	st.Generation, _ = strconv.ParseInt(kv["generation"], 10, 64)
 	st.SyncedAt, _ = time.Parse(time.RFC3339, kv["synced_at"])
+	if v := kv["repositories"]; v != "" {
+		if err := json.Unmarshal([]byte(v), &st.Repositories); err != nil {
+			return State{}, err
+		}
+	}
 	return st, rows.Err()
 }
 
@@ -213,22 +223,20 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 	if err != nil {
 		return false, err
 	}
-	if st.Commit == commit && st.ManifestHash == policy.Hash() {
+	roots := policy.Roots()
+	repositories := map[string]string{}
+	for _, r := range roots {
+		if r.Provider == manifest.ProviderRepository {
+			// A missing repository must not stop the rest of the workspace.
+			repositories[r.Path], _ = repo.Sub(r.Mount().Repository).Head(ctx)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if st.Commit == commit && st.ManifestHash == policy.Hash() && maps.Equal(st.Repositories, repositories) {
 		return false, nil
 	}
-	files, err := repo.Files(ctx, commit)
-	if err != nil {
-		return false, err
-	}
-	times, err := repo.ModTimes(ctx, commit)
-	if err != nil {
-		return false, err
-	}
-	blobs, err := repo.Blobs(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer blobs.Close()
 
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -261,36 +269,22 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 		return false, err
 	}
 
-	roots := policy.Roots()
 	for _, r := range roots {
 		if err := x.addFolders(ctx, tx, r.Path, r.Path); err != nil {
 			return false, err
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	for _, f := range files {
-		p := "/" + f.Path
-		root, ok := rootOf(roots, p)
-		// Aggregated and hidden roots are left out: nothing can query their
-		// documents yet, so their names are not copied needlessly.
-		if !ok || !root.NamesVisible() || root.Excluded(p) || sensitive(p) || strings.ContainsAny(p, "\r\n") {
-			continue
-		}
-		id := x.id("doc_", p)
-		if err := x.addFolders(ctx, tx, root.Path, path.Dir(p)); err != nil {
-			return false, err
-		}
-		modified := times[f.Path].UTC().Format(time.RFC3339)
-		if known[id] == f.Blob+"/"+root.Index {
-			delete(known, id)
-			if _, err := tx.ExecContext(ctx, `UPDATE documents SET root = ?, modified = ? WHERE id = ?`, root.Path, modified, id); err != nil {
+	local := func(p string) (manifest.Root, bool) { return rootOf(roots, p) }
+	if err := x.syncRepo(ctx, tx, repo, commit, "/", local, known, now); err != nil {
+		return false, err
+	}
+	for _, r := range roots {
+		if c := repositories[r.Path]; c != "" {
+			only := func(string) (manifest.Root, bool) { return r, true }
+			if err := x.syncRepo(ctx, tx, repo.Sub(r.Mount().Repository), c, r.Path+"/", only, known, now); err != nil {
 				return false, err
 			}
-			continue
-		}
-		delete(known, id)
-		if err := x.replace(ctx, tx, blobs, id, f, root, modified, now); err != nil {
-			return false, fmt.Errorf("index a document: %w", err)
 		}
 	}
 	// What remains is gone, or no longer covered by the policy.
@@ -299,8 +293,12 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 			return false, err
 		}
 	}
+	encoded, err := json.Marshal(repositories)
+	if err != nil {
+		return false, err
+	}
 	for k, v := range map[string]string{
-		"commit": commit, "manifest": policy.Hash(), "engine": engine(), "synced_at": now,
+		"commit": commit, "repositories": string(encoded), "manifest": policy.Hash(), "engine": engine(), "synced_at": now,
 	} {
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, k, v); err != nil {
 			return false, err
@@ -310,6 +308,53 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+// syncRepo indexes the files of one commit, placed under prefix. What it finds
+// is removed from known.
+func (x *Index) syncRepo(ctx context.Context, tx *sql.Tx, repo gitrepo.Repo, commit, prefix string,
+	rootOf func(string) (manifest.Root, bool), known map[string]string, now string,
+) error {
+	files, err := repo.Files(ctx, commit)
+	if err != nil {
+		return err
+	}
+	times, err := repo.ModTimes(ctx, commit)
+	if err != nil {
+		return err
+	}
+	blobs, err := repo.Blobs(ctx)
+	if err != nil {
+		return err
+	}
+	defer blobs.Close()
+	for _, f := range files {
+		p := prefix + f.Path
+		root, ok := rootOf(p)
+		// Aggregated and hidden roots are left out: nothing can query their
+		// documents yet, so their names are not copied needlessly.
+		if !ok || !root.NamesVisible() || Hidden(root, p, false) || strings.ContainsAny(p, "\r\n") {
+			continue
+		}
+		id := x.id("doc_", p)
+		if err := x.addFolders(ctx, tx, root.Path, path.Dir(p)); err != nil {
+			return err
+		}
+		modified := times[f.Path].UTC().Format(time.RFC3339)
+		if known[id] == f.Blob+"/"+root.Index {
+			delete(known, id)
+			if _, err := tx.ExecContext(ctx, `UPDATE documents SET root = ?, modified = ? WHERE id = ?`, root.Path, modified, id); err != nil {
+				return err
+			}
+			continue
+		}
+		delete(known, id)
+		f.Path = strings.TrimPrefix(p, "/")
+		if err := x.replace(ctx, tx, blobs, id, f, root, modified, now); err != nil {
+			return fmt.Errorf("index a document: %w", err)
+		}
+	}
+	return nil
 }
 
 // bump starts a new generation, which expires the cursors given to clients.

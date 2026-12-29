@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/xuri/excelize/v2 v2.11.1
+	github.com/yuin/goldmark v1.8.8
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/text v0.43.0

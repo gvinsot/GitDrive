@@ -12,12 +12,12 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/manifest` | Analyse stricte de `.gitdrive.yaml`, modes, exclusions | `Parse`, `Root`, `Mount.Excluded` |
 | `internal/secret` | Chiffrement avec une clé hors du volume de données | `Load`, `Box.Seal` |
 | `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `ParserVersion` |
-| `internal/gitrepo` | Dépôts des espaces, par l'exécutable `git` | `Repo.Files`, `Repo.CommitFile` |
+| `internal/gitrepo` | Dépôts des espaces et sous-dépôts, par l'exécutable `git` | `Repo.Files`, `Repo.Apply`, `Repo.Mirror` |
 | `internal/control` | Base privée : politiques, connexions, comptes, clé de console | `Store` |
 | `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector`, `Accounts` |
 | `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives) |
 | `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte | `Store`, `Snapshot` |
-| `internal/workspace` | Actions du propriétaire sur un espace | `Manager.Approve`, `Manager.AddMount` |
+| `internal/workspace` | Actions du propriétaire sur un espace, arborescence et édition des fichiers | `Manager.Approve`, `Manager.AddMount`, `Manager.Open`, `Space.List` |
 | `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `Start`, `StepJobs`, `Result` |
 | `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
 | `internal/console` | Interface web du propriétaire, HTML rendu par le serveur | `New`, `assets/` |
@@ -31,6 +31,9 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 **Indexation.** `Server.Run` appelle `Sync` à chaque `GITDRIVE_SYNC_INTERVAL` : `Index.Sync` indexe le commit courant.
 Pour les drives, des tâches de fond exécutent `cloudStep` : `Remote.Poll` suit les changements et vérifie
 l'accès, `Remote.Extract` télécharge et découpe les textes en attente.
+
+**Sous-dépôts.** Un montage `git_repository` désigne un dépôt rangé hors de l'arbre de l'espace (`Repo.Sub`). `Index.Sync` l'indexe
+avec le reste. S'il a une `url`, `Server.runMirrors` en actualise la copie à chaque `GITDRIVE_CLOUD_INTERVAL`, en HTTPS seulement.
 
 **Appel MCP.** `/mcp` → contrôle de l'origine → jeton (`Server.verify`) → `mcpServer`, qui ne déclare que les outils permis
 par les portées → `addTool`, qui journalise et met en forme les erreurs → `service`. Chaque méthode commence par
@@ -50,7 +53,13 @@ efface les contributions des documents devenus inaccessibles. Les noms affichés
 fournisseur, puis `/oauth/callback` vérifie l'adresse (`cloud.SignIn`) et la compare à `GITDRIVE_OWNER_EMAILS`. La même
 adresse de retour termine la connexion d'un drive. La clé d'accès reste utilisable.
 
-**Console.** Elle appelle les mêmes méthodes de `service` : la simulation montre exactement ce que voit un assistant.
+**Console.** « Vue des assistants » appelle les mêmes méthodes de `service` : elle montre exactement ce que voit un assistant.
+L'explorateur montre au contraire tout ce que voit le propriétaire : les fichiers commités (`workspace.Space`), et les drives montés,
+lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste commité, approuvé ou non.
+
+**Édition.** Une création, une modification ou une suppression passe par `workspace.Manager` puis `Repo.Apply`, qui fait un seul
+commit, refuse une version périmée ou un fichier modifié sur le serveur, et annule tout en cas d'échec. `.gitdrive.yaml` n'est pas
+modifiable par là.
 
 ## Données
 
@@ -60,6 +69,7 @@ adresse de retour termine la connexion d'un drive. La clé d'accès reste utilis
 | `GITDRIVE_DB_DIR/index-ESPACE.db` | Noms, textes, positions de synchronisation | Oui |
 | `GITDRIVE_DB_DIR/jobs-ESPACE.db` | Lots et résultats, effacés après sept jours | Non, mais temporaires |
 | `GITDRIVE_REPOS_DIR/ESPACE` | Dépôt Git de l'espace, avec `.gitdrive.yaml` | Non |
+| `GITDRIVE_REPOS_DIR/.repositories/ESPACE/ID` | Sous-dépôts Git | Seulement les copies d'une `url` |
 | `GITDRIVE_KEY_FILE` | Clé de chiffrement des comptes | Non |
 
 ## Où modifier quoi
@@ -71,12 +81,13 @@ adresse de retour termine la connexion d'un drive. La clé d'accès reste utilis
 | Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
 | Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
 | Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
-| Page de console | `internal/console` : route dans `console.go`, gabarit dans `assets/` |
+| Page de console | `internal/console` : route dans `console.go`, gabarit et style dans `assets/`, icônes dans `icons.go` |
+| Lecture mise en forme d'un format | `internal/console/preview.go` : `render`, et le gabarit `preview` |
 | Commande ou variable | `cmd/gitdrive/main.go` : `usage`, `run`, `serve` ; secrets Docker dans `secrets.go` |
 
 ## Tests
 
 `internal/server` porte l'essentiel : `setup` crée un espace complet et un serveur HTTP, `connect` un vrai client MCP, `call`
 exécute un outil et vérifie la taille de la réponse. `bothProviders` rejoue un test sur Google et OneDrive simulés,
-`openConsole` pilote la console. `cloud`, `console`, `control`, `index` et `jobs` n'ont pas de tests propres : ils sont
-couverts par là.
+`openConsole` pilote la console. `explorer_test.go` couvre les fichiers et les
+sous-dépôts, avec un vrai serveur HTTPS local. `control`, `index` et `jobs` n'ont pas de tests propres : ils sont couverts par là.

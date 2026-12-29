@@ -280,6 +280,8 @@ func (a *app) printPolicy(m *manifest.Manifest) {
 		note := ""
 		if r.Remote() {
 			note = fmt.Sprintf("  (compte %s, dossier %s)", r.Mount().Account, r.Mount().FolderID)
+		} else if r.Provider == manifest.ProviderRepository {
+			note = fmt.Sprintf("  (dépôt %s %s)", r.Mount().Repository, r.Mount().URL)
 		}
 		fmt.Fprintf(a.out, "  %-30s %-13s index=%-9s mcp=%s%s\n", r.Path, r.Provider, r.Index, r.MCP, note)
 	}

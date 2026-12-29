@@ -21,6 +21,7 @@ import (
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/control"
+	"github.com/gvinsot/GitDrive/internal/extract"
 	"github.com/gvinsot/GitDrive/internal/service"
 	"github.com/gvinsot/GitDrive/internal/workspace"
 )
@@ -40,7 +41,21 @@ var assets embed.FS
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"date":  func(t time.Time) string { return t.Local().Format("02/01/2006 15:04") },
 	"label": label,
-	"web":   func(address string) bool { return strings.HasPrefix(address, "https://") },
+	"day": func(t time.Time) string {
+		if t.IsZero() {
+			return "–"
+		}
+		return t.Local().Format("02/01/2006")
+	},
+	"size":      formatSize,
+	"icon":      icon,
+	"badge":     func(name string) string { return badge(extract.Ext(name)) },
+	"ext":       func(name string) string { return shortExt(extract.Ext(name)) },
+	"mode":      func(mode string) string { return modeNames[mode] },
+	"files":     func(ws, p string) string { return filesLink(ws, p) },
+	"fileTypes": func() any { return fileTypes },
+	"plural":    plural,
+	"web":       func(address string) bool { return strings.HasPrefix(address, "https://") },
 	// dict gives several values to a nested template.
 	"dict": func(pairs ...any) map[string]any {
 		m := map[string]any{}
@@ -74,6 +89,7 @@ type session struct {
 	// Guarded by console.mu.
 	notice  string
 	pending *cloud.Authorization
+	target  target // What pending was started for.
 }
 
 type console struct {
@@ -97,8 +113,12 @@ func (e userError) Error() string { return e.message }
 type result struct {
 	page, title string
 	data        any
+	problem     string // Refusal shown above a form, with status 400 after a POST.
 	redirect    string
 	notice      string // Shown by the page after the redirection.
+	// The page belongs to a workspace: section is the open entry of the menu,
+	// path the open folder.
+	space, section, path string
 }
 
 // New returns the handler of the console.
@@ -112,9 +132,11 @@ func New(cfg Config) http.Handler {
 		}
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, assets, "assets/style.css")
-	})
+	for _, name := range []string{"style.css", "icon.svg"} {
+		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFileFS(w, r, assets, "assets/"+name)
+		})
+	}
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) { c.loginPage(w, r, http.StatusOK, "") })
 	mux.HandleFunc("POST /login", c.login)
 	mux.HandleFunc("GET /login/{provider}", c.startSignIn)
@@ -123,7 +145,19 @@ func New(cfg Config) http.Handler {
 	for pattern, h := range map[string]func(*request) (*result, error){
 		"GET /{$}":                           c.home,
 		"POST /spaces":                       c.createSpace,
-		"GET /spaces/{ws}":                   c.space,
+		"GET /spaces/{ws}":                   c.files,
+		"GET /spaces/{ws}/files/{path...}":   c.files,
+		"GET /spaces/{ws}/new-file":          c.newFile,
+		"POST /spaces/{ws}/new-file":         c.createFile,
+		"GET /spaces/{ws}/new-folder":        c.newFolder,
+		"POST /spaces/{ws}/new-folder":       c.createFolder,
+		"POST /spaces/{ws}/save":             c.saveFile,
+		"POST /spaces/{ws}/delete":           c.deleteItem,
+		"POST /spaces/{ws}/refresh":          c.refreshMount,
+		"GET /spaces/{ws}/search":            c.search,
+		"GET /spaces/{ws}/share":             c.share,
+		"GET /spaces/{ws}/sharing":           c.sharing,
+		"GET /spaces/{ws}/connections":       c.connections,
 		"POST /spaces/{ws}/approve":          c.approve,
 		"POST /spaces/{ws}/mounts":           c.addMount,
 		"GET /spaces/{ws}/root":              c.root,
@@ -133,6 +167,8 @@ func New(cfg Config) http.Handler {
 		"POST /spaces/{ws}/connections/{id}": c.revokeConnection,
 		"GET /spaces/{ws}/explore":           c.explore,
 		"GET /spaces/{ws}/read":              c.read,
+		"GET /accounts":                      c.accounts,
+		"GET /accounts/new":                  c.newAccount,
 		"POST /accounts":                     c.connectAccount,
 		"POST /accounts/finish":              c.finishAccount,
 		"GET /accounts/{alias}":              c.browse,
@@ -141,6 +177,12 @@ func New(cfg Config) http.Handler {
 	} {
 		mux.HandleFunc(pattern, c.page(pattern, h))
 	}
+	const raw = "GET /spaces/{ws}/raw/{path...}"
+	mux.HandleFunc(raw, c.private(raw, func(w http.ResponseWriter, r *request) {
+		if err := c.raw(w, r); err != nil {
+			c.fail(w, r, raw, err)
+		}
+	}))
 	return c.protect(http.NewCrossOriginProtection().Handler(mux))
 }
 
@@ -149,7 +191,7 @@ func New(cfg Config) http.Handler {
 func (c *console) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		// Not "no-referrer", with which browsers post forms with a null origin.
 		h.Set("Referrer-Policy", "same-origin")
@@ -158,7 +200,11 @@ func (c *console) protect(next http.Handler) http.Handler {
 			http.Error(w, "nom d'hôte non admis, voir GITDRIVE_CONSOLE_HOSTS", http.StatusForbidden)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+		limit := int64(maxForm)
+		if strings.HasPrefix(r.URL.Path, "/spaces/") && strings.HasSuffix(r.URL.Path, "/save") {
+			limit = maxEditForm // Only read once the session is checked.
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -251,8 +297,8 @@ func (c *console) authenticate(r *http.Request) (*session, error) {
 	return s, nil
 }
 
-// page wraps a handler with authentication, errors and rendering.
-func (c *console) page(pattern string, h func(*request) (*result, error)) http.HandlerFunc {
+// private requires a session, and bounds the duration of a handler.
+func (c *console) private(pattern string, h func(http.ResponseWriter, *request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s, err := c.authenticate(r)
 		if err != nil {
@@ -263,35 +309,64 @@ func (c *console) page(pattern string, h func(*request) (*result, error)) http.H
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
-		if err := r.ParseForm(); err != nil {
-			c.render(w, http.StatusBadRequest, "error", view{Title: "Erreur", Private: true, Error: "Formulaire invalide ou trop volumineux."})
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), actionTime)
 		defer cancel()
-		res, err := h(&request{r.WithContext(ctx), s})
+		h(w, &request{r.WithContext(ctx), s})
+	}
+}
+
+// page wraps a handler with authentication, errors and rendering.
+func (c *console) page(pattern string, h func(*request) (*result, error)) http.HandlerFunc {
+	return c.private(pattern, func(w http.ResponseWriter, r *request) {
+		if r.ParseForm() != nil {
+			c.fail(w, r, pattern, userError{"Formulaire invalide ou trop volumineux."})
+			return
+		}
+		res, err := h(r)
 		if r.Method == http.MethodPost {
 			// Audit without names, which may be sensitive.
-			c.Logger.Info("console action", "action", pattern, "ok", err == nil)
+			c.Logger.Info("console action", "action", pattern, "ok", err == nil && res.problem == "")
 		}
 		if err != nil {
-			status, message := c.explain(pattern, err)
-			c.render(w, status, "error", view{Title: "Erreur", Private: true, Error: message})
+			c.fail(w, r, pattern, err)
 			return
 		}
 		if res.redirect != "" {
 			c.mu.Lock()
-			s.notice = res.notice
+			r.session.notice = res.notice
 			c.mu.Unlock()
-			http.Redirect(w, r, res.redirect, http.StatusSeeOther)
+			http.Redirect(w, r.Request, res.redirect, http.StatusSeeOther)
 			return
 		}
+		v := view{Title: res.title, Private: true, Error: res.problem, Data: res.data}
+		if res.space != "" {
+			if v.Nav, err = c.nav(r.Context(), res); err != nil {
+				c.fail(w, r, pattern, err)
+				return
+			}
+			v.Nav.Query = r.FormValue("q")
+		}
 		c.mu.Lock()
-		notice := s.notice
-		s.notice = ""
+		v.Notice, r.session.notice = r.session.notice, ""
 		c.mu.Unlock()
-		c.render(w, http.StatusOK, res.page, view{Title: res.title, Private: true, Notice: notice, Data: res.data})
+		status := http.StatusOK
+		if res.problem != "" && r.Method == http.MethodPost {
+			status = http.StatusBadRequest
+		}
+		c.render(w, status, res.page, v)
+	})
+}
+
+// fail shows an error, with a way back.
+func (c *console) fail(w http.ResponseWriter, r *request, pattern string, err error) {
+	status, message := c.explain(pattern, err)
+	back := "/"
+	if ws := r.PathValue("ws"); ws != "" {
+		if _, err := c.Store.Policy(r.Context(), ws); err == nil {
+			back = link([]string{"spaces", ws})
+		}
 	}
+	c.render(w, status, "error", view{Title: "Action impossible", Private: true, Error: message, Data: back})
 }
 
 // explain turns an error into a message for the owner.
@@ -301,7 +376,7 @@ func (c *console) explain(pattern string, err error) (int, string) {
 	switch {
 	case errors.As(err, &user):
 		return http.StatusBadRequest, user.message
-	case errors.Is(err, control.ErrNotFound):
+	case errors.Is(err, control.ErrNotFound), errors.Is(err, workspace.ErrNotFound):
 		return http.StatusNotFound, "Élément introuvable, retiré ou expiré."
 	case errors.Is(err, cloud.ErrRevoked):
 		return http.StatusBadGateway, "L'autorisation de ce compte a expiré ou a été retirée : le reconnecter avec le même alias."
@@ -325,6 +400,7 @@ type view struct {
 	Title, Notice, Error string
 	Private              bool
 	Data                 any
+	Nav                  *nav // Nil outside of a workspace.
 }
 
 func (c *console) render(w http.ResponseWriter, status int, name string, v view) {

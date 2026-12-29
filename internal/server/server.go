@@ -113,6 +113,7 @@ func (s *Server) Run(ctx context.Context) {
 	defer s.running.Wait()
 	defer cancel()
 	s.running.Go(func() { s.runJobs(ctx) })
+	s.running.Go(func() { s.runMirrors(ctx) })
 	for {
 		if err := s.Sync(ctx); err != nil && ctx.Err() == nil {
 			s.cfg.Logger.Error("synchronization failed", "error", err)

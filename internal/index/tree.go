@@ -42,9 +42,11 @@ func (t *tree) rawPath(it cloud.Item) (string, bool) {
 
 // hidden reports whether an item must stay unknown. A folder is hidden as soon
 // as all it may contain is excluded, as "/RH/**" does: its name would leak.
-func (t *tree) hidden(it cloud.Item, raw string) bool { return hidden(t.root, raw, it.Folder) }
+func (t *tree) hidden(it cloud.Item, raw string) bool { return Hidden(t.root, raw, it.Folder) }
 
-func hidden(root manifest.Root, raw string, folder bool) bool {
+// Hidden reports whether an item of a root is never indexed, because of its
+// exclusions or because it usually holds secrets.
+func Hidden(root manifest.Root, raw string, folder bool) bool {
 	return root.Excluded(raw) || sensitive(raw) || folder && root.Excluded(raw+"/\x00")
 }
 

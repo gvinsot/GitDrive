@@ -1,0 +1,753 @@
+package console
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os/exec"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gvinsot/GitDrive/internal/cloud"
+	"github.com/gvinsot/GitDrive/internal/control"
+	"github.com/gvinsot/GitDrive/internal/extract"
+	"github.com/gvinsot/GitDrive/internal/gitrepo"
+	"github.com/gvinsot/GitDrive/internal/index"
+	"github.com/gvinsot/GitDrive/internal/manifest"
+	"github.com/gvinsot/GitDrive/internal/service"
+	"github.com/gvinsot/GitDrive/internal/workspace"
+)
+
+const (
+	pageSize = 500
+	maxFound = 100
+	// maxEdit bounds an edited file, maxEditForm its encoded form.
+	maxEdit     = 1 << 20
+	maxEditForm = 4 << 20
+	kindLocal   = "local"
+)
+
+// spaceLink builds the address of a virtual path in a section of a workspace.
+func spaceLink(ws, section, p string, query ...string) string {
+	segments := []string{"spaces", ws, section}
+	for s := range strings.SplitSeq(p, "/") {
+		if s != "" {
+			segments = append(segments, s)
+		}
+	}
+	return link(segments, query...)
+}
+
+func filesLink(ws, p string, query ...string) string {
+	if p == "" {
+		return link([]string{"spaces", ws}, query...)
+	}
+	return spaceLink(ws, "files", p, query...)
+}
+
+func parent(p string) string { return p[:max(0, strings.LastIndexByte(p, '/'))] }
+
+// sharing tells what assistants see of a path, under the approved policy.
+type sharing struct {
+	Mode    string
+	Pending bool // The committed manifest differs.
+}
+
+func sharingOf(active *manifest.Manifest, sp *workspace.Space, p string) sharing {
+	s := sharing{Mode: manifest.MCPOff}
+	before, after := "", ""
+	for _, r := range active.Roots() {
+		if manifest.Within(r.Path, p) {
+			s.Mode, before = r.MCP, describeRoot(r)
+		}
+	}
+	if r, ok := sp.Root(p); ok {
+		after = describeRoot(r)
+	}
+	s.Pending = before != after
+	return s
+}
+
+type crumb struct{ Name, URL string }
+
+func crumbs(ws, p string) []crumb {
+	out := []crumb{{ws, filesLink(ws, "")}}
+	at := ""
+	for s := range strings.SplitSeq(strings.Trim(p, "/"), "/") {
+		if s != "" {
+			at += "/" + s
+			out = append(out, crumb{s, filesLink(ws, at)})
+		}
+	}
+	return out
+}
+
+// item is a line, or a card, of the explorer.
+type item struct {
+	Name, URL, Provider string
+	Folder, Hidden      bool
+	Size                int64
+	Modified            time.Time
+	Items               int
+	Sharing             *sharing
+}
+
+// folderData is what the page of a folder shows.
+type folderData struct {
+	Space, Path, Next string
+	Crumbs            []crumb
+	Folders, Files    []item
+	Sharing           sharing
+	Root              *manifest.Root // The mount or output holding the folder.
+	IsRoot            bool
+	ReadOnly          bool
+	CanDelete         bool
+	Original          string
+	Readme            *preview
+}
+
+// fileData is what the page of a file shows.
+type fileData struct {
+	Space, Path, Name string
+	Crumbs            []crumb
+	Sharing           sharing
+	Size              int64
+	Modified          time.Time
+	Preview           preview
+	Source            bool
+	Here              string // Address of the page.
+	CanEdit           bool
+	CanDelete         bool
+	Image, Download   string
+	Original          string
+	Text, Blob        string
+	Problem           string
+}
+
+// files shows a folder or a file of the workspace.
+func (c *console) files(r *request) (*result, error) {
+	ctx, ws := r.Context(), r.PathValue("ws")
+	active, err := c.Store.Policy(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := c.Spaces.Open(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	p := strings.TrimSuffix("/"+strings.Trim(r.PathValue("path"), "/"), "/")
+	root, inRoot := sp.Root(p)
+	if inRoot && root.Remote() {
+		if root.Path != p {
+			return nil, workspace.ErrNotFound
+		}
+		return c.drive(r, root, sharingOf(active, sp, p))
+	}
+	if p != "" {
+		e, err := sp.File(ctx, p)
+		if err == nil {
+			return c.file(r, sp, e, sharingOf(active, sp, p))
+		}
+		if !errors.Is(err, workspace.ErrNotFound) {
+			return nil, err
+		}
+	}
+	entries, err := sp.List(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	data := &folderData{Space: ws, Path: p, Crumbs: crumbs(ws, p), Sharing: sharingOf(active, sp, p), ReadOnly: sp.ReadOnly(p),
+		IsRoot: inRoot && root.Path == p}
+	if inRoot {
+		data.Root = &root
+	}
+	data.CanDelete = p != "" && !data.ReadOnly && !data.IsRoot && manifest.ValidatePath(p) == nil &&
+		!slices.ContainsFunc(sp.Roots(), func(rt manifest.Root) bool { return manifest.Within(p, rt.Path) })
+	from, _ := strconv.Atoi(r.FormValue("from"))
+	from = min(max(from, 0), len(entries))
+	if len(entries) > from+pageSize {
+		data.Next = filesLink(ws, p, "from", strconv.Itoa(from+pageSize))
+	}
+	for i, e := range entries {
+		if from == 0 && !e.Folder && strings.EqualFold(e.Name, "readme.md") && e.Size <= maxShown {
+			raw, err := sp.Read(ctx, &e)
+			if err != nil {
+				return nil, err
+			}
+			v, err := render(ctx, "md", raw, false, imageAddress(ws, e.Path))
+			if err != nil {
+				return nil, err
+			}
+			if v.Kind == "markdown" {
+				data.Readme = &v
+			}
+		}
+		if i < from || i >= from+pageSize {
+			continue
+		}
+		it := item{Name: e.Name, URL: filesLink(ws, e.Path), Folder: e.Folder, Size: e.Size, Modified: e.Modified, Items: e.Items}
+		if e.Folder {
+			if e.Mount != nil {
+				it.Provider = e.Mount.Provider
+				s := sharingOf(active, sp, e.Path)
+				it.Sharing = &s
+			}
+			it.Hidden = inRoot && index.Hidden(root, e.Path, true)
+			data.Folders = append(data.Folders, it)
+			continue
+		}
+		it.Hidden = inRoot && index.Hidden(root, e.Path, false)
+		data.Files = append(data.Files, it)
+	}
+	return &result{page: "folder", title: cmp.Or(path.Base(p), ws), space: ws, section: "files", path: p, data: data}, nil
+}
+
+// editable reports whether a text can be edited in a form.
+func editable(data []byte) bool {
+	return len(data) <= maxEdit && utf8.Valid(data) && !slices.Contains(data, 0)
+}
+
+func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sharing) (*result, error) {
+	ctx, ws, format := r.Context(), sp.Name, extract.Ext(e.Name)
+	here := filesLink(ws, e.Path)
+	data := &fileData{Space: ws, Path: e.Path, Name: e.Name, Crumbs: crumbs(ws, e.Path), Sharing: s, Size: e.Size, Modified: e.Modified,
+		Source: r.FormValue("view") == "source", Here: here, Download: spaceLink(ws, "raw", e.Path), Blob: e.Blob}
+	data.CanDelete = !sp.ReadOnly(e.Path) && manifest.ValidatePath(e.Path) == nil
+	res := &result{page: "file", title: e.Name, space: ws, section: "files", path: e.Path, data: data}
+	if imageTypes[format] != "" {
+		data.Image, data.Preview.Kind = data.Download, "image"
+		return res, nil
+	}
+	if reason := extract.Precheck(format, e.Size); reason != "" {
+		data.Preview = noPreview(reason)
+		return res, nil
+	}
+	raw, err := sp.Read(ctx, e)
+	if err != nil {
+		return nil, err
+	}
+	data.CanEdit = data.CanDelete && editable(raw)
+	if r.FormValue("edit") != "" {
+		if !data.CanEdit {
+			return nil, userError{"Ce fichier ne peut pas être modifié ici."}
+		}
+		data.Text, res.page = string(raw), "editor"
+		return res, nil
+	}
+	data.Preview, err = render(ctx, format, raw, data.Source, imageAddress(ws, e.Path))
+	return res, err
+}
+
+// drive shows a folder or a file of a mounted drive, read from the provider at
+// each request. Nothing outside of the mounted folder is reachable.
+func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, error) {
+	ctx, ws, m := r.Context(), r.PathValue("ws"), root.Mount()
+	_, conn, err := c.connector(ctx, m.Account)
+	if errors.Is(err, control.ErrNotFound) {
+		return nil, userError{"Le compte « " + m.Account + " » de ce dossier n'est pas connecté : l'ajouter depuis la page des comptes, avec cet alias."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	id := cmp.Or(r.FormValue("item"), m.FolderID)
+	it, err := conn.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	// The parents are followed up to the mounted folder, which proves that the
+	// item is inside.
+	trail := []cloud.Item{}
+	for at := it; at.ID != m.FolderID; {
+		trail = append(trail, at)
+		if at.ParentID == "" || at.Removed || len(trail) > maxDepth {
+			return nil, workspace.ErrNotFound
+		}
+		if at, err = conn.Get(ctx, at.ParentID); err != nil {
+			return nil, err
+		}
+	}
+	slices.Reverse(trail)
+	trailCrumbs, p := crumbs(ws, root.Path), root.Path
+	for _, t := range trail {
+		p += "/" + t.Name
+		trailCrumbs = append(trailCrumbs, crumb{t.Name, filesLink(ws, root.Path, "item", t.ID)})
+	}
+	original := ""
+	if strings.HasPrefix(it.URL, "https://") {
+		original = it.URL
+	}
+	res := &result{title: path.Base(p), space: ws, section: "files", path: root.Path}
+	if !it.Folder {
+		data := &fileData{Space: ws, Path: root.Path, Name: it.Name, Crumbs: trailCrumbs, Sharing: s, Size: it.Size, Modified: it.Modified,
+			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original}
+		res.page, res.data = "file", data
+		reason := extract.Precheck(it.Format, it.Size)
+		if it.Format == "" {
+			reason = extract.ReasonUnsupported
+		}
+		if reason != "" {
+			data.Preview = noPreview(reason)
+			return res, nil
+		}
+		raw, err := conn.Read(ctx, it, extract.MaxSize(it.Format))
+		switch {
+		case errors.Is(err, cloud.ErrTooLarge):
+			data.Preview = noPreview(extract.ReasonTooLarge)
+			return res, nil
+		case errors.Is(err, cloud.ErrForbidden):
+			data.Preview = preview{Kind: "none", Problem: "Le propriétaire de ce fichier en interdit le téléchargement."}
+			return res, nil
+		case err != nil:
+			return nil, err
+		}
+		data.Preview, err = render(ctx, it.Format, raw, data.Source, nil)
+		return res, err
+	}
+	items, full, err := children(ctx, conn, it.ID)
+	if err != nil {
+		return nil, err
+	}
+	data := &folderData{Space: ws, Path: root.Path, Crumbs: trailCrumbs, Sharing: s, Root: &root, IsRoot: len(trail) == 0, ReadOnly: true, Original: original}
+	if full {
+		res.problem = fmt.Sprintf("Dossier très grand : seuls %d éléments sont affichés.", maxBrowse)
+	}
+	for _, ch := range items {
+		e := item{Name: ch.Name, URL: filesLink(ws, root.Path, "item", ch.ID), Folder: ch.Folder, Size: ch.Size, Modified: ch.Modified,
+			Items: -1, Hidden: index.Hidden(root, p+"/"+ch.Name, ch.Folder)}
+		if ch.Folder {
+			data.Folders = append(data.Folders, e)
+		} else {
+			data.Files = append(data.Files, e)
+		}
+	}
+	res.page, res.data = "folder", data
+	return res, nil
+}
+
+// raw sends a file of a repository: an image to show, or a download.
+func (c *console) raw(w http.ResponseWriter, r *request) error {
+	ctx, ws := r.Context(), r.PathValue("ws")
+	if _, err := c.Store.Policy(ctx, ws); err != nil {
+		return err
+	}
+	sp, err := c.Spaces.Open(ctx, ws)
+	if err != nil {
+		return err
+	}
+	e, err := sp.File(ctx, "/"+r.PathValue("path"))
+	if err != nil {
+		return err
+	}
+	if e.Size > extract.MaxOfficeSize {
+		return userError{"Ce fichier est trop volumineux pour être téléchargé ici."}
+	}
+	data, err := sp.Read(ctx, e)
+	if err != nil {
+		return err
+	}
+	kind := imageTypes[extract.Ext(e.Name)]
+	if kind == "" {
+		kind = "application/octet-stream"
+		w.Header().Set("Content-Disposition", cmp.Or(mime.FormatMediaType("attachment", map[string]string{"filename": e.Name}), "attachment"))
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+	return nil
+}
+
+// explained turns the refusal of an edit into a message for the owner. Other
+// failures lose their detail, which may hold file names.
+func explained(err error) error {
+	var file *fs.PathError
+	var process *exec.ExitError
+	switch {
+	case err == nil, errors.Is(err, workspace.ErrNotFound), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return err
+	case errors.As(err, &file):
+		return fmt.Errorf("file operation: %w", file.Err)
+	case errors.As(err, &process):
+		return fmt.Errorf("git: exit status %d", process.ExitCode())
+	}
+	message := err.Error()
+	first, size := utf8.DecodeRuneInString(message)
+	return userError{strings.ToUpper(string(first)) + message[size:] + "."}
+}
+
+// refused returns the message of an error to show in the form that caused it,
+// or the error if it is not a mistake of the owner.
+func refused(err error) (string, error) {
+	var user userError
+	if err = explained(err); errors.As(err, &user) {
+		return user.message, nil
+	}
+	return "", err
+}
+
+// newName reads the name of a new item, and returns its path.
+func newName(r *request) (string, error) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	switch {
+	case name == "" || name == "." || name == "..":
+		return "", userError{"Donner un nom."}
+	case strings.ContainsAny(name, `/\`):
+		return "", userError{"Un nom ne peut contenir ni « / » ni « \\ »."}
+	case len(name) > 200:
+		return "", userError{"Ce nom est trop long."}
+	}
+	p := r.PostFormValue("in") + "/" + name
+	if manifest.ValidatePath(p) != nil || name == workspace.Keep {
+		return "", userError{"Ce nom est réservé ou contient des caractères interdits."}
+	}
+	return p, nil
+}
+
+// fileTypes are proposed for a new file. Other names keep their extension.
+var fileTypes = []struct{ Ext, Name, Hint string }{
+	{"md", "Markdown", "Note ou document mis en forme"},
+	{"yml", "YAML", "Configuration, données lisibles"},
+	{"json", "JSON", "Données structurées"},
+	{"csv", "CSV", "Tableau"},
+	{"txt", "Texte", "Texte simple"},
+}
+
+func (c *console) newFile(r *request) (*result, error) {
+	return c.newFileForm(r, "")
+}
+
+func (c *console) newFileForm(r *request, problem string) (*result, error) {
+	ws, in := r.PathValue("ws"), r.FormValue("in")
+	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
+		return nil, err
+	}
+	return &result{page: "new-file", title: "Nouveau fichier", space: ws, section: "files", path: in, problem: problem, data: map[string]any{
+		"Space": ws, "In": in, "Crumbs": crumbs(ws, in), "Name": r.FormValue("name"), "Type": cmp.Or(r.FormValue("type"), "md"), "Types": fileTypes}}, nil
+}
+
+func (c *console) createFile(r *request) (*result, error) {
+	ws := r.PathValue("ws")
+	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
+		return nil, err
+	}
+	p, err := newName(r)
+	if err == nil {
+		ext := extract.Ext(p)
+		if path.Ext(p) == "" {
+			for _, t := range fileTypes {
+				if t.Ext == r.PostFormValue("type") {
+					ext, p = t.Ext, p+"."+t.Ext
+				}
+			}
+		}
+		content := ""
+		switch title := strings.TrimSuffix(path.Base(p), path.Ext(p)); ext {
+		case "md":
+			content = "# " + title + "\n"
+		case "yml", "yaml":
+			content = "# " + title + "\n"
+		case "json":
+			content = "{}\n"
+		}
+		err = c.Spaces.CreateFile(r.Context(), ws, p, []byte(content))
+	}
+	if err != nil {
+		message, err := refused(err)
+		if err != nil {
+			return nil, err
+		}
+		return c.newFileForm(r, message)
+	}
+	return &result{redirect: filesLink(ws, p, "edit", "1")}, nil
+}
+
+// saveFile commits an edited text. If it is refused, the text is given back.
+func (c *console) saveFile(r *request) (*result, error) {
+	ctx, ws, p, blob := r.Context(), r.PathValue("ws"), r.PostFormValue("path"), r.PostFormValue("blob")
+	active, err := c.Store.Policy(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := c.Spaces.Open(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	// Forms always send CRLF.
+	text := strings.ReplaceAll(r.PostFormValue("text"), "\r\n", "\n")
+	content := text
+	e, err := sp.File(ctx, p)
+	if err == nil {
+		old, err := sp.Read(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(string(old), "\r\n") {
+			content = strings.ReplaceAll(text, "\n", "\r\n")
+		}
+	} else if !errors.Is(err, workspace.ErrNotFound) {
+		return nil, err
+	}
+	switch {
+	case err != nil:
+		err = gitrepo.ErrConflict // Deleted meanwhile.
+	case !editable([]byte(content)):
+		err = userError{"Ce texte est trop long ou contient des caractères interdits"}
+	default:
+		message := strings.Join(strings.Fields(r.PostFormValue("message")), " ")
+		err = c.Spaces.SaveFile(ctx, ws, p, blob, []byte(content), message)
+	}
+	if err == nil {
+		return &result{redirect: filesLink(ws, p), notice: "Fichier enregistré."}, nil
+	}
+	conflict := errors.Is(err, gitrepo.ErrConflict)
+	message, err := refused(err)
+	if err != nil {
+		return nil, err
+	}
+	if conflict {
+		message += " Votre texte est conservé ci-dessous : le copier, annuler pour voir la version actuelle, puis reporter vos changements."
+	}
+	return &result{page: "editor", title: path.Base(p), space: ws, section: "files", path: p, problem: message,
+		data: &fileData{Space: ws, Path: p, Name: path.Base(p), Crumbs: crumbs(ws, p), Sharing: sharingOf(active, sp, p),
+			Here: filesLink(ws, p), Text: text, Blob: blob}}, nil
+}
+
+func (c *console) deleteItem(r *request) (*result, error) {
+	ws, p := r.PathValue("ws"), r.PostFormValue("path")
+	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
+		return nil, err
+	}
+	if err := c.Spaces.Delete(r.Context(), ws, p); err != nil {
+		return nil, explained(err)
+	}
+	return &result{redirect: filesLink(ws, parent(p)), notice: "« " + path.Base(p) + " » est supprimé. Il reste dans l'historique Git."}, nil
+}
+
+func (c *console) newFolder(r *request) (*result, error) { return c.newFolderForm(r, "") }
+
+func (c *console) newFolderForm(r *request, problem string) (*result, error) {
+	ctx, ws, in := r.Context(), r.PathValue("ws"), r.FormValue("in")
+	if _, err := c.Store.Policy(ctx, ws); err != nil {
+		return nil, err
+	}
+	sp, err := c.Spaces.Open(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := c.Store.Accounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type drive struct {
+		Provider   string
+		Accounts   []option
+		Configured bool
+	}
+	var drives []drive
+	for _, provider := range []string{manifest.ProviderGoogleDrive, manifest.ProviderOneDrive} {
+		_, err := c.OAuthClient(provider)
+		d := drive{Provider: provider, Configured: err == nil}
+		for _, a := range accounts {
+			if a.Provider == provider {
+				d.Accounts = append(d.Accounts, option{a.Alias, a.Alias + " · " + a.Identity})
+			}
+		}
+		drives = append(drives, d)
+	}
+	covering := ""
+	if rt, ok := sp.Root(in); ok {
+		covering = rt.Path
+	}
+	return &result{page: "new-folder", title: "Nouveau dossier", space: ws, section: "files", path: in, problem: problem, data: map[string]any{
+		"Space": ws, "In": in, "Crumbs": crumbs(ws, in), "Name": r.FormValue("name"), "Kind": cmp.Or(r.FormValue("kind"), kindLocal),
+		"URL": r.FormValue("url"), "Drives": drives, "Covering": covering, "MCPModes": mcpModes}}, nil
+}
+
+// createFolder creates a folder of the repository, or starts mounting a source
+// in its place.
+func (c *console) createFolder(r *request) (*result, error) {
+	ctx, ws, kind := r.Context(), r.PathValue("ws"), r.PostFormValue("kind")
+	if _, err := c.Store.Policy(ctx, ws); err != nil {
+		return nil, err
+	}
+	p, err := newName(r)
+	res := &result{redirect: filesLink(ws, p)}
+	if err == nil {
+		switch kind {
+		case kindLocal:
+			err = c.Spaces.CreateFolder(ctx, ws, p)
+			res.notice = "Dossier créé."
+		case manifest.ProviderGoogleDrive, manifest.ProviderOneDrive:
+			err = c.Spaces.Free(ctx, ws, p)
+			if alias := r.PostFormValue("account_" + kind); alias != "" {
+				res.redirect = link([]string{"accounts", alias}, "space", ws, "path", p)
+			} else {
+				res.redirect = link([]string{"accounts", "new"}, "provider", kind, "space", ws, "path", p)
+			}
+		case manifest.ProviderRepository:
+			address := strings.TrimSpace(r.PostFormValue("url"))
+			if address != "" && manifest.ValidateURL(address) != nil {
+				err = userError{"L'adresse doit être de la forme https://hôte/chemin, sans identifiant, mot de passe ni paramètre"}
+				break
+			}
+			err = c.Spaces.AddRepository(ctx, ws, manifest.Mount{Path: p, URL: address, Index: manifest.IndexFulltext, MCP: manifest.MCPOff})
+			res.notice = "Sous-dépôt créé, invisible pour les assistants."
+		default:
+			err = userError{"Choisir le type du dossier"}
+		}
+	}
+	if err != nil {
+		message, err := refused(err)
+		if err != nil {
+			return nil, err
+		}
+		return c.newFolderForm(r, message)
+	}
+	return res, nil
+}
+
+// refreshMount updates the copy of a remote repository at once.
+func (c *console) refreshMount(r *request) (*result, error) {
+	ws, p := r.PathValue("ws"), r.PostFormValue("path")
+	rt, err := c.committedRoot(r.Context(), ws, p)
+	if err != nil {
+		return nil, err
+	}
+	if rt.Provider != manifest.ProviderRepository || rt.Mount().URL == "" {
+		return nil, userError{"Ce dossier n'a pas de dépôt distant."}
+	}
+	if err := c.Spaces.Refresh(r.Context(), ws, rt.Mount()); err != nil {
+		return nil, explained(err)
+	}
+	return &result{redirect: filesLink(ws, p), notice: "Copie à jour avec le dépôt distant."}, nil
+}
+
+// search looks for names in the repositories, and for texts in what is shared
+// with assistants, which is all that is indexed.
+func (c *console) search(r *request) (*result, error) {
+	ctx, ws, q := r.Context(), r.PathValue("ws"), strings.TrimSpace(r.FormValue("q"))
+	if _, err := c.Store.Policy(ctx, ws); err != nil {
+		return nil, err
+	}
+	sp, err := c.Spaces.Open(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	type hit struct {
+		service.Hit
+		URL string
+	}
+	data := struct {
+		Space, Query, Refusal, More string
+		Names                       []item
+		Limited                     bool
+		Hits                        []hit
+	}{Space: ws, Query: q}
+	if q != "" {
+		found, more, err := sp.Find(ctx, q, maxFound)
+		if err != nil {
+			return nil, err
+		}
+		data.Limited = more
+		for _, e := range found {
+			data.Names = append(data.Names, item{Name: strings.TrimPrefix(e.Path, "/"), URL: filesLink(ws, e.Path), Folder: e.Folder})
+		}
+		texts, err := c.Service.Search(ctx, everything(ws), service.SearchRequest{Query: q})
+		if data.Refusal, err = refusal("", err); err != nil {
+			return nil, err
+		}
+		if texts != nil {
+			for _, h := range texts.Results {
+				address := link([]string{"spaces", ws, "read"}, "id", h.ID)
+				if _, err := sp.File(ctx, h.Path); err == nil {
+					address = filesLink(ws, h.Path)
+				} else if h.Locator == nil {
+					address = ""
+				}
+				data.Hits = append(data.Hits, hit{h, address})
+			}
+			if texts.NextCursor != nil {
+				data.More = link([]string{"spaces", ws, "explore"}, "q", q)
+			}
+		}
+	}
+	return &result{page: "search", title: "Recherche", space: ws, section: "search", data: data}, nil
+}
+
+// nav is the frame of the pages of a workspace.
+type nav struct {
+	Space, Section, Path, Query string
+	Spaces                      []string
+	Tree                        []*navNode
+	Pending                     bool
+	Problem                     bool
+}
+
+type navNode struct {
+	Name, URL, Provider string
+	Open, Current       bool
+	Children            []*navNode
+	More                bool
+}
+
+const maxNav = 100
+
+func (c *console) nav(ctx context.Context, res *result) (*nav, error) {
+	n := &nav{Space: res.space, Section: res.section, Path: res.path}
+	var err error
+	if n.Spaces, err = c.Store.Workspaces(ctx); err != nil {
+		return nil, err
+	}
+	active, err := c.Store.Policy(ctx, res.space)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := c.Spaces.Open(ctx, res.space)
+	if err != nil { // The page itself tells what matters.
+		n.Problem = true
+		return n, nil
+	}
+	n.Problem = sp.Problem != nil
+	n.Pending = sp.Problem == nil && sp.Manifest.Hash() != active.Hash()
+	n.Tree, _, err = c.navLevel(ctx, sp, "", res.path)
+	return n, err
+}
+
+// navLevel lists the folders of dir, opening those that lead to current.
+func (c *console) navLevel(ctx context.Context, sp *workspace.Space, dir, current string) (out []*navNode, more bool, err error) {
+	entries, err := sp.List(ctx, dir)
+	if errors.Is(err, workspace.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	for _, e := range entries {
+		if !e.Folder {
+			break
+		}
+		open := manifest.Within(e.Path, current)
+		if len(out) >= maxNav && !open {
+			more = true
+			continue
+		}
+		node := &navNode{Name: e.Name, URL: filesLink(sp.Name, e.Path), Open: open, Current: e.Path == current}
+		if e.Mount != nil {
+			node.Provider = e.Mount.Provider
+		}
+		if open && (e.Mount == nil || !e.Mount.Remote()) {
+			if node.Children, node.More, err = c.navLevel(ctx, sp, e.Path, current); err != nil {
+				return nil, false, err
+			}
+		}
+		out = append(out, node)
+	}
+	return out, more, nil
+}

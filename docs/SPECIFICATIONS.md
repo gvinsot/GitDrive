@@ -111,6 +111,7 @@ outputs:
 ```
 
 - Un montage associe un chemin à une identité distante, ou, avec `provider: git`, au dossier de même chemin dans le dépôt de l’espace. Un fichier Git qui n’appartient à aucun montage ni à aucune sortie n’est ni indexé ni visible par MCP. Aucun lien symbolique du système hôte n’est suivi. Les exclusions sont relatives à la racine du montage. `*` désigne une partie d’un segment de chemin et `**` un nombre quelconque de segments.
+- `provider: git_repository` monte un dépôt Git séparé, rangé à côté de celui de l’espace. `repository` est son identifiant, attribué par la console. `url`, facultative, est l’adresse `https://` publique dont il est la copie en lecture seule. Sans elle, le dépôt est local et modifiable.
 - Les sorties portent aussi un mode `index` et un mode `mcp`, `off` par défaut. Sans cela, un rapport approuvé ne pourrait pas être relu par un assistant.
 - Le serveur interdit les chevauchements de montages, les collisions avec les sorties et les chemins ambigus. Il conserve les noms originaux et différencie les homonymes par identifiant.
 - Un renommage distant conserve l’identité du document dans le même drive. Un déplacement hors du périmètre retire le document de la vue. Les raccourcis externes sont ignorés par défaut.

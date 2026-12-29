@@ -1,34 +1,69 @@
-{{define "top"}}<!doctype html>
+{{define "head"}}<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · GitDrive</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
-</head>
-<body>
-<header><a class="brand" href="/">GitDrive</a>{{if .Private}}<form method="post" action="/logout"><button class="quiet">Se déconnecter</button></form>{{end}}</header>
+</head>{{end}}
+
+{{define "top"}}{{template "head" .}}
+<body{{if .Nav}} class="with-nav"{{end}}>
+<header class="bar">
+{{if .Nav}}<button class="ghost menu" popovertarget="nav" aria-label="Menu">{{icon "menu"}}</button>{{end}}
+<a class="brand" href="/">{{icon "logo"}}<span>GitDrive</span></a>
+{{with .Nav}}<button class="ghost switch" popovertarget="spaces">{{.Space}}{{icon "down"}}</button>
+<div popover id="spaces" class="menu-list">{{$current := .Space}}<p>Changer d'espace</p>
+{{range .Spaces}}<a href="/spaces/{{.}}"{{if eq . $current}} aria-current="true"{{end}}>{{icon "files"}}{{.}}</a>{{end}}
+<hr><a href="/">{{icon "home"}}Tous les espaces</a></div>
+<form class="search" method="get" action="/spaces/{{.Space}}/search" role="search">{{icon "search"}}<input type="search" name="q" value="{{.Query}}" maxlength="500" placeholder="Rechercher dans {{.Space}}" aria-label="Rechercher"></form>{{end}}
+{{if .Private}}<div class="bar-end">{{if not .Nav}}<a class="ghost button" href="/accounts">{{icon "user"}}<span>Comptes</span></a>{{end}}
+<form method="post" action="/logout"><button class="ghost" title="Se déconnecter">{{icon "out"}}<span class="wide">Se déconnecter</span></button></form></div>{{end}}
+</header>
+{{with .Nav}}<nav popover id="nav" class="side" aria-label="Espace {{.Space}}">
+<div class="tree"><a href="/spaces/{{.Space}}"{{if and (eq .Section "files") (eq .Path "")}} aria-current="page"{{end}}>{{icon "home"}}<span>Fichiers</span></a>
+{{template "tree" .Tree}}</div>
+<div class="links">
+<a href="/spaces/{{.Space}}/sharing"{{if eq .Section "sharing"}} aria-current="page"{{end}}>{{icon "shield"}}<span>Partage et droits</span>{{if .Pending}}<span class="dot" title="Changements à approuver"></span>{{end}}</a>
+<a href="/spaces/{{.Space}}/connections"{{if eq .Section "connections"}} aria-current="page"{{end}}>{{icon "plug"}}<span>Connexions</span></a>
+<a href="/spaces/{{.Space}}/explore"{{if eq .Section "explore"}} aria-current="page"{{end}}>{{icon "eye"}}<span>Vue des assistants</span></a>
+<a href="/accounts">{{icon "user"}}<span>Comptes</span></a>
+</div></nav>{{end}}
 <main>
-<h1>{{.Title}}</h1>
-{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
-{{with .Error}}<p class="problem" role="alert">{{.}}</p>{{end}}
+{{with .Nav}}{{if and .Pending (ne .Section "sharing")}}<p class="notice warn">{{icon "warning"}}<span>Des changements de partage attendent votre accord.</span> <a class="button small" href="/spaces/{{.Space}}/sharing">Relire et approuver</a></p>{{end}}
+{{if and .Problem (ne .Section "sharing")}}<p class="problem">{{icon "warning"}}<span>La configuration de cet espace est illisible.</span> <a href="/spaces/{{.Space}}/sharing">Voir le détail</a></p>{{end}}{{end}}
+{{with .Notice}}<p class="notice ok" role="status">{{.}}</p>{{end}}
+{{with .Error}}<p class="problem" role="alert">{{icon "warning"}}<span>{{.}}</span></p>{{end}}
 {{end}}
+
+{{define "tree"}}{{if .}}<ul>{{range .}}<li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}<span>{{.Name}}</span></a>
+{{template "tree" .Children}}{{if .More}}<p class="hint">Autres dossiers dans la liste.</p>{{end}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "bottom"}}</main></body></html>{{end}}
 
-{{define "error"}}{{template "top" .}}<p><a href="/">Retour aux espaces</a></p>{{template "bottom" .}}{{end}}
+{{define "crumbs"}}<nav class="crumbs" aria-label="Emplacement"><ol>{{range .}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ol></nav>{{end}}
 
-{{define "login"}}{{template "top" .}}
+{{define "share"}}{{/* Dict: Sharing, Space, Path. */}}<a class="chip mode-{{.Sharing.Mode}}" href="/spaces/{{.Space}}/share?path={{.Path}}" title="Ce que voient les assistants. Modifier le partage">{{if eq .Sharing.Mode "off"}}{{icon "lock"}}{{else}}{{icon "eye"}}{{end}}{{mode .Sharing.Mode}}</a>
+{{if .Sharing.Pending}}<a class="chip pending" href="/spaces/{{.Space}}/sharing">À approuver</a>{{end}}{{end}}
+
+{{define "error"}}{{template "top" .}}<section class="panel narrow"><h1>{{.Title}}</h1><p>Rien n'a été modifié.</p><p><a class="button" href="{{or .Data "/"}}">Retour</a></p></section>{{template "bottom" .}}{{end}}
+
+{{define "login"}}{{template "head" .}}
+<body class="login"><main><section class="panel">
+<p class="brand">{{icon "logo"}}<span>GitDrive</span></p>
+<h1>{{.Title}}</h1>
+{{with .Error}}<p class="problem" role="alert">{{.}}</p>{{end}}
 {{with .Data}}
-{{if or .Google .Microsoft}}<p>Se connecter avec un compte autorisé pour configurer GitDrive.</p>
-<div class="row">{{if .Google}}<a class="button" href="/login/google">Continuer avec Google</a>{{end}}
-{{if .Microsoft}}<a class="button" href="/login/microsoft">Continuer avec Microsoft (Hotmail, Outlook)</a>{{end}}</div>
+{{if or .Google .Microsoft}}<p class="hint">Se connecter avec un compte autorisé.</p>
+<div class="stack">{{if .Google}}<a class="button quiet" href="/login/google">Continuer avec Google</a>{{end}}
+{{if .Microsoft}}<a class="button quiet" href="/login/microsoft">Continuer avec Microsoft (Hotmail, Outlook)</a>{{end}}</div>
 {{else if .Public}}<p class="notice">La connexion avec Google ou Microsoft n'est pas encore configurée sur ce serveur : voir <code>docs/PULSARCD.md</code>.</p>
 <p>Le serveur n'a pas reçu ces réglages, absents ou vides. Un seul des deux fournisseurs suffit :</p>
 <ul><li>Google :{{range .MissingGoogle}} <code>{{.}}</code>{{end}}</li>
 <li>Microsoft :{{range .MissingMicrosoft}} <code>{{.}}</code>{{end}}</li></ul>{{end}}
 {{if .Key}}
-{{if or .Google .Microsoft}}<h2>Ou avec la clé d'accès</h2>{{end}}
+{{if or .Google .Microsoft}}<p class="or">ou avec la clé d'accès</p>{{end}}
 <form method="post" action="/login" class="stack">
 <label>Clé d'accès <input type="password" name="key" required autocomplete="current-password"></label>
 <button>Ouvrir la console</button>
@@ -38,11 +73,11 @@
 <p>Aucune clé d'accès n'existe encore. La créer dans le conteneur du serveur, puis recharger cette page :</p>
 <pre>gitdrive console key</pre>
 {{end}}{{end}}
-{{template "bottom" .}}{{end}}
+</section></main></body></html>{{end}}
 
 {{define "modes"}}
-<label>Index local <select name="index">{{$i := .Index}}{{range .IndexModes}}<option value="{{.Value}}"{{if eq .Value $i}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 <label>Visible par les assistants <select name="mcp">{{$m := .MCP}}{{range .MCPModes}}<option value="{{.Value}}"{{if eq .Value $m}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<label>Contenu indexé sur ce serveur <select name="index">{{$i := .Index}}{{range .IndexModes}}<option value="{{.Value}}"{{if eq .Value $i}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 {{end}}
 
 {{define "exclude"}}<label>Exclusions, une par ligne <textarea name="exclude" rows="3" placeholder="/RH/**&#10;**/*.zip">{{.}}</textarea></label>{{end}}

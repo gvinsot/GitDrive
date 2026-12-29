@@ -15,12 +15,20 @@ import (
 
 var labels = map[string]string{
 	manifest.ProviderGit: "Git", manifest.ProviderGoogleDrive: "Google Drive", manifest.ProviderOneDrive: "OneDrive",
-	"ready": "à jour", "indexing": "indexation en cours", "unavailable": "indisponible", "not_indexed": "non indexé",
+	manifest.ProviderRepository: "Sous-dépôt Git",
+	"ready":                     "à jour", "indexing": "indexation en cours", "unavailable": "indisponible", "not_indexed": "non indexé",
 	"indexed": "texte lu", "metadata": "nom seul", "pending": "en attente de lecture",
 	control.ScopeCatalog: "voir les noms", control.ScopeContent: "lire les textes", control.ScopeJobs: "lancer des lots",
 	"FIRST_READ_IN_PROGRESS": "premier parcours en cours", "ACCOUNT_NOT_CONNECTED": "compte non connecté",
 	"ACCESS_REVOKED": "autorisation expirée ou retirée", "FOLDER_NOT_FOUND": "dossier introuvable",
 	"SOURCE_ERROR": "accès non vérifié, nouvel essai automatique", "ACCESS_NOT_VERIFIED": "accès non vérifié",
+	"REPOSITORY_NOT_FOUND": "copie locale du dépôt introuvable",
+}
+
+// modeNames sums up what assistants see.
+var modeNames = map[string]string{
+	manifest.MCPOff: "Invisible", manifest.MCPMetadata: "Noms visibles",
+	manifest.MCPExcerpts: "Textes lisibles", manifest.MCPAggregates: "Calculs seulement",
 }
 
 func label(s string) string {
@@ -32,48 +40,58 @@ func label(s string) string {
 
 // The effect of each mode for an assistant.
 var mcpModes = []option{
-	{manifest.MCPOff, "off : invisible"},
-	{manifest.MCPMetadata, "metadata : noms de fichiers seulement"},
-	{manifest.MCPExcerpts, "excerpts : noms et textes"},
-	{manifest.MCPAggregates, "aggregates : calculs seulement (pas encore disponible)"},
+	{manifest.MCPOff, "Invisible"},
+	{manifest.MCPMetadata, "Noms de fichiers seulement"},
+	{manifest.MCPExcerpts, "Noms et textes"},
+	{manifest.MCPAggregates, "Calculs seulement (pas encore disponible)"},
 }
 
 var indexModes = []option{
-	{manifest.IndexFulltext, "fulltext : noms et textes"},
-	{manifest.IndexMetadata, "metadata : noms seulement"},
+	{manifest.IndexFulltext, "Noms et textes"},
+	{manifest.IndexMetadata, "Noms seulement"},
 }
 
 type option struct{ Value, Label string }
 
 func (c *console) home(r *request) (*result, error) {
-	names, err := c.Store.Workspaces(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	accounts, err := c.Store.Accounts(r.Context())
+	ctx := r.Context()
+	names, err := c.Store.Workspaces(ctx)
 	if err != nil {
 		return nil, err
 	}
 	type space struct {
-		Name    string
-		Pending bool
-		Problem string
+		Name      string
+		Pending   bool
+		Problem   bool
+		Items     int
+		Providers []string // Of the mounts, without repetition.
 	}
 	var spaces []space
 	for _, n := range names {
 		s := space{Name: n}
-		active, err := c.Store.Policy(r.Context(), n)
+		active, err := c.Store.Policy(ctx, n)
 		if err != nil {
 			return nil, err
 		}
-		if _, head, err := c.Spaces.Committed(r.Context(), n); err != nil {
-			s.Problem = err.Error()
-		} else {
-			s.Pending = head.Hash() != active.Hash()
+		sp, err := c.Spaces.Open(ctx, n)
+		if err != nil || sp.Problem != nil {
+			s.Problem = true
+		}
+		if err == nil {
+			items, err := sp.List(ctx, "")
+			if err != nil {
+				return nil, err
+			}
+			s.Items, s.Pending = len(items), sp.Problem == nil && sp.Manifest.Hash() != active.Hash()
+			for _, rt := range sp.Roots() {
+				if rt.Provider != manifest.ProviderGit && !slices.Contains(s.Providers, rt.Provider) {
+					s.Providers = append(s.Providers, rt.Provider)
+				}
+			}
 		}
 		spaces = append(spaces, s)
 	}
-	return &result{page: "home", title: "Espaces", data: map[string]any{"Spaces": spaces, "Accounts": accounts}}, nil
+	return &result{page: "home", title: "Espaces", data: map[string]any{"Spaces": spaces}}, nil
 }
 
 func (c *console) createSpace(r *request) (*result, error) {
@@ -86,10 +104,19 @@ func (c *console) createSpace(r *request) (*result, error) {
 
 // describeRoot sums up all that a root grants.
 func describeRoot(r manifest.Root) string {
-	parts := []string{label(r.Provider), "index " + r.Index, "MCP " + r.MCP}
+	parts := []string{label(r.Provider), strings.ToLower(modeNames[r.MCP])}
+	if r.Index == manifest.IndexMetadata {
+		parts = append(parts, "seuls les noms sont indexés")
+	}
 	if m := r.Mount(); m != nil {
 		if r.Remote() {
 			parts = append(parts, "compte "+m.Account, "dossier "+m.FolderID)
+		}
+		if m.URL != "" {
+			parts = append(parts, "copie de "+m.URL)
+		}
+		if m.Repository != "" {
+			parts = append(parts, "dépôt "+m.Repository)
 		}
 		if m.DriveID != "" {
 			parts = append(parts, "drive "+m.DriveID)
@@ -130,7 +157,8 @@ func everything(ws string) *control.Connection {
 	return &control.Connection{ID: "console", Name: "tous les droits", Workspace: ws, Scopes: control.Scopes}
 }
 
-func (c *console) space(r *request) (*result, error) {
+// sharing shows what assistants may see, and the changes to approve.
+func (c *console) sharing(r *request) (*result, error) {
 	ws := r.PathValue("ws")
 	active, err := c.Store.Policy(r.Context(), ws)
 	if err != nil {
@@ -141,19 +169,12 @@ func (c *console) space(r *request) (*result, error) {
 		Rights string
 		Info   *service.RootInfo
 	}
-	type connection struct {
-		*control.Connection
-		State string
-	}
 	data := struct {
 		Name, Hash, Problem, Indexing string
 		Roots                         []root
 		Pending                       bool
 		Changes                       []change
-		Connections                   []connection
-		Scopes                        []string
-		IndexModes, MCPModes          []option
-	}{Name: ws, Scopes: control.Scopes, IndexModes: indexModes, MCPModes: mcpModes}
+	}{Name: ws}
 
 	infos := map[string]*service.RootInfo{}
 	desc, err := c.Service.Describe(r.Context(), everything(ws))
@@ -176,6 +197,24 @@ func (c *console) space(r *request) (*result, error) {
 	} else if head.Hash() != active.Hash() {
 		data.Pending, data.Hash, data.Changes = true, head.Hash(), compare(active, head)
 	}
+	return &result{page: "sharing", title: "Partage et droits", space: ws, section: "sharing", data: data}, nil
+}
+
+// connections lists the clients of the workspace.
+func (c *console) connections(r *request) (*result, error) {
+	ws := r.PathValue("ws")
+	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
+		return nil, err
+	}
+	type connection struct {
+		*control.Connection
+		State string
+	}
+	data := struct {
+		Name        string
+		Connections []connection
+		Scopes      []string
+	}{Name: ws, Scopes: control.Scopes}
 	conns, err := c.Store.Connections(r.Context())
 	if err != nil {
 		return nil, err
@@ -192,7 +231,7 @@ func (c *console) space(r *request) (*result, error) {
 		}
 		data.Connections = append(data.Connections, connection{cn, state})
 	}
-	return &result{page: "space", title: ws, data: data}, nil
+	return &result{page: "connections", title: "Connexions", space: ws, section: "connections", data: data}, nil
 }
 
 func (c *console) approve(r *request) (*result, error) {
@@ -206,7 +245,7 @@ func (c *console) approve(r *request) (*result, error) {
 	if _, err := c.Spaces.Approve(r.Context(), ws, hash); err != nil {
 		return nil, userError{err.Error()}
 	}
-	return &result{redirect: link([]string{"spaces", ws}), notice: "Politique activée. L'index se met à jour dans quelques secondes."}, nil
+	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: "Droits activés. L'index se met à jour dans quelques secondes."}, nil
 }
 
 func patterns(s string) []string {
@@ -219,7 +258,7 @@ func patterns(s string) []string {
 	return out
 }
 
-const toApprove = "Manifeste commité. Rien ne change tant que vous n'avez pas approuvé."
+const toApprove = "Changement enregistré. Rien ne change pour les assistants tant que vous n'avez pas approuvé."
 
 func mountFromForm(r *request) manifest.Mount {
 	v := func(k string) string { return strings.TrimSpace(r.FormValue(k)) }
@@ -235,10 +274,17 @@ func (c *console) addMount(r *request) (*result, error) {
 	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
 		return nil, err
 	}
-	if err := c.Spaces.AddMount(r.Context(), ws, mountFromForm(r)); err != nil {
+	m := mountFromForm(r)
+	if m.Provider != manifest.ProviderGit {
+		// A mount must not hide existing files.
+		if err := c.Spaces.Free(r.Context(), ws, m.Path); err != nil {
+			return nil, explained(err)
+		}
+	}
+	if err := c.Spaces.AddMount(r.Context(), ws, m); err != nil {
 		return nil, userError{err.Error()}
 	}
-	return &result{redirect: link([]string{"spaces", ws}), notice: toApprove}, nil
+	return &result{redirect: filesLink(ws, m.Path), notice: toApprove}, nil
 }
 
 // committedRoot finds a root in the manifest that edits apply to.
@@ -258,9 +304,41 @@ func (c *console) committedRoot(ctx context.Context, ws, path string) (manifest.
 	return manifest.Root{}, userError{"Ce dossier est absent du manifeste commité."}
 }
 
+// share leads to the rights of a folder: its own, those of the shared folder
+// holding it, or the form that shares it.
+func (c *console) share(r *request) (*result, error) {
+	ctx, ws, p := r.Context(), r.PathValue("ws"), r.FormValue("path")
+	if _, err := c.Store.Policy(ctx, ws); err != nil {
+		return nil, err
+	}
+	sp, err := c.Spaces.Open(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := sp.File(ctx, p); err == nil {
+		p = parent(p) // Only folders are shared.
+	}
+	if rt, ok := sp.Root(p); ok {
+		return &result{redirect: link([]string{"spaces", ws, "root"}, "path", rt.Path)}, nil
+	}
+	if p == "" || sp.Problem != nil {
+		return &result{redirect: link([]string{"spaces", ws, "sharing"})}, nil
+	}
+	if _, err := sp.List(ctx, p); err != nil {
+		return nil, err
+	}
+	for _, rt := range sp.Roots() {
+		if manifest.Within(p, rt.Path) {
+			return nil, userError{"Ce dossier contient " + rt.Path + ", déjà partagé ou monté. Partager plutôt ses autres sous-dossiers un par un."}
+		}
+	}
+	return &result{page: "share-folder", title: "Partager " + p, space: ws, section: "sharing", path: p, data: map[string]any{"Space": ws, "Path": p,
+		"IndexModes": indexModes, "MCPModes": mcpModes}}, nil
+}
+
 func (c *console) root(r *request) (*result, error) {
-	ws := r.PathValue("ws")
-	rt, err := c.committedRoot(r.Context(), ws, r.FormValue("path"))
+	ws, p := r.PathValue("ws"), r.FormValue("path")
+	rt, err := c.committedRoot(r.Context(), ws, p)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +346,7 @@ func (c *console) root(r *request) (*result, error) {
 	if m := rt.Mount(); m != nil {
 		exclude = strings.Join(m.Exclude, "\n")
 	}
-	return &result{page: "root", title: rt.Path, data: map[string]any{"Space": ws, "Root": rt, "Exclude": exclude,
+	return &result{page: "root", title: "Partage de " + rt.Path, space: ws, section: "sharing", path: rt.Path, data: map[string]any{"Space": ws, "Root": rt, "Exclude": exclude,
 		"IndexModes": indexModes, "MCPModes": mcpModes}}, nil
 }
 
@@ -281,7 +359,7 @@ func (c *console) updateRoot(r *request) (*result, error) {
 		patterns(r.PostFormValue("exclude"))); err != nil {
 		return nil, userError{err.Error()}
 	}
-	return &result{redirect: link([]string{"spaces", ws}), notice: toApprove}, nil
+	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: toApprove}, nil
 }
 
 func (c *console) removeRoot(r *request) (*result, error) {
@@ -292,7 +370,7 @@ func (c *console) removeRoot(r *request) (*result, error) {
 	if err := c.Spaces.RemoveRoot(r.Context(), ws, path); err != nil {
 		return nil, userError{err.Error()}
 	}
-	return &result{redirect: link([]string{"spaces", ws}), notice: toApprove + " Aucun fichier n'est supprimé."}, nil
+	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: toApprove + " Aucun fichier n'est supprimé."}, nil
 }
 
 func (c *console) createConnection(r *request) (*result, error) {
@@ -308,7 +386,7 @@ func (c *console) createConnection(r *request) (*result, error) {
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
-	return &result{page: "token", title: "Nouvelle connexion", data: map[string]any{"Space": ws, "Connection": conn, "Token": token}}, nil
+	return &result{page: "token", title: "Nouvelle connexion", space: ws, section: "connections", data: map[string]any{"Space": ws, "Connection": conn, "Token": token}}, nil
 }
 
 func (c *console) revokeConnection(r *request) (*result, error) {
@@ -319,5 +397,5 @@ func (c *console) revokeConnection(r *request) (*result, error) {
 	if err := c.Store.Revoke(r.Context(), r.PathValue("id")); err != nil {
 		return nil, err
 	}
-	return &result{redirect: link([]string{"spaces", ws}), notice: "Connexion révoquée."}, nil
+	return &result{redirect: link([]string{"spaces", ws, "connections"}), notice: "Connexion révoquée."}, nil
 }

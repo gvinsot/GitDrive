@@ -162,6 +162,9 @@ func (s *Service) begin(ctx context.Context, conn *control.Connection) (*session
 		if r.MCP != manifest.MCPOff {
 			ss.roots[r.Path] = r
 		}
+		if r.Provider == manifest.ProviderRepository && r.NamesVisible() && st.Repositories[r.Path] == "" {
+			ss.blocked[r.Path] = index.SourceNoRepository
+		}
 		if !r.Remote() || !r.NamesVisible() {
 			continue
 		}

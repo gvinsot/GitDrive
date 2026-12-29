@@ -167,29 +167,29 @@ func TestConsoleSpace(t *testing.T) {
 	e := setup(t)
 	b := openConsole(e)
 	b.login(e)
-	page := b.get("/spaces/atlas", 200)
-	contains(t, page, "/Contrats", "sauf /RH/**", "/Prive", "invisible, non indexé")
+	page := b.get("/spaces/atlas/sharing", 200)
+	contains(t, page, "/Contrats", "sauf /RH/**", "/Prive", "Invisible", "non indexé")
 	lacks(t, page, "Changements à approuver")
 
 	// A change is shown, and has no effect before its approval.
 	page = b.post("/spaces/atlas/root", 200, "path", "/Prive", "index", "fulltext", "mcp", "excerpts", "exclude", "/x/**\n\n*.zip")
-	contains(t, page, "Changements à approuver", "MCP excerpts · sauf /x/**, *.zip")
+	contains(t, page, "Changements à approuver", "textes lisibles · sauf /x/**, *.zip")
 	hash := extractOne(t, page, `name="hash" value="(\w+)"`)
 	e.sync()
 	lacks(t, b.get("/spaces/atlas/explore?q=privée", 200), "journal.md")
 	b.post("/spaces/atlas/root/remove", 200, "path", "/Noms")
 	contains(t, b.post("/spaces/atlas/approve", 400, "hash", hash), "a changé")
 	b.post("/spaces/atlas/approve", 400)
-	hash = extractOne(t, b.get("/spaces/atlas", 200), `name="hash" value="(\w+)"`)
+	hash = extractOne(t, b.get("/spaces/atlas/sharing", 200), `name="hash" value="(\w+)"`)
 	b.post("/spaces/atlas/approve", 200, "hash", hash)
-	contains(t, b.get("/spaces/atlas", 200), "indexation en cours")
+	contains(t, b.get("/spaces/atlas/sharing", 200), "indexation en cours")
 	e.sync()
 	contains(t, b.get("/spaces/atlas/explore?q=privée", 200), "journal.md")
 	b.post("/spaces/atlas/root", 400, "path", "/Prive", "index", "metadata", "mcp", "excerpts")
 
-	contains(t, b.post("/spaces", 200, "name", "neuf"), "/Documents", "Rien n'est encore visible")
+	contains(t, b.post("/spaces", 200, "name", "neuf"), "Documents", "Rien n'est encore visible")
 	b.post("/spaces/neuf/mounts", 200, "provider", "git", "path", "/Notes", "index", "fulltext", "mcp", "off")
-	contains(t, b.get("/", 200), "manifeste à approuver")
+	contains(t, b.get("/", 200), "Partage à approuver")
 }
 
 func TestConsoleSimulation(t *testing.T) {
@@ -284,11 +284,22 @@ func TestConsoleAccounts(t *testing.T) {
 				drive = extractOne(t, page, `name="drive_id" value="(\w+)"`)
 			}
 			b.post("/spaces/atlas/root/remove", 200, "path", "/Cloud")
+			b.post("/spaces/-/mounts", 400, "space", "atlas", "path", "/Contrats", "provider", provider, "account", "a",
+				"drive_id", drive, "folder_id", "f", "index", "fulltext", "mcp", "excerpts")
 			page = b.post("/spaces/-/mounts", 200, "space", "atlas", "path", "/Drive", "provider", provider, "account", "a",
 				"drive_id", drive, "folder_id", "f", "index", "fulltext", "mcp", "excerpts", "exclude", "/RH/**")
+			// The owner browses the drive at once, never above the mounted folder.
+			contains(t, page, "Relire et approuver", "2025", "note.txt", "Exclu du partage", "Lecture seule")
+			contains(t, b.get("/spaces/atlas/files/Drive?item=sub", 200), "bail.md", ">2025</a>")
+			contains(t, b.get("/spaces/atlas/files/Drive?item=bail", 200), "<h1>Bail</h1>", "Tacite reconduction")
+			b.get("/spaces/atlas/files/Drive?item=journal", 404)
+			b.get("/spaces/atlas/files/Drive?item=top", 404)
+			b.get("/spaces/atlas/files/Drive/2025", 404)
+			b.post("/spaces/atlas/new-file", 400, "in", "/Drive", "name", "x")
+			page = b.get("/spaces/atlas/sharing", 200)
 			b.post("/spaces/atlas/approve", 200, "hash", extractOne(t, page, `name="hash" value="(\w+)"`))
 			e.steps()
-			contains(t, b.get("/spaces/atlas", 200), "4 documents, 0 en attente, 1 sans texte")
+			contains(t, b.get("/spaces/atlas/sharing", 200), "4 documents, 0 en attente, 1 sans texte")
 			contains(t, b.get("/spaces/atlas/explore?q=tacite", 200), "/Drive/2025/bail.md")
 			cs, _ := e.connect(control.Scopes...)
 			res, code := call[service.SearchResult](t, cs, "search", args{"query": "annuelle"})

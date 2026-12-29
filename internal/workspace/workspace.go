@@ -26,6 +26,7 @@ type Manager struct {
 	dir   string
 	store *control.Store
 	mu    sync.Mutex // Serializes the edits of this process.
+	trees treeCache
 }
 
 // New creates a Manager. dir holds one repository per workspace.
@@ -118,10 +119,12 @@ func (m *Manager) AddMount(ctx context.Context, name string, mt manifest.Mount) 
 			Account  string   `yaml:"account,omitempty"`
 			DriveID  string   `yaml:"drive_id,omitempty"`
 			FolderID string   `yaml:"folder_id,omitempty"`
+			Repo     string   `yaml:"repository,omitempty"`
+			URL      string   `yaml:"url,omitempty"`
 			Index    string   `yaml:"index"`
 			MCP      string   `yaml:"mcp"`
 			Exclude  []string `yaml:"exclude,omitempty"`
-		}{mt.Path, mt.Provider, mt.Account, mt.DriveID, mt.FolderID, mt.Index, mt.MCP, mt.Exclude}); err != nil {
+		}{mt.Path, mt.Provider, mt.Account, mt.DriveID, mt.FolderID, mt.Repository, mt.URL, mt.Index, mt.MCP, mt.Exclude}); err != nil {
 			return err
 		}
 		list := field(doc, "mounts")
