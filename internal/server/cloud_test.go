@@ -507,12 +507,12 @@ func TestCloudAccessLoss(t *testing.T) {
 		if err != nil || src["/Cloud"].Error != index.SourceFailing || time.Since(src["/Cloud"].Verified) > time.Minute {
 			t.Errorf("%v %+v", err, src)
 		}
-		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, -time.Hour)
+		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, e.srv.jobStore, -time.Hour)
 		if code := fetch(); code != service.CodeSourceUnavailable {
 			t.Error(code)
 		}
 		expect(t, search("tacite"))
-		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, time.Hour)
+		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, e.srv.jobStore, time.Hour)
 		// Withdrawing the consent blocks at once.
 		f.do(func() { f.down, f.revoked = false, true })
 		e.steps()

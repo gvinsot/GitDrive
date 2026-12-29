@@ -167,6 +167,9 @@ func ReadState(ctx context.Context, tx *sql.Tx) (State, error) {
 	return st, rows.Err()
 }
 
+// Engine identifies what produced the texts of the index.
+func Engine() string { return engine() }
+
 // engine identifies what produced the index. Installing the PDF extractor
 // changes it, so that documents skipped until then are read.
 var engine = sync.OnceValue(func() string {

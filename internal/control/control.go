@@ -26,10 +26,11 @@ import (
 const (
 	ScopeCatalog = "catalog.read"
 	ScopeContent = "content.read"
+	ScopeJobs    = "jobs.run"
 )
 
 // Scopes lists the scopes that can be granted by this version.
-var Scopes = []string{ScopeCatalog, ScopeContent}
+var Scopes = []string{ScopeCatalog, ScopeContent, ScopeJobs}
 
 // ErrNotFound is returned for unknown, expired or revoked objects.
 var ErrNotFound = errors.New("not found")

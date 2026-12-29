@@ -1,7 +1,7 @@
 # Plan de réalisation
 
 Ce plan détaille la section 11 des [spécifications](SPECIFICATIONS.md). Un lot n'est terminé que si ses critères
-de sortie sont vérifiés. État au 27 décembre 2026.
+de sortie sont vérifiés. État au 29 décembre 2026.
 
 ## Choix techniques
 
@@ -69,9 +69,19 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 
 ### Lot 3 — Traitements volumineux
 
-- [ ] File persistante, sélection figée, reprise, idempotence, `dry_run`
-- [ ] `inventory`, `find_terms`, puis `aggregate_csv` avec profils et décimaux exacts
-- [ ] Seuil de groupe, plafond de requêtes, vues `errors` et `sources`
+**3a. Lots sur l'index (code terminé)**
+
+- [x] Portée `jobs.run`, outils `start_job`, `get_job`, `read_result` et `cancel_job`
+- [x] File persistante, sélection figée, reprise sans doublon, idempotence, `dry_run`, expiration à sept jours
+- [x] `inventory` et `find_terms`, vues `errors` et `sources`
+- [x] Accès retiré ou source en panne : lot suspendu, contributions effacées, résultat bloqué
+
+**3b. Agrégation CSV**
+
+- [ ] Profils de données versionnés et approuvés par le propriétaire
+- [ ] `aggregate_csv` en flux, décimaux exacts, sur les racines `aggregates` et `excerpts`
+- [ ] Seuil de groupe, plafond de requêtes
+- [ ] Lots récents dans la console, avec pause et arrêt
 - [ ] Jeu de charge et mesures de la section 10
 
 *Sortie : A06, A07, A08 (lots), A09.*
@@ -100,6 +110,19 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 - [ ] Règles de conflit et de suppression, à décider avec le propriétaire
 - [ ] Autorisations OAuth d'écriture séparées, activation par dossier
 - [ ] Simulation, journal, restauration, puis écriture vers Google Drive et OneDrive
+
+## Limites connues du lot 3a
+
+- `find_terms` porte sur le texte extrait. Un document dont le texte n'est pas encore lu est compté en échec
+  (`TEXT_NOT_READ_YET`) : relancer un lot plus tard.
+- Une expression est cherchée telle quelle, aussi à l'intérieur des mots. Les accents comptent, contrairement à `search`.
+  Les espaces, retours à la ligne, ligatures et apostrophes typographiques sont unifiés. Une césure avec tiret n'est pas recollée.
+- Seules les cinq premières positions de chaque expression sont gardées par document, avec un indicateur. Le nombre total est exact.
+- Dix lots en cours par espace, 200 000 documents par lot. Les lots avancent dans un seul fil d'exécution.
+- Un document supprimé de la source est retiré des résultats déjà calculés, qui deviennent partiels.
+- Un lot n'est ni visible ni arrêtable depuis la console.
+- Essai ponctuel sur 100 000 fichiers Git, dont 20 000 textes de 20 Ko (16 cœurs, hors conteneur) : accusé de réception en 3 ms,
+  `inventory` en 4 s, `find_terms` en 42 s. Ce n'est pas la recette de la section 10.
 
 ## Limites connues du lot 2b
 

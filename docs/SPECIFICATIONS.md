@@ -301,7 +301,7 @@ Les compteurs de lignes portent sur les fichiers lus correctement. Les fichiers 
 | Type | Paramètres propres | Sortie |
 |---|---|---|
 | `inventory` | `group_by` parmi `extension`, `modified_month`, `provider` | Nombre de documents, volume connu et nombre de tailles inconnues par groupe |
-| `find_terms` | `terms` de 1 à 20 expressions littérales, `case_sensitive` faux par défaut, `match` parmi `any` ou `all` | Nombre de documents examinés, nombre de correspondances et références des passages par document |
+| `find_terms` | `terms` de 1 à 20 expressions littérales (accents distingués, espaces et retours à la ligne équivalents), `case_sensitive` faux par défaut, `match` parmi `any` ou `all` | Nombre de documents examinés, nombre de correspondances et références des passages par document |
 
 Le mode `aggregates` n’autorise que les calculs des profils validés. Il exclut `find_terms` et la lecture brute. Les références aux lots peuvent être utilisées dans `source_refs` sans y copier les données.
 

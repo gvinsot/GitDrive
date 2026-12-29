@@ -1,6 +1,6 @@
 ---
 name: add-mcp-tool
-description: Procédure pour ajouter ou modifier un outil MCP de GitDrive (contrat, droits, limites, tests, documentation). À utiliser pour start_job, get_job, read_result, propose_change et tout changement d'entrée ou de sortie d'un outil existant.
+description: Procédure pour ajouter ou modifier un outil MCP de GitDrive (contrat, droits, limites, tests, documentation). À utiliser pour propose_change, get_change, une nouvelle opération par lot et tout changement d'entrée ou de sortie d'un outil existant.
 ---
 
 # Ajouter ou modifier un outil MCP
@@ -15,7 +15,7 @@ description: Procédure pour ajouter ou modifier un outil MCP de GitDrive (contr
    - échecs métier par `fail(Code…, "message en français")`. Toute autre erreur devient `INTERNAL`.
 3. **Déclaration** avec `addTool` dans `mcpServer` (`internal/server/server.go`), sous la portée requise. La description
    s'adresse à l'assistant : dire quand appeler l'outil et comment poursuivre.
-   `addTool` marque l'outil en lecture seule et idempotent : l'adapter pour un outil qui a des effets.
+   `addTool` marque l'outil en lecture seule et idempotent : ajouter `creates` ou `stops` pour un outil qui a des effets.
    Une nouvelle portée s'ajoute à `control.Scopes` ; vérifier alors les droits accordés par défaut à la création d'un jeton.
 4. **Tests** dans `internal/server`, par le protocole avec `setup`, `connect` et `call`. Couvrir au moins :
    le cas nominal, une portée manquante (`TestScopes`), les racines `off`, `metadata` et `aggregates` (`TestIsolationBetweenModes`),

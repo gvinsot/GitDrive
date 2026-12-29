@@ -35,7 +35,7 @@ const usage = `Usage :
   gitdrive account list
   gitdrive account folders ALIAS [ID]          liste les sous-dossiers et leurs identifiants
   gitdrive account remove ALIAS
-  gitdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read] [-ttl 2160h]
+  gitdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read,jobs.run] [-ttl 2160h]
   gitdrive token list
   gitdrive token revoke ID
   gitdrive console key                crée ou remplace la clé d'accès à la console

@@ -21,6 +21,7 @@ import (
 
 	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/index"
+	"github.com/gvinsot/GitDrive/internal/jobs"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
 
@@ -45,6 +46,9 @@ const (
 	CodeInvalidArgument    = "INVALID_ARGUMENT"
 	CodeCursorExpired      = "CURSOR_EXPIRED"
 	CodeVersionUnavailable = "VERSION_UNAVAILABLE"
+	CodeLimitExceeded      = "LIMIT_EXCEEDED"
+	CodeIdempotency        = "IDEMPOTENCY_CONFLICT"
+	CodeResultExpired      = "RESULT_EXPIRED"
 	CodeInternal           = "INTERNAL"
 )
 
@@ -69,19 +73,21 @@ var errNotFound = fail(CodeNotFound, "objet absent ou hors du périmètre de cet
 type Service struct {
 	control   *control.Store
 	indexes   func(workspace string) *index.Index
+	jobs      func(workspace string) *jobs.Store
+	wake      chan struct{} // Signals a new job.
 	cursorKey []byte
 	accessTTL time.Duration
 	now       func() time.Time
 }
 
-// New creates a Service. indexes returns nil for a workspace not yet loaded.
+// New creates a Service. indexes and jobStores return nil for a workspace not yet loaded.
 // Cloud files are only served for accessTTL after their provider last
 // confirmed the access.
-func New(c *control.Store, indexes func(string) *index.Index, accessTTL time.Duration) *Service {
+func New(c *control.Store, indexes func(string) *index.Index, jobStores func(string) *jobs.Store, accessTTL time.Duration) *Service {
 	// The key is per process: a restart merely expires pending cursors.
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	return &Service{control: c, indexes: indexes, cursorKey: key, accessTTL: accessTTL, now: time.Now}
+	return &Service{control: c, indexes: indexes, jobs: jobStores, wake: make(chan struct{}, 1), cursorKey: key, accessTTL: accessTTL, now: time.Now}
 }
 
 // Filters restricts files on their metadata.
@@ -214,13 +220,13 @@ func (s *Service) mac(payload []byte) []byte {
 	return m.Sum(nil)
 }
 
-func (s *Service) nextCursor(ss *session, fp string, offset int) *string {
-	b, _ := json.Marshal(cursor{fp, ss.state.Generation, s.now().Add(cursorTTL).Unix(), offset})
+func (s *Service) nextCursor(generation int64, fp string, offset int) *string {
+	b, _ := json.Marshal(cursor{fp, generation, s.now().Add(cursorTTL).Unix(), offset})
 	c := base64.RawURLEncoding.EncodeToString(append(s.mac(b), b...))
 	return &c
 }
 
-func (s *Service) offset(ss *session, fp, raw string) (int, error) {
+func (s *Service) offset(generation int64, fp, raw string) (int, error) {
 	if raw == "" {
 		return 0, nil
 	}
@@ -233,7 +239,7 @@ func (s *Service) offset(ss *session, fp, raw string) (int, error) {
 	if !hmac.Equal(b[:sha256.Size], s.mac(b[sha256.Size:])) || json.Unmarshal(b[sha256.Size:], &c) != nil {
 		return 0, expired
 	}
-	if c.Request != fp || c.Generation != ss.state.Generation || s.now().Unix() >= c.Expires {
+	if c.Request != fp || c.Generation != generation || s.now().Unix() >= c.Expires {
 		return 0, expired
 	}
 	return c.Offset, nil
@@ -335,6 +341,8 @@ type Limits struct {
 	MaxItems         int `json:"max_items"`
 	MaxChars         int `json:"max_chars"`
 	MaxResponseBytes int `json:"max_response_bytes"`
+	MaxJobFiles      int `json:"max_job_files" jsonschema:"documents par lot"`
+	MaxActiveJobs    int `json:"max_active_jobs" jsonschema:"lots en cours dans l'espace"`
 }
 
 // Workspace is the answer of describe_workspace.
@@ -361,7 +369,7 @@ func (s *Service) Describe(ctx context.Context, conn *control.Connection) (*Work
 		Workspace: conn.Workspace, Commit: ss.state.Commit, Generation: ss.state.Generation,
 		IndexedAt: ss.state.SyncedAt.Format(time.RFC3339), Scopes: conn.Scopes, Roots: []RootInfo{},
 		TextFormats: "texte UTF-8 (Markdown, code, CSV, JSON…) jusqu’à 10 Mio ; PDF avec couche texte, DOCX et XLSX jusqu’à 50 Mio ; Google Docs, Sheets et Slides jusqu’à 10 Mio",
-		Limits:      Limits{DefaultItems, MaxItems, MaxChars, MaxResponseBytes},
+		Limits:      Limits{DefaultItems, MaxItems, MaxChars, MaxResponseBytes, MaxJobFiles, MaxActiveJobs},
 		Warnings:    []Warning{},
 	}
 	for _, r := range ss.policy.Roots() {
@@ -481,7 +489,7 @@ func (s *Service) List(ctx context.Context, conn *control.Connection, req ListRe
 		return nil, err
 	}
 	fp := ss.fingerprint("list_files", []any{req.FolderID, req.Filters})
-	off, err := s.offset(ss, fp, req.Cursor)
+	off, err := s.offset(ss.state.Generation, fp, req.Cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +529,7 @@ ORDER BY k, name, id LIMIT ? OFFSET ?`, append(args, limit+1, off)...)
 	for {
 		out.NextCursor = nil
 		if more {
-			out.NextCursor = s.nextCursor(ss, fp, off+len(out.Entries))
+			out.NextCursor = s.nextCursor(ss.state.Generation, fp, off+len(out.Entries))
 		}
 		if fits(out) {
 			return out, nil
@@ -614,7 +622,7 @@ func (s *Service) Search(ctx context.Context, conn *control.Connection, req Sear
 	}
 	defer ss.close()
 	fp := ss.fingerprint("search", []any{match, req.FolderIDs, req.Filters})
-	off, err := s.offset(ss, fp, req.Cursor)
+	off, err := s.offset(ss.state.Generation, fp, req.Cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -709,7 +717,7 @@ GROUP BY d.id ORDER BY best, d.id LIMIT ? OFFSET ?`, args...)
 	for {
 		out.NextCursor = nil
 		if more {
-			out.NextCursor = s.nextCursor(ss, fp, off+len(out.Results))
+			out.NextCursor = s.nextCursor(ss.state.Generation, fp, off+len(out.Results))
 		}
 		if fits(out) {
 			return out, nil
@@ -795,7 +803,7 @@ FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, 
 		return nil, err
 	}
 	fp := ss.fingerprint("fetch", []any{req.ID, out.Version, req.Locator})
-	off, err := s.offset(ss, fp, req.Cursor)
+	off, err := s.offset(ss.state.Generation, fp, req.Cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -810,7 +818,7 @@ FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, 
 		out.Locator.LineEnd += strings.Count(strings.TrimSuffix(out.Text, "\n"), "\n")
 		out.NextCursor = nil
 		if next := start + len(text); next < end {
-			out.NextCursor = s.nextCursor(ss, fp, next)
+			out.NextCursor = s.nextCursor(ss.state.Generation, fp, next)
 		}
 		out.Truncated = out.NextCursor != nil
 		if fits(out) {

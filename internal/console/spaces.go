@@ -17,7 +17,7 @@ var labels = map[string]string{
 	manifest.ProviderGit: "Git", manifest.ProviderGoogleDrive: "Google Drive", manifest.ProviderOneDrive: "OneDrive",
 	"ready": "à jour", "indexing": "indexation en cours", "unavailable": "indisponible", "not_indexed": "non indexé",
 	"indexed": "texte lu", "metadata": "nom seul", "pending": "en attente de lecture",
-	control.ScopeCatalog: "voir les noms", control.ScopeContent: "lire les textes",
+	control.ScopeCatalog: "voir les noms", control.ScopeContent: "lire les textes", control.ScopeJobs: "lancer des lots",
 	"FIRST_READ_IN_PROGRESS": "premier parcours en cours", "ACCOUNT_NOT_CONNECTED": "compte non connecté",
 	"ACCESS_REVOKED": "autorisation expirée ou retirée", "FOLDER_NOT_FOUND": "dossier introuvable",
 	"SOURCE_ERROR": "accès non vérifié, nouvel essai automatique", "ACCESS_NOT_VERIFIED": "accès non vérifié",

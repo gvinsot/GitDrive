@@ -16,8 +16,9 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/control` | Base privée : politiques, connexions, comptes, clé de console | `Store` |
 | `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector`, `Accounts` |
 | `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives) |
+| `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte | `Store`, `Snapshot` |
 | `internal/workspace` | Actions du propriétaire sur un espace | `Manager.Approve`, `Manager.AddMount` |
-| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs | `Describe`, `List`, `Search`, `Fetch` |
+| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `Start`, `StepJobs`, `Result` |
 | `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
 | `internal/console` | Interface web du propriétaire, HTML rendu par le serveur | `New`, `assets/` |
 | `cmd/gitdrive` | Commandes et configuration par variables d'environnement | `run`, `serve` |
@@ -40,6 +41,11 @@ par les portées → `addTool`, qui journalise et met en forme les erreurs → `
 - `INDEX_INCOMPLETE` tant que l'index n'a pas appliqué la politique active ;
 - le blocage des drives dont l'accès n'est plus vérifié depuis `GITDRIVE_ACCESS_TTL`.
 
+**Lots.** `start_job` valide la demande et l'enregistre. `Server.runJobs` appelle `Service.StepJobs`, qui avance chaque lot d'un pas
+court : d'abord figer la sélection, puis traiter des documents. L'état d'un document et sa contribution sont écrits dans la même
+transaction, ce qui permet de reprendre après un arrêt sans doublon. Avant chaque pas et chaque lecture, `Service.refresh`
+efface les contributions des documents devenus inaccessibles. Les noms affichés sont relus dans l'index courant.
+
 **Console.** Elle appelle les mêmes méthodes de `service` : la simulation montre exactement ce que voit un assistant.
 
 ## Données
@@ -48,6 +54,7 @@ par les portées → `addTool`, qui journalise et met en forme les erreurs → `
 |---|---|---|
 | `GITDRIVE_DB_DIR/control.db` | Politiques approuvées, empreintes des jetons, comptes chiffrés | Non |
 | `GITDRIVE_DB_DIR/index-ESPACE.db` | Noms, textes, positions de synchronisation | Oui |
+| `GITDRIVE_DB_DIR/jobs-ESPACE.db` | Lots et résultats, effacés après sept jours | Non, mais temporaires |
 | `GITDRIVE_REPOS_DIR/ESPACE` | Dépôt Git de l'espace, avec `.gitdrive.yaml` | Non |
 | `GITDRIVE_KEY_FILE` | Clé de chiffrement des comptes | Non |
 
@@ -56,6 +63,7 @@ par les portées → `addTool`, qui journalise et met en forme les erreurs → `
 | Besoin | Fichiers |
 |---|---|
 | Outil MCP | `internal/service/service.go`, `internal/server/server.go` (skill `add-mcp-tool`) |
+| Opération par lot | `internal/service/jobs.go` : `normalize`, `permits`, `examine` ; `results.go` pour les vues ; `schemaVersion` de `internal/jobs` |
 | Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
 | Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
 | Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
@@ -66,5 +74,5 @@ par les portées → `addTool`, qui journalise et met en forme les erreurs → `
 
 `internal/server` porte l'essentiel : `setup` crée un espace complet et un serveur HTTP, `connect` un vrai client MCP, `call`
 exécute un outil et vérifie la taille de la réponse. `bothProviders` rejoue un test sur Google et OneDrive simulés,
-`openConsole` pilote la console. `cloud`, `console`, `control`, `index` et `service` n'ont pas de tests propres : ils sont
+`openConsole` pilote la console. `cloud`, `console`, `control`, `index` et `jobs` n'ont pas de tests propres : ils sont
 couverts par là.

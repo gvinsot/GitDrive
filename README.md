@@ -10,9 +10,9 @@ approuvés sont conservés dans Git.
 - [Déployer avec PulsarCD](docs/PULSARCD.md) (Docker Swarm)
 - [Plan et avancement](docs/PLAN.md)
 
-> **État : prototype (lot 2).** Les dossiers Google Drive et OneDrive choisis et les dépôts Git locaux sont
+> **État : prototype (lot 3 en cours).** Les dossiers Google Drive et OneDrive choisis et les dépôts Git locaux sont
 > servis en lecture. Les connecteurs n'ont encore été essayés que contre des serveurs simulés.
-> Les lots et les brouillons ne sont pas encore développés.
+> L'agrégation de fichiers CSV et les brouillons ne sont pas encore développés.
 
 ## Démarrer
 
@@ -74,6 +74,11 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `list_files` | `catalog.read` | Contenu d'un dossier |
 | `search` | `catalog.read` (noms), `content.read` (texte) | Recherche classée avec extraits |
 | `fetch` | `content.read` | Lecture bornée avec version et repère |
+| `start_job` | `jobs.run`, plus `catalog.read` (`inventory`) ou `content.read` (`find_terms`) | Compter des fichiers, ou chercher des expressions dans chaque texte d'une sélection |
+| `get_job`, `read_result`, `cancel_job` | `jobs.run` | Suivre, lire et arrêter un lot |
+
+Un lot n'est visible que de la connexion qui l'a créé, et ses résultats sont effacés après sept jours. Un jeton créé avant
+l'arrivée des lots n'a pas `jobs.run` : en créer un nouveau pour les utiliser.
 
 ## Configuration
 
