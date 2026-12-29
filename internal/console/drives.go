@@ -308,7 +308,7 @@ func (c *console) pick(r *request) (*picked, *result, error) {
 		return nil, res, err
 	}
 	p := &picked{to: to, account: acc, tabs: tabs(to, same, acc.Alias), share: c.spaceShare(ctx, to.Space), write: c.canWrite(ctx, acc.Provider, acc.Alias)}
-	if _, p.conn, err = c.connector(ctx, acc.Alias); err == nil {
+	if _, p.conn, err = c.connector(ctx, acc.Alias, ""); err == nil {
 		p.here, err = p.conn.Get(ctx, cmp.Or(r.FormValue("folder"), "root"))
 	}
 	if err == nil && !p.here.Folder {

@@ -76,7 +76,8 @@ type Connector interface {
 	Changes(ctx context.Context, cursor string) (items []Item, next string, err error)
 	// Read returns the content of a file in its Format.
 	Read(ctx context.Context, it Item, max int64) ([]byte, error)
-	// Identity describes the owner of the drive and returns the drive ID.
+	// Identity describes the owner of the drive and returns the drive ID, empty
+	// for Google. The description of a OneDrive owner is not unique.
 	Identity(ctx context.Context) (owner, driveID string, err error)
 }
 

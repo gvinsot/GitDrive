@@ -17,6 +17,7 @@ import (
 	"github.com/gvinsot/GitDrive/internal/console"
 	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/manifest"
+	"github.com/gvinsot/GitDrive/internal/secret"
 	"github.com/gvinsot/GitDrive/internal/workspace"
 )
 
@@ -123,14 +124,13 @@ func TestConsoleSignIn(t *testing.T) {
 		}
 		first := id(alias)
 
-		// Connecting again renews an account known by its address. A mere name
-		// may belong to somebody else.
+		// Connecting the same account again renews it.
 		q = start(connect)
 		if !strings.Contains(q.Get("prompt"), "select_account") {
 			t.Errorf("no choice of account: %s", q.Get("prompt"))
 		}
 		b.get("/oauth/callback?code=code&state="+q.Get("state"), 200)
-		if renewed, second := id(alias) != first, id(alias+"-2") != ""; renewed != (name == "google") || second != (name == "microsoft") {
+		if renewed, second := id(alias) != first, id(alias+"-2") != ""; !renewed || second {
 			t.Errorf("renewed: %v, second: %v", renewed, second)
 		}
 		// Folders mounted from an account never move to another one.
@@ -139,7 +139,8 @@ func TestConsoleSignIn(t *testing.T) {
 		if err := e.store.SaveAccount(t.Context(), &control.Account{Alias: alias, ID: before, Provider: provider, Identity: "autre@example.org", Sealed: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
-		contains(t, b.get("/oauth/callback?code=code&state="+q.Get("state"), 400), "alors que autre@example.org est attendu", "Reconnecter")
+		refusal := map[string]string{"google": "alors que autre@example.org est attendu", "microsoft": "Impossible de vérifier"}[name]
+		contains(t, b.get("/oauth/callback?code=code&state="+q.Get("state"), 400), refusal, "Reconnecter")
 		if id(alias) != before {
 			t.Error("the account was replaced")
 		}
@@ -153,6 +154,86 @@ func TestConsoleSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	contains(t, b.get("/", 200), "Continuer avec Google", "Clé d'accès")
+}
+
+// The owner of a OneDrive is described by a name that anybody can take: only the
+// identifier of the drive tells accounts apart.
+func TestConsoleReconnectLookalike(t *testing.T) {
+	f := newFakeCloud(t)
+	f.nodes["root"] = &node{id: "root", name: "Racine", folder: true}
+	e := setup(t)
+	b := openPublic(e, "s", "moi@example.org")
+	b.login(e)
+	// consent connects the account that has this drive and this name.
+	consent := func(want int, drive, name, query string) string {
+		t.Helper()
+		f.do(func() { f.drive, f.name = drive, name })
+		q := b.leave("/accounts/connect?provider=onedrive" + query).Query()
+		return b.get("/oauth/callback?code=code&state="+url.QueryEscape(q.Get("state")), want)
+	}
+	// id changes each time the account of an alias is connected.
+	id := func(alias string) string {
+		a, err := e.store.Account(t.Context(), alias)
+		if err != nil {
+			return ""
+		}
+		return a.ID
+	}
+	consent(200, "d1", "Moi", "")
+	b.post("/spaces/atlas/new-drive", 200, "in", "", "account", "onedrive", "folder", "f", "name", "Drive", "mcp", "excerpts")
+
+	const again = "&alias=onedrive"
+	for _, name := range []string{"Moi", "moi@example.org"} {
+		before := id("onedrive")
+		consent(200, "d1", name, again) // The owner may have changed their name.
+		renewed := id("onedrive")
+		if renewed == before {
+			t.Errorf("%s: not renewed", name)
+		}
+		contains(t, consent(400, "d2", name, again), "porte le même nom", "rien n'a changé", "Reconnecter")
+		contains(t, consent(400, "d2", "Autre", again), "compte choisi est Autre, alors que "+name)
+		consent(200, "d2", name, "") // Welcome under its own alias.
+		if id("onedrive") != renewed || id("onedrive-2") == "" {
+			t.Errorf("%s: the alias moved to another account", name)
+		}
+		b.post("/accounts/onedrive-2/remove", 200)
+	}
+
+	// Earlier versions did not store the drive.
+	box, err := secret.Load(e.srv.cfg.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := func(refreshToken string) string {
+		a := &control.Account{Alias: "onedrive", ID: control.NewAccountID(), Provider: manifest.ProviderOneDrive, Identity: "Moi"}
+		raw, _ := json.Marshal(args{"ClientID": "id", "ClientSecret": "s", "Tenant": "common", "RefreshToken": refreshToken})
+		a.Sealed = box.Seal(raw, a.ID)
+		if err := e.store.SaveAccount(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	// While its authorization works, the provider tells which one it is.
+	before := earlier("former")
+	contains(t, consent(400, "d2", "Moi", again), "porte le même nom")
+	if id("onedrive") != before {
+		t.Error("the alias moved to another account")
+	}
+	consent(200, "d1", "Moi", again)
+	// Then, the owner must decide.
+	before = earlier("expired")
+	contains(t, consent(400, "d1", "Moi", again), "Impossible de vérifier", "le retirer")
+	if id("onedrive") != before {
+		t.Error("replaced without being recognized")
+	}
+	b.post("/accounts/onedrive/remove", 200)
+	contains(t, consent(200, "d1", "Moi", again+"&space=atlas&open=/Drive"), "Compte reconnecté", "note.txt")
+
+	// Even so, a mounted folder never shows the drive of another account.
+	b.post("/accounts/onedrive/remove", 200)
+	page := consent(404, "d2", "Moi", again+"&space=atlas&open=/Drive")
+	contains(t, page, "n'existe plus")
+	lacks(t, page, "note.txt")
 }
 
 func TestConsoleSignInNotConfigured(t *testing.T) {

@@ -28,6 +28,9 @@ type credentials struct {
 	ClientID, ClientSecret, Tenant, RefreshToken string
 	// Write tells that the owner consented to changes.
 	Write bool
+	// Drive is the unique identifier of the main drive of a OneDrive account,
+	// empty if an earlier version connected it.
+	Drive string
 }
 
 // OAuthClient is an application registered by the owner.
@@ -69,6 +72,7 @@ type Accounts struct {
 	store *control.Store
 	box   *secret.Box
 
+	saving  sync.Mutex // Held from the choice of an alias to its use. Locked before mu.
 	mu      sync.Mutex
 	sources map[string]*source // By account ID.
 }
@@ -201,40 +205,85 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 	if err != nil {
 		return nil, err
 	}
-	owner, _, err := c.Identity(ctx)
+	owner, drive, err := c.Identity(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("compte autorisé, mais son drive est illisible (API activée ? accès accordé ?) : %w", err)
 	}
-	a.mu.Lock() // The alias must still be free when it is saved.
-	defer a.mu.Unlock()
-	alias, err := a.alias(ctx, z, owner)
+	unique := uniqueID(z.Provider, owner, drive)
+	if unique == "" { // Two such accounts could not be told apart.
+		return nil, errors.New("le fournisseur n'a pas donné l'identifiant de ce compte, recommencer")
+	}
+	a.saving.Lock()
+	defer a.saving.Unlock()
+	alias, err := a.alias(ctx, z, owner, unique)
 	if err != nil {
 		return nil, err
 	}
 	acc := &control.Account{Alias: alias, ID: control.NewAccountID(), Provider: z.Provider, Identity: owner}
-	acc.Sealed = a.seal(acc.ID, credentials{z.app.ID, z.app.Secret, z.app.Tenant, tok.RefreshToken, z.Write})
+	acc.Sealed = a.seal(acc.ID, credentials{z.app.ID, z.app.Secret, z.app.Tenant, tok.RefreshToken, z.Write, drive})
 	return acc, a.store.SaveAccount(ctx, acc)
+}
+
+// uniqueID returns what tells an account from any other one of its provider: the
+// address of a Google account, or the drive of a OneDrive account. The owner of
+// a OneDrive is only described by a name that anybody can take, or by an
+// address that the administrator of an organization can choose.
+func uniqueID(provider, owner, drive string) string {
+	if provider == manifest.ProviderOneDrive {
+		return drive
+	}
+	return owner
+}
+
+// known returns the uniqueID of a connected account. It is empty if nothing
+// tells it: an earlier version did not store the drive, and the authorization
+// that would give it no longer works.
+func (a *Accounts) known(ctx context.Context, acc *control.Account) string {
+	if acc.Provider != manifest.ProviderOneDrive {
+		return uniqueID(acc.Provider, acc.Identity, "")
+	}
+	var c credentials
+	raw, err := a.box.Open(acc.Sealed, acc.ID)
+	if err != nil || json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	if c.Drive != "" {
+		return c.Drive
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := a.Open(ctx, acc.Provider, acc.Alias, "")
+	if err != nil {
+		return ""
+	}
+	_, drive, err := conn.Identity(ctx)
+	if err != nil {
+		return ""
+	}
+	return drive
 }
 
 // alias returns the alias of an account that was just authorized. If the owner
 // did not choose it, an account that is already connected keeps its own, which
 // renews its authorization. Others are named after their provider: aliases are
 // written in manifests and logs, where an address has no place.
-func (a *Accounts) alias(ctx context.Context, z *Authorization, identity string) (string, error) {
-	known, err := a.store.Accounts(ctx)
+func (a *Accounts) alias(ctx context.Context, z *Authorization, owner, unique string) (string, error) {
+	accounts, err := a.store.Accounts(ctx)
 	if err != nil {
 		return "", err
 	}
 	taken := map[string]bool{}
-	for _, k := range known {
+	for _, k := range accounts {
 		taken[k.Alias] = true
-		same := k.Provider == z.Provider && k.Identity == identity
-		if z.Renew && k.Alias == z.Alias && !same {
-			return "", fmt.Errorf("le compte choisi est %s, alors que %s est attendu ici : rien n'a changé", identity, k.Identity)
-		}
-		// Some OneDrive accounts only give a name, which others may share.
-		if z.Alias == "" && same && strings.Contains(identity, "@") {
-			return k.Alias, nil
+		switch {
+		case z.Alias == "" && k.Provider == z.Provider:
+			if a.known(ctx, k) == unique {
+				return k.Alias, nil
+			}
+		case z.Renew && k.Alias == z.Alias:
+			if err := a.checkSame(ctx, k, z.Provider, owner, unique); err != nil {
+				return "", err
+			}
 		}
 	}
 	if z.Alias != "" {
@@ -246,6 +295,25 @@ func (a *Accounts) alias(ctx context.Context, z *Authorization, identity string)
 		alias = fmt.Sprintf("%s-%d", base, n)
 	}
 	return alias, nil
+}
+
+// checkSame refuses to give the alias of an account to another one, or to one
+// that cannot be told from it. The names shown to the owner prove nothing.
+func (a *Accounts) checkSame(ctx context.Context, old *control.Account, provider, owner, unique string) error {
+	expected := ""
+	if old.Provider == provider {
+		if expected = a.known(ctx, old); expected == unique {
+			return nil
+		}
+	}
+	switch {
+	case old.Provider == provider && expected == "":
+		return errors.New("impossible de vérifier qu'il s'agit du même compte, car il a été connecté par une version antérieure : rien n'a changé. " +
+			"Pour le remplacer, le retirer de la page « Comptes », puis le connecter de nouveau en ouvrant un de ses dossiers")
+	case old.Identity == owner:
+		return fmt.Errorf("le compte choisi porte le même nom que celui attendu ici, %s, mais c'est un autre compte : rien n'a changé", owner)
+	}
+	return fmt.Errorf("le compte choisi est %s, alors que %s est attendu ici : rien n'a changé", owner, old.Identity)
 }
 
 // Connect asks the owner to authorize an account from a terminal.

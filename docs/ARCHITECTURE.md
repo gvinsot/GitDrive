@@ -73,6 +73,10 @@ adresse de retour termine la connexion d'un drive. La clé d'accès reste utilis
 pas être affiché dans un cadre : le navigateur part chez le fournisseur, et `session.target` retient où revenir. Ce départ est un
 lien, car `form-action 'self'` bloque un formulaire redirigé vers un autre site. `Accounts.Finish` choisit l'alias du compte.
 
+**Identité d'un compte.** `accounts.identity` ne sert qu'à l'affichage : le propriétaire d'un OneDrive y est décrit par un nom que
+n'importe qui peut prendre. Deux comptes se comparent par `cloud.uniqueID`, l'adresse pour Google, l'identifiant du drive pour OneDrive,
+conservé avec les jetons dans `accounts.sealed`.
+
 **Console.** « Vue des assistants » appelle les mêmes méthodes de `service` : elle montre exactement ce que voit un assistant.
 L'explorateur montre au contraire tout ce que voit le propriétaire : les fichiers commités (`workspace.Space`), et les drives montés,
 lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste commité, approuvé ou non.

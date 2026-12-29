@@ -89,7 +89,8 @@ nouvel accord au fournisseur, nécessaire pour modifier des fichiers depuis la c
 
 « Autre compte » en connecte un de plus. L'alias qui le désigne dans le manifeste est choisi automatiquement (`google-drive`,
 `google-drive-2`…). Si une autorisation expire, « Reconnecter » apparaît à l'ouverture du dossier et sur la page « Comptes », et
-refuse un autre compte que celui d'origine.
+refuse un autre compte que celui d'origine, même s'il porte le même nom. Pour en changer, retirer d'abord le compte. C'est aussi ce qu'il
+faut faire si GitDrive répond qu'un compte OneDrive connecté par une version antérieure ne peut pas être vérifié.
 
 ## Partager avec les assistants
 

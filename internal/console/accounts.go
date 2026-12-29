@@ -42,7 +42,8 @@ func (c *console) removeAccount(r *request) (*result, error) {
 	return &result{redirect: "/accounts", notice: "Compte retiré. Ses textes indexés seront effacés à la prochaine vérification."}, nil
 }
 
-func (c *console) connector(ctx context.Context, alias string) (*control.Account, cloud.Connector, error) {
+// connector opens a drive of an account, its main one if driveID is empty.
+func (c *console) connector(ctx context.Context, alias, driveID string) (*control.Account, cloud.Connector, error) {
 	acc, err := c.Store.Account(ctx, alias)
 	if err != nil {
 		return nil, nil, err
@@ -51,7 +52,7 @@ func (c *console) connector(ctx context.Context, alias string) (*control.Account
 	if err != nil {
 		return nil, nil, userError{err.Error()}
 	}
-	conn, err := accounts.Open(ctx, acc.Provider, alias, "")
+	conn, err := accounts.Open(ctx, acc.Provider, alias, driveID)
 	return acc, conn, err
 }
 

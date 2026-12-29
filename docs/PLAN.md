@@ -156,8 +156,10 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique, ni supprimer un dossier d'un drive. Un drive monté y est lu en direct : sa
   navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
 - La fenêtre d'ajout d'un drive se ferme par sa croix, pas par Échap : la console n'a pas de script.
-- Un compte OneDrive qui ne donne pas son adresse n'est pas reconnu s'il est connecté une seconde fois par « Autre compte » : il
-  reçoit un second alias. « Reconnecter » conserve le sien.
+- Un compte OneDrive connecté avant que l'identifiant de son drive soit enregistré ne peut plus être vérifié une fois son autorisation
+  expirée : il faut le retirer avant de le reconnecter.
+- Un alias retiré n'a plus de compte d'origine : « Reconnecter » accepte alors n'importe quel compte. Les dossiers montés restent liés à
+  leur `drive_id` ou à leur `folder_id`. En ligne de commande, `account add` remplace toujours l'alias donné, sans comparer.
 - L'aperçu avant montage s'arrête à 500 éléments et le signale.
 - La console ne chiffre pas ses échanges : y accéder depuis la machine, ou par un tunnel SSH ou un proxy HTTPS privé.
 - Les sessions sont en mémoire : un redémarrage déconnecte. Il n'y a qu'un propriétaire.

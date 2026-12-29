@@ -36,7 +36,10 @@ type node struct {
 // fakeCloud serves one drive through both the Google and the Graph API.
 type fakeCloud struct {
 	idToken string // Returned with the tokens, for sign-in.
-	t       *testing.T
+	// Drive and name of the OneDrive account that consents. The refresh token
+	// "former" remains the one of the account "d1".
+	drive, name string
+	t           *testing.T
 	sync.Mutex
 	nodes            map[string]*node
 	log              []string // Changed identifiers. A cursor is a position in it.
@@ -53,7 +56,7 @@ type fakeCloud struct {
 }
 
 func newFakeCloud(t *testing.T) *fakeCloud {
-	f := &fakeCloud{t: t, nodes: map[string]*node{}}
+	f := &fakeCloud{t: t, drive: "d1", name: "Moi", nodes: map[string]*node{}}
 	for _, n := range []node{
 		{id: "top", name: "Mon Drive", folder: true},
 		{id: "f", parent: "top", name: "Contrats", folder: true},
@@ -145,6 +148,10 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/token" {
 		_ = r.ParseForm()
+		if r.Form.Get("refresh_token") == "former" {
+			reply(200, args{"access_token": "former", "token_type": "Bearer", "expires_in": 1})
+			return
+		}
 		ok := r.Form.Get("refresh_token") == "refresh-"+strconv.Itoa(f.refresh)
 		if r.Form.Get("grant_type") == "authorization_code" {
 			ok = r.Form.Get("code") == "code" && r.Form.Get("code_verifier") != ""
@@ -158,8 +165,17 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		reply(200, args{"access_token": "access", "token_type": "Bearer", "expires_in": 1, "refresh_token": "refresh-" + strconv.Itoa(f.refresh), "id_token": f.idToken})
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer access" {
+	former := r.Header.Get("Authorization") == "Bearer former"
+	if !former && r.Header.Get("Authorization") != "Bearer access" {
 		reply(401, nil)
+		return
+	}
+	if former && r.URL.Path == "/graph/me/drive" {
+		reply(200, args{"id": "d1", "owner": args{"user": args{"displayName": "Moi"}}})
+		return
+	}
+	if f.drive != "d1" && strings.HasPrefix(r.URL.Path, "/graph/drives/d1") {
+		reply(404, args{"error": args{"code": "itemNotFound"}})
 		return
 	}
 	if f.limited > 0 {
@@ -276,7 +292,7 @@ func (f *fakeCloud) graph(w http.ResponseWriter, r *http.Request, p string, repl
 	id, op, _ := strings.Cut(strings.TrimPrefix(p, "/items/"), "/")
 	switch {
 	case p == "":
-		reply(200, args{"id": "d1", "owner": args{"user": args{"displayName": "Moi"}}})
+		reply(200, args{"id": f.drive, "owner": args{"user": args{"displayName": f.name}}})
 	case p == "/root/delta":
 		token := r.URL.Query().Get("token")
 		from, err := strconv.Atoi(token)

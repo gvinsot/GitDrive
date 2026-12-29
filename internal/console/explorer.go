@@ -281,7 +281,8 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, error) {
 	ctx, ws, m := r.Context(), r.PathValue("ws"), root.Mount()
 	back := target{Space: ws, In: parent(root.Path), Open: root.Path}
-	acc, conn, err := c.connector(ctx, m.Account)
+	// The approved drive, even if the alias now designates another account.
+	acc, conn, err := c.connector(ctx, m.Account, m.DriveID)
 	if errors.Is(err, control.ErrNotFound) {
 		return c.askAccount(r, back, m.Provider, m.Account, "Le compte du dossier « "+path.Base(root.Path)+" » n'est pas connecté.", nil)
 	}
