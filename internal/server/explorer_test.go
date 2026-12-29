@@ -212,18 +212,23 @@ func TestExplorerFolderChoices(t *testing.T) {
 	e := setup(t)
 	b := openConsole(e)
 	b.login(e)
-	contains(t, b.get("/spaces/atlas/new-folder", 200), "Google Drive", "OneDrive", "Sous-dépôt Git")
-	lacks(t, b.get("/spaces/atlas/new-folder?in=/Contrats", 200), "Monter un dossier")
-	contains(t, b.post("/spaces/atlas/new-folder", 400, "in", "/Contrats", "name", "Drive", "kind", "google_drive"), "déjà partagé")
+	// Sources are only offered where they can be mounted.
+	page := b.get("/spaces/atlas", 200)
+	contains(t, page, "Sous-dépôt Git", "/accounts/connect?provider=google_drive", "/accounts/connect?provider=onedrive")
+	lacks(t, b.get("/spaces/atlas/files/Contrats", 200), "/accounts/connect", "pop-repository")
+	// A refusal keeps the folder, and what was typed.
+	page = b.post("/spaces/atlas/new-folder", 400, "in", "", "name", "Contrats", "kind", "git_repository", "url", "https://git.example/x")
+	contains(t, page, "porte déjà ce nom", `value="https://git.example/x"`, "<main inert", `value="Contrats"`)
+	b.post("/spaces/atlas/new-folder", 400, "in", "", "name", "Drive", "kind", "google_drive")
 
-	// Without account, the choice leads through its connection to the mount.
-	page := b.post("/spaces/atlas/new-folder", 200, "in", "", "name", "Mes docs", "kind", "google_drive")
-	contains(t, page, "Connecter Google Drive", "/Mes docs")
-	page = b.post("/accounts", 200, "provider", "google_drive", "alias", "a", "space", "atlas", "path", "/Mes docs")
-	u, _ := url.Parse(extractOne(t, page, `(https://login[^"]+)`))
-	page = b.post("/accounts/finish", 200, "address", u.Query().Get("redirect_uri")+"?code=code&state="+u.Query().Get("state"))
-	contains(t, page, "Choisir un dossier", "/Mes docs", "Mon Drive/")
-	contains(t, b.get("/accounts/a/mount?folder_id=f&space=atlas&path=/Mes+docs", 200), `value="/Mes docs"`, "<option selected>atlas")
-	// With one, it opens it.
-	contains(t, b.post("/spaces/atlas/new-folder", 200, "in", "", "name", "Docs", "kind", "google_drive", "account_google_drive", "a"), "Choisir un dossier", "/Docs")
+	// Once an account is connected, one click leads to its folders and one more
+	// adds one, visible or not.
+	connectAccount(t, e, manifest.ProviderGoogleDrive)
+	contains(t, b.get("/spaces/atlas", 200), "/spaces/atlas/new-drive?provider=google_drive", "/accounts/connect?provider=onedrive")
+	contains(t, b.get("/spaces/atlas/new-drive?provider=google_drive", 200), "Mon Drive", "moi@example.org", "Autre compte")
+	contains(t, b.post("/spaces/atlas/new-drive", 200, "in", "", "account", "a", "folder", "out", "mcp", "off"),
+		"« Personnel » est ajouté en lecture seule. Il est invisible", "journal.txt")
+	b.post("/spaces/atlas/new-folder", 200, "in", "", "name", "Notes", "kind", "local")
+	contains(t, b.post("/spaces/atlas/new-drive", 200, "in", "/Notes", "account", "a", "folder", "root", "mcp", "excerpts"),
+		"« Google Drive » est ajouté", "votre approbation", "Mon Drive")
 }

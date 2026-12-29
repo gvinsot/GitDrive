@@ -10,7 +10,7 @@
 
 {{define "top"}}{{template "head" .}}
 <body{{if .Nav}} class="with-nav"{{end}}>
-<header class="bar">
+<header class="bar"{{if .Modal}} inert{{end}}>
 {{if .Nav}}<button class="ghost menu" popovertarget="nav" aria-label="Menu">{{icon "menu"}}</button>{{end}}
 <a class="brand" href="/">{{icon "logo"}}<span>GitDrive</span></a>
 {{with .Nav}}<button class="ghost switch" popovertarget="spaces">{{.Space}}{{icon "down"}}</button>
@@ -21,7 +21,7 @@
 {{if .Private}}<div class="bar-end">{{if not .Nav}}<a class="ghost button" href="/accounts">{{icon "user"}}<span>Comptes</span></a>{{end}}
 <form method="post" action="/logout"><button class="ghost" title="Se déconnecter">{{icon "out"}}<span class="wide">Se déconnecter</span></button></form></div>{{end}}
 </header>
-{{with .Nav}}<nav popover id="nav" class="side" aria-label="Espace {{.Space}}">
+{{with .Nav}}<nav popover id="nav" class="side" aria-label="Espace {{.Space}}"{{if $.Modal}} inert{{end}}>
 <div class="tree"><a href="/spaces/{{.Space}}"{{if and (eq .Section "files") (eq .Path "")}} aria-current="page"{{end}}>{{icon "home"}}<span>Fichiers</span></a>
 {{template "tree" .Tree}}</div>
 <div class="links">
@@ -30,17 +30,26 @@
 <a href="/spaces/{{.Space}}/explore"{{if eq .Section "explore"}} aria-current="page"{{end}}>{{icon "eye"}}<span>Vue des assistants</span></a>
 <a href="/accounts">{{icon "user"}}<span>Comptes</span></a>
 </div></nav>{{end}}
-<main>
+<main{{if .Modal}} inert{{end}}>
 {{with .Nav}}{{if and .Pending (ne .Section "sharing")}}<p class="notice warn">{{icon "warning"}}<span>Des changements de partage attendent votre accord.</span> <a class="button small" href="/spaces/{{.Space}}/sharing">Relire et approuver</a></p>{{end}}
 {{if and .Problem (ne .Section "sharing")}}<p class="problem">{{icon "warning"}}<span>La configuration de cet espace est illisible.</span> <a href="/spaces/{{.Space}}/sharing">Voir le détail</a></p>{{end}}{{end}}
-{{with .Notice}}<p class="notice ok" role="status">{{.}}</p>{{end}}
-{{with .Error}}<p class="problem" role="alert">{{icon "warning"}}<span>{{.}}</span></p>{{end}}
+{{if not .Modal}}{{template "messages" .}}{{end}}
 {{end}}
+
+{{define "messages"}}{{with .Notice}}<p class="notice ok" role="status">{{.}}</p>{{end}}
+{{with .Error}}<p class="problem" role="alert">{{icon "warning"}}<span>{{.}}</span></p>{{end}}{{end}}
 
 {{define "tree"}}{{if .}}<ul>{{range .}}<li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}<span>{{.Name}}</span></a>
 {{template "tree" .Children}}{{if .More}}<p class="hint">Autres dossiers dans la liste.</p>{{end}}</li>{{end}}</ul>{{end}}{{end}}
 
-{{define "bottom"}}</main></body></html>{{end}}
+{{define "bottom"}}</main>{{with .Modal}}
+<div class="overlay"><dialog open class="dialog modal" aria-modal="true" aria-labelledby="modal-title">
+<header><h2 id="modal-title">{{icon .Icon}}<span>{{.Title}}</span></h2><a class="button ghost icon-only" href="{{.Close}}" aria-label="Fermer" title="Fermer">{{icon "close"}}</a></header>
+{{template "messages" $}}
+{{if eq .View "pick"}}{{template "pick" .Data}}{{else if eq .View "options"}}{{template "options" .Data}}
+{{else if eq .View "connect"}}{{template "connect" .Data}}{{else if eq .View "address"}}{{template "address" .Data}}
+{{else if eq .View "unreadable"}}{{template "unreadable" .Data}}{{else if eq .View "folder"}}{{template "folder-form" .Data}}{{end}}
+</dialog></div>{{end}}</body></html>{{end}}
 
 {{define "crumbs"}}<nav class="crumbs" aria-label="Emplacement"><ol>{{range .}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ol></nav>{{end}}
 

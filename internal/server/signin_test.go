@@ -15,6 +15,7 @@ import (
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/console"
+	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 	"github.com/gvinsot/GitDrive/internal/workspace"
 )
@@ -100,14 +101,48 @@ func TestConsoleSignIn(t *testing.T) {
 
 		// Accounts are connected without copying any address.
 		provider := map[string]string{"google": manifest.ProviderGoogleDrive, "microsoft": manifest.ProviderOneDrive}[name]
-		page := b.post("/accounts", 200, "provider", provider, "alias", name)
-		lacks(t, page, "/accounts/finish")
-		u, _ := url.Parse(extractOne(t, page, `(https://login[^"]+)`))
-		if got := u.Query().Get("redirect_uri"); got != b.url+"/oauth/callback" {
-			t.Errorf("redirect to %s", got)
+		connect := "/accounts/connect?space=atlas&in=/&provider=" + provider
+		start := func(address string) url.Values {
+			u := b.leave(address)
+			if got := u.Query().Get("redirect_uri"); u.Host != "login.example" || got != b.url+"/oauth/callback" {
+				t.Errorf("%s redirects to %s", u.Host, got)
+			}
+			return u.Query()
 		}
+		q := start(connect)
 		b.get("/oauth/callback?code=code&state=faux", 400)
-		contains(t, b.get("/oauth/callback?code=code&state="+u.Query().Get("state"), 200), "Compte connecté")
+		contains(t, b.get("/oauth/callback?error=access_denied&state="+q.Get("state"), 400), "annulée ou refusée", "<main inert", "Continuer avec")
+		contains(t, b.get("/oauth/callback?code=code&state="+q.Get("state"), 200), "Compte connecté", "Racine", "<main inert")
+		alias := strings.ReplaceAll(provider, "_", "-")
+		id := func(alias string) string {
+			a, err := e.store.Account(t.Context(), alias)
+			if err != nil {
+				return ""
+			}
+			return a.ID
+		}
+		first := id(alias)
+
+		// Connecting again renews an account known by its address. A mere name
+		// may belong to somebody else.
+		q = start(connect)
+		if !strings.Contains(q.Get("prompt"), "select_account") {
+			t.Errorf("no choice of account: %s", q.Get("prompt"))
+		}
+		b.get("/oauth/callback?code=code&state="+q.Get("state"), 200)
+		if renewed, second := id(alias) != first, id(alias+"-2") != ""; renewed != (name == "google") || second != (name == "microsoft") {
+			t.Errorf("renewed: %v, second: %v", renewed, second)
+		}
+		// Folders mounted from an account never move to another one.
+		q = start("/accounts/connect?provider=" + provider + "&alias=" + alias)
+		before := id(alias)
+		if err := e.store.SaveAccount(t.Context(), &control.Account{Alias: alias, ID: before, Provider: provider, Identity: "autre@example.org", Sealed: []byte("x")}); err != nil {
+			t.Fatal(err)
+		}
+		contains(t, b.get("/oauth/callback?code=code&state="+q.Get("state"), 400), "alors que autre@example.org est attendu", "Reconnecter")
+		if id(alias) != before {
+			t.Error("the account was replaced")
+		}
 		b.post("/logout", 200)
 		lacks(t, b.get("/", 200), "Espaces")
 	}

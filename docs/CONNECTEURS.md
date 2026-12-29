@@ -38,7 +38,8 @@ Dans le [centre d'administration Entra](https://entra.microsoft.com/), **App reg
 
 Relancer ensuite `docker compose up -d`.
 
-Les étapes 2 et 3 se font aussi dans la [console](CONSOLE.md), sans éditer de fichier.
+Les étapes 2 et 3 se font en trois clics dans la [console](CONSOLE.md#ajouter-un-dossier-dun-drive), sans éditer de fichier.
+Ce qui suit décrit la ligne de commande.
 
 ## 2. Connecter un compte
 
@@ -93,7 +94,7 @@ Un compte ajouté après l'activation est pris en compte en deux minutes au plus
 |---|---|
 | `FIRST_READ_IN_PROGRESS` | Premier parcours du dossier en cours |
 | `ACCOUNT_NOT_CONNECTED` | Aucun compte connecté sous cet alias, ou d'un autre fournisseur |
-| `ACCESS_REVOKED` | Autorisation expirée ou retirée : relancer `account add` avec le même alias |
+| `ACCESS_REVOKED` | Autorisation expirée ou retirée : « Reconnecter » dans la console, ou `account add` avec le même alias |
 | `FOLDER_NOT_FOUND` | Dossier supprimé, inaccessible, ou identifiant erroné |
 | `SOURCE_ERROR`, `ACCESS_NOT_VERIFIED` | Accès non vérifié depuis cinq minutes, nouvel essai automatique |
 

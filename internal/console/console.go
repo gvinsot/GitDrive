@@ -114,11 +114,13 @@ type result struct {
 	page, title string
 	data        any
 	problem     string // Refusal shown above a form, with status 400 after a POST.
+	status      int    // Replaces the usual status.
 	redirect    string
 	notice      string // Shown by the page after the redirection.
 	// The page belongs to a workspace: section is the open entry of the menu,
 	// path the open folder.
 	space, section, path string
+	modal                *modal // Drawn above the page.
 }
 
 // New returns the handler of the console.
@@ -151,6 +153,9 @@ func New(cfg Config) http.Handler {
 		"POST /spaces/{ws}/new-file":         c.createFile,
 		"GET /spaces/{ws}/new-folder":        c.newFolder,
 		"POST /spaces/{ws}/new-folder":       c.createFolder,
+		"GET /spaces/{ws}/new-drive":         c.newDrive,
+		"POST /spaces/{ws}/new-drive":        c.mountDrive,
+		"GET /spaces/{ws}/new-drive/options": c.driveOptions,
 		"POST /spaces/{ws}/save":             c.saveFile,
 		"POST /spaces/{ws}/delete":           c.deleteItem,
 		"POST /spaces/{ws}/refresh":          c.refreshMount,
@@ -159,7 +164,7 @@ func New(cfg Config) http.Handler {
 		"GET /spaces/{ws}/sharing":           c.sharing,
 		"GET /spaces/{ws}/connections":       c.connections,
 		"POST /spaces/{ws}/approve":          c.approve,
-		"POST /spaces/{ws}/mounts":           c.addMount,
+		"POST /spaces/{ws}/mounts":           c.shareFolder,
 		"GET /spaces/{ws}/root":              c.root,
 		"POST /spaces/{ws}/root":             c.updateRoot,
 		"POST /spaces/{ws}/root/remove":      c.removeRoot,
@@ -168,12 +173,9 @@ func New(cfg Config) http.Handler {
 		"GET /spaces/{ws}/explore":           c.explore,
 		"GET /spaces/{ws}/read":              c.read,
 		"GET /accounts":                      c.accounts,
-		"GET /accounts/new":                  c.newAccount,
-		"POST /accounts":                     c.connectAccount,
+		"GET /accounts/connect":              c.connectAccount,
 		"POST /accounts/finish":              c.finishAccount,
-		"GET /accounts/{alias}":              c.browse,
 		"POST /accounts/{alias}/remove":      c.removeAccount,
-		"GET /accounts/{alias}/mount":        c.mountForm,
 	} {
 		mux.HandleFunc(pattern, c.page(pattern, h))
 	}
@@ -338,7 +340,7 @@ func (c *console) page(pattern string, h func(*request) (*result, error)) http.H
 			http.Redirect(w, r.Request, res.redirect, http.StatusSeeOther)
 			return
 		}
-		v := view{Title: res.title, Private: true, Error: res.problem, Data: res.data}
+		v := view{Title: res.title, Private: true, Error: res.problem, Data: res.data, Modal: res.modal}
 		if res.space != "" {
 			if v.Nav, err = c.nav(r.Context(), res); err != nil {
 				c.fail(w, r, pattern, err)
@@ -350,7 +352,9 @@ func (c *console) page(pattern string, h func(*request) (*result, error)) http.H
 		v.Notice, r.session.notice = r.session.notice, ""
 		c.mu.Unlock()
 		status := http.StatusOK
-		if res.problem != "" && r.Method == http.MethodPost {
+		if res.status != 0 {
+			status = res.status
+		} else if res.problem != "" && r.Method == http.MethodPost {
 			status = http.StatusBadRequest
 		}
 		c.render(w, status, res.page, v)
@@ -379,7 +383,7 @@ func (c *console) explain(pattern string, err error) (int, string) {
 	case errors.Is(err, control.ErrNotFound), errors.Is(err, workspace.ErrNotFound):
 		return http.StatusNotFound, "Élément introuvable, retiré ou expiré."
 	case errors.Is(err, cloud.ErrRevoked):
-		return http.StatusBadGateway, "L'autorisation de ce compte a expiré ou a été retirée : le reconnecter avec le même alias."
+		return http.StatusBadGateway, "L'autorisation de ce compte a expiré ou a été retirée : le reconnecter depuis la page « Comptes »."
 	case errors.Is(err, cloud.ErrNotFound):
 		return http.StatusNotFound, "Ce dossier n'existe plus ou n'est plus accessible."
 	case errors.As(err, &limited):
@@ -400,7 +404,8 @@ type view struct {
 	Title, Notice, Error string
 	Private              bool
 	Data                 any
-	Nav                  *nav // Nil outside of a workspace.
+	Nav                  *nav   // Nil outside of a workspace.
+	Modal                *modal // Then holds Notice and Error.
 }
 
 func (c *console) render(w http.ResponseWriter, status int, name string, v view) {

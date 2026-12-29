@@ -53,6 +53,11 @@ efface les contributions des documents devenus inaccessibles. Les noms affichés
 fournisseur, puis `/oauth/callback` vérifie l'adresse (`cloud.SignIn`) et la compare à `GITDRIVE_OWNER_EMAILS`. La même
 adresse de retour termine la connexion d'un drive. La clé d'accès reste utilisable.
 
+**Ajout d'un drive.** `internal/console/drives.go` enchaîne accord du fournisseur, choix du dossier et montage dans une fenêtre
+(`modal`). Sans script, chaque étape est une page qui redessine le dossier d'origine, rendu inerte (`console.over`). L'accord ne peut
+pas être affiché dans un cadre : le navigateur part chez le fournisseur, et `session.target` retient où revenir. Ce départ est un
+lien, car `form-action 'self'` bloque un formulaire redirigé vers un autre site. `Accounts.Finish` choisit l'alias du compte.
+
 **Console.** « Vue des assistants » appelle les mêmes méthodes de `service` : elle montre exactement ce que voit un assistant.
 L'explorateur montre au contraire tout ce que voit le propriétaire : les fichiers commités (`workspace.Space`), et les drives montés,
 lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste commité, approuvé ou non.

@@ -18,7 +18,12 @@
 {{if not .ReadOnly}}<button popovertarget="pop-new">{{icon "plus"}}Nouveau</button>
 <div popover id="pop-new" class="menu-list">
 <button popovertarget="pop-file">{{icon "new-file"}}Fichier</button>
-<a href="/spaces/{{$ws}}/new-folder?in={{.Path}}">{{icon "folder"}}Dossier, drive ou dépôt</a></div>
+<button popovertarget="pop-folder">{{icon "folder"}}Dossier</button>
+{{if .Drives}}<hr>{{range .Drives}}<a href="{{.URL}}">{{icon .Provider}}{{label .Provider}}</a>{{end}}
+<button popovertarget="pop-repository">{{icon "git_repository"}}Sous-dépôt Git</button>
+{{else}}<p>Un drive ou un sous-dépôt s'ajoute hors d'un dossier déjà partagé ou monté.</p>{{end}}</div>
+<div popover id="pop-folder" class="dialog"><h2>Nouveau dossier</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Kind" "local" "Name" "")}}</div>
+{{if .Drives}}<div popover id="pop-repository" class="dialog"><h2>Nouveau sous-dépôt Git</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Kind" "git_repository" "Name" "" "URL" "")}}</div>{{end}}
 <div popover id="pop-file" class="dialog"><h2>Nouveau fichier</h2>{{template "file-form" (dict "Space" $ws "In" .Path "Name" "" "Type" "md" "Types" fileTypes)}}</div>{{end}}
 {{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer ce dossier" title="Supprimer ce dossier">{{icon "trash"}}</button>
 <div popover id="pop-delete" class="dialog"><h2>Supprimer ce dossier ?</h2><p>Tous ses fichiers sont supprimés. Ils restent dans l'historique Git.</p>
@@ -90,24 +95,11 @@
 
 {{define "new-file"}}{{template "top" .}}{{with .Data}}{{template "crumbs" .Crumbs}}<section class="panel narrow"><h1>Nouveau fichier</h1>{{template "file-form" .}}</section>{{end}}{{template "bottom" .}}{{end}}
 
-{{define "new-folder"}}{{template "top" .}}{{with .Data}}{{$kind := .Kind}}{{template "crumbs" .Crumbs}}
-<section class="panel narrow"><h1>Nouveau dossier</h1>
-<form method="post" action="/spaces/{{.Space}}/new-folder" class="stack folder-form"><input type="hidden" name="in" value="{{.In}}">
+{{define "folder-form"}}<form method="post" action="/spaces/{{.Space}}/new-folder" class="stack"><input type="hidden" name="in" value="{{.In}}"><input type="hidden" name="kind" value="{{.Kind}}">
 <label>Nom <input name="name" value="{{.Name}}" required maxlength="200" autocomplete="off" autofocus placeholder="Contrats"></label>
-{{if .Covering}}<input type="hidden" name="kind" value="local">
-<p class="notice">Ce dossier sera créé dans le dépôt Git, avec les droits de {{.Covering}}. Pour monter un drive ou un sous-dépôt, partir d'un dossier qui n'est pas déjà partagé, comme <a href="/spaces/{{.Space}}/new-folder">la racine de l'espace</a>.</p>
-<button>Créer le dossier</button>
-{{else}}<fieldset class="choices"><legend>Contenu</legend>
-<label class="choice"><input type="radio" name="kind" value="local"{{if eq $kind "local"}} checked{{end}}>{{icon "folder"}}<span><strong>Dossier local</strong><small>Vide, dans le dépôt Git de l'espace</small></span></label>
-{{range .Drives}}<label class="choice"><input type="radio" name="kind" value="{{.Provider}}"{{if eq $kind .Provider}} checked{{end}}>{{icon .Provider}}<span><strong>{{label .Provider}}</strong><small>Monter un dossier du drive, en lecture seule</small></span></label>{{end}}
-<label class="choice"><input type="radio" name="kind" value="git_repository"{{if eq $kind "git_repository"}} checked{{end}}>{{icon "git_repository"}}<span><strong>Sous-dépôt Git</strong><small>Historique séparé, neuf ou copié</small></span></label></fieldset>
-{{range .Drives}}<div class="when when-{{.Provider}}">{{if not .Configured}}<p class="notice warn">Ce fournisseur n'est pas encore configuré sur le serveur : voir <code>docs/CONNECTEURS.md</code>.</p>{{end}}
-<label>Compte {{label .Provider}} <select name="account_{{.Provider}}">{{range .Accounts}}<option value="{{.Value}}">{{.Label}}</option>{{end}}<option value="">Connecter un nouveau compte…</option></select></label>
-<p class="hint">Étape suivante : choisir le dossier du drive à monter.</p></div>{{end}}
-<div class="when when-git_repository"><label>Adresse à copier, facultative <input name="url" type="url" value="{{.URL}}" placeholder="https://github.com/organisation/projet.git" pattern="https://.+"></label>
-<p class="hint">Sans adresse, un dépôt vide et modifiable est créé. Avec une adresse, la branche par défaut d'un dépôt public est copiée en lecture seule, puis actualisée automatiquement.</p></div>
-<button>Continuer</button>{{end}}
-</form></section>{{end}}{{template "bottom" .}}{{end}}
+{{if eq .Kind "git_repository"}}<label>Adresse à copier, facultative <input name="url" type="url" value="{{.URL}}" placeholder="https://github.com/organisation/projet.git" pattern="https://.+"></label>
+<p class="hint">Sans adresse, un dépôt vide et modifiable est créé. Avec une adresse, la branche par défaut d'un dépôt public est copiée en lecture seule, puis actualisée automatiquement.</p>{{end}}
+<button>Créer</button></form>{{end}}
 
 {{define "search"}}{{template "top" .}}{{with .Data}}
 <h1>Recherche{{with .Query}} : {{.}}{{end}}</h1>

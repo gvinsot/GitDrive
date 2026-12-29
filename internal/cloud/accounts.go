@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,7 +100,13 @@ func LoadAccounts(ctx context.Context, store *control.Store, keyFile string, cre
 // a remote machine, the browser cannot reach it: the owner gives back the
 // address of the page, starting with Redirect, on which the browser ends up.
 type Authorization struct {
+	// Alias is empty if Finish must choose it.
 	Provider, Alias, URL, Redirect string
+	// Renew refuses another account than the one Alias already designates.
+	Renew bool
+	// Reserved are aliases that a new account must not get, even if they are
+	// free: folders are still mounted from the accounts that had them.
+	Reserved []string
 
 	app             OAuthClient
 	cfg             *oauth2.Config
@@ -108,9 +115,10 @@ type Authorization struct {
 
 // Authorize prepares the connection of an account. callback is the address of
 // the console that receives the answer. If empty, the owner copies the address
-// of an unreachable local page.
-func Authorize(provider, alias string, app OAuthClient, callback string) (*Authorization, error) {
-	if !manifest.ValidAlias(alias) {
+// of an unreachable local page. choose makes the provider ask which account to
+// use, even if the browser is signed in to a single one.
+func Authorize(provider, alias string, app OAuthClient, callback string, choose bool) (*Authorization, error) {
+	if alias != "" && !manifest.ValidAlias(alias) {
 		return nil, fmt.Errorf("alias de compte invalide %q (minuscules, chiffres, - et _)", alias)
 	}
 	if callback == "" && provider == manifest.ProviderOneDrive {
@@ -123,7 +131,10 @@ func Authorize(provider, alias string, app OAuthClient, callback string) (*Autho
 	}
 	prompt := "select_account"
 	if provider == manifest.ProviderGoogleDrive {
-		prompt = "consent"
+		prompt = "consent" // Without it, Google gives no refresh token the second time.
+		if choose {
+			prompt = "select_account consent"
+		}
 	}
 	z.URL = z.cfg.AuthCodeURL(z.state, oauth2.S256ChallengeOption(z.verifier), oauth2.AccessTypeOffline,
 		oauth2.SetAuthURLParam("prompt", prompt))
@@ -141,7 +152,11 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 	if q.Get("state") != z.state {
 		return nil, errors.New("cette adresse ne correspond pas à la demande en cours, recommencer")
 	}
-	if e := q.Get("error"); e != "" {
+	switch e := q.Get("error"); e {
+	case "":
+	case "access_denied":
+		return nil, errors.New("l'autorisation a été annulée ou refusée")
+	default:
 		return nil, fmt.Errorf("autorisation refusée : %s", e)
 	}
 	tok, err := z.cfg.Exchange(httpContext(ctx), q.Get("code"), oauth2.VerifierOption(z.verifier))
@@ -163,14 +178,52 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 	if err != nil {
 		return nil, fmt.Errorf("compte autorisé, mais son drive est illisible (API activée ? accès accordé ?) : %w", err)
 	}
-	acc := &control.Account{Alias: z.Alias, ID: control.NewAccountID(), Provider: z.Provider, Identity: owner}
+	a.mu.Lock() // The alias must still be free when it is saved.
+	defer a.mu.Unlock()
+	alias, err := a.alias(ctx, z, owner)
+	if err != nil {
+		return nil, err
+	}
+	acc := &control.Account{Alias: alias, ID: control.NewAccountID(), Provider: z.Provider, Identity: owner}
 	acc.Sealed = a.seal(acc.ID, credentials{z.app.ID, z.app.Secret, z.app.Tenant, tok.RefreshToken})
 	return acc, a.store.SaveAccount(ctx, acc)
 }
 
+// alias returns the alias of an account that was just authorized. If the owner
+// did not choose it, an account that is already connected keeps its own, which
+// renews its authorization. Others are named after their provider: aliases are
+// written in manifests and logs, where an address has no place.
+func (a *Accounts) alias(ctx context.Context, z *Authorization, identity string) (string, error) {
+	known, err := a.store.Accounts(ctx)
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, k := range known {
+		taken[k.Alias] = true
+		same := k.Provider == z.Provider && k.Identity == identity
+		if z.Renew && k.Alias == z.Alias && !same {
+			return "", fmt.Errorf("le compte choisi est %s, alors que %s est attendu ici : rien n'a changé", identity, k.Identity)
+		}
+		// Some OneDrive accounts only give a name, which others may share.
+		if z.Alias == "" && same && strings.Contains(identity, "@") {
+			return k.Alias, nil
+		}
+	}
+	if z.Alias != "" {
+		return z.Alias, nil
+	}
+	base := strings.ReplaceAll(z.Provider, "_", "-")
+	alias := base
+	for n := 2; taken[alias] || slices.Contains(z.Reserved, alias); n++ {
+		alias = fmt.Sprintf("%s-%d", base, n)
+	}
+	return alias, nil
+}
+
 // Connect asks the owner to authorize an account from a terminal.
 func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAuthClient, in io.Reader, out io.Writer) (*control.Account, error) {
-	z, err := Authorize(provider, alias, app, "")
+	z, err := Authorize(provider, alias, app, "", false)
 	if err != nil {
 		return nil, err
 	}

@@ -1,55 +1,12 @@
 {{define "accounts"}}{{template "top" .}}
-<h1>Comptes</h1><p class="hint">Comptes Google Drive et OneDrive dont des dossiers peuvent être montés, dans tous les espaces.</p>
+<h1>Comptes</h1><p class="hint">Comptes Google Drive et OneDrive, utilisables dans tous les espaces. Pour ajouter un de leurs dossiers, ouvrir un <a href="/">espace</a> puis « Nouveau ».</p>
 <section class="panel">{{with .Data.Accounts}}<table>
-<thead><tr><th>Alias</th><th>Fournisseur</th><th>Identité</th><th>Connecté le</th><th></th></tr></thead><tbody>
-{{range .}}<tr><td><a href="/accounts/{{.Alias}}">{{icon .Provider}} {{.Alias}}</a></td><td>{{label .Provider}}</td><td>{{.Identity}}</td><td>{{date .Created}}</td>
-<td><form method="post" action="/accounts/{{.Alias}}/remove"><button class="danger small">Retirer</button></form></td></tr>{{end}}
-</tbody></table>{{else}}<p>Aucun compte connecté.</p>{{end}}</section>
-<div class="row"><a class="button" href="/accounts/new?provider=google_drive">{{icon "google_drive"}}Connecter Google Drive</a>
-<a class="button" href="/accounts/new?provider=onedrive">{{icon "onedrive"}}Connecter OneDrive</a></div>
+<thead><tr><th>Compte</th><th>Alias</th><th>Connecté le</th><th></th></tr></thead><tbody>
+{{range .}}<tr><td>{{icon .Provider}} {{.Identity}}<br><small>{{label .Provider}}</small></td><td>{{.Alias}}</td><td>{{date .Created}}</td>
+<td><div class="row tight"><a class="button quiet small" href="{{.Connect}}">Reconnecter</a>
+<form method="post" action="/accounts/{{.Alias}}/remove"><button class="danger small">Retirer</button></form></div></td></tr>{{end}}
+</tbody></table>
+<p class="hint">Sauvegarder à part la clé de chiffrement du serveur : sans elle, il faut reconnecter les comptes.</p>{{else}}<p>Aucun compte connecté.</p>{{end}}</section>
+<div class="row"><a class="button" href="/accounts/connect?provider=google_drive">{{icon "google_drive"}}Connecter Google Drive</a>
+<a class="button" href="/accounts/connect?provider=onedrive">{{icon "onedrive"}}Connecter OneDrive</a></div>
 {{template "bottom" .}}{{end}}
-
-{{define "destination"}}{{if .Path}}<p class="steps">{{icon "folder"}}<span>Pour le dossier <strong>{{.Path}}</strong> de l'espace <a href="/spaces/{{.Space}}">{{.Space}}</a></span></p>{{end}}{{end}}
-
-{{define "new-account"}}{{template "top" .}}{{with .Data}}<section class="panel narrow"><h1>Connecter {{label .Provider}}</h1>{{template "destination" .Target}}
-<form method="post" action="/accounts" class="stack"><input type="hidden" name="provider" value="{{.Provider}}">
-<input type="hidden" name="space" value="{{.Target.Space}}"><input type="hidden" name="path" value="{{.Target.Path}}">
-<label>Nom court de ce compte <input name="alias" required pattern="[a-z0-9][a-z0-9_\-]*" maxlength="63" placeholder="travail" title="Minuscules, chiffres et tirets" autofocus></label>
-<p class="hint">Il désigne le compte dans GitDrive. Minuscules, chiffres et tirets.</p><button>Continuer</button></form></section>{{end}}{{template "bottom" .}}{{end}}
-
-{{define "authorize"}}{{template "top" .}}<section class="panel narrow"><h1>{{.Title}}</h1>
-{{with .Data}}{{with .Existing}}<p class="problem">L'alias « {{.Alias}} » désigne déjà {{.Identity}} ({{label .Provider}}). Continuer remplacera ce compte.</p>{{end}}
-<p>{{label .Request.Provider}} accorde la lecture de <strong>tout le drive</strong>. C'est GitDrive qui se limite ensuite aux dossiers montés.</p>
-{{if .Automatic}}<p><a class="button" href="{{.Request.URL}}">Autoriser l'accès en lecture</a></p>
-{{else}}<ol><li><a href="{{.Request.URL}}" target="_blank" rel="noopener noreferrer">Autoriser l'accès en lecture</a>, dans un nouvel onglet.</li>
-<li>Le navigateur arrive sur une page inaccessible, dont l'adresse commence par <code>{{.Request.Redirect}}</code> : c'est normal.</li>
-<li>Copier cette adresse complète et la coller ici.</li></ol>
-<form method="post" action="/accounts/finish" class="stack"><label>Adresse de la page <input name="address" required autocomplete="off"></label><button>Connecter « {{.Request.Alias}} »</button></form>{{end}}
-{{end}}</section>{{template "bottom" .}}{{end}}
-
-{{define "browse"}}{{template "top" .}}
-{{with .Data}}{{$alias := .Account.Alias}}{{$to := .Target}}
-<h1>Choisir un dossier</h1>{{template "destination" .Target}}
-<div class="toolbar"><nav class="crumbs" aria-label="Emplacement"><ol><li><a href="/accounts/{{$alias}}?space={{$to.Space}}&amp;path={{$to.Path}}">{{icon .Account.Provider}} {{.Account.Identity}}</a></li>
-{{with .Here.ParentID}}<li><a href="/accounts/{{$alias}}?folder={{.}}&amp;space={{$to.Space}}&amp;path={{$to.Path}}">Dossier parent</a></li>{{end}}<li>{{.Here.Name}}</li></ol></nav>
-<div class="actions"><a class="button" href="/accounts/{{$alias}}/mount?folder_id={{.Here.ID}}&amp;space={{$to.Space}}&amp;path={{$to.Path}}">Monter ce dossier…</a></div></div>
-{{if .Full}}<p class="notice">Dossier très grand : la liste est incomplète.</p>{{end}}
-{{if .Items}}<ul class="results">{{range .Items}}<li>{{if .Folder}}<a href="/accounts/{{$alias}}?folder={{.ID}}&amp;space={{$to.Space}}&amp;path={{$to.Path}}">{{icon "folder"}}<span>{{.Name}}/</span></a>{{else}}<div class="muted"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span><span>{{.Name}}</span></div>{{end}}</li>{{end}}</ul>{{else}}<p>Dossier vide.</p>{{end}}
-{{end}}{{template "bottom" .}}{{end}}
-
-{{define "mount"}}{{template "top" .}}
-{{with .Data}}<h1>Monter « {{.Name}} »</h1>
-<p class="hint">{{icon .Account.Provider}} {{label .Account.Provider}} · {{.Account.Identity}} · <a href="/accounts/{{.Account.Alias}}?folder={{.Mount.FolderID}}&amp;space={{.Space}}&amp;path={{.Mount.Path}}">choisir un autre dossier</a></p>
-{{with .Problem}}<p class="problem">{{.}}</p>{{end}}
-<div class="columns"><section class="panel"><form method="post" action="/spaces/-/mounts" class="stack">
-<input type="hidden" name="provider" value="{{.Mount.Provider}}"><input type="hidden" name="account" value="{{.Mount.Account}}">
-<input type="hidden" name="drive_id" value="{{.Mount.DriveID}}"><input type="hidden" name="folder_id" value="{{.Mount.FolderID}}">
-<label>Espace <select name="space" required>{{$s := .Space}}{{range .Spaces}}<option{{if eq . $s}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-<label>Chemin dans l'espace <input name="path" required value="{{.Mount.Path}}"></label>
-{{template "modes" (dict "Index" .Mount.Index "MCP" .Mount.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
-{{template "exclude" .Exclude}}
-<div class="row"><button>Monter le dossier</button><button formmethod="get" formaction="/accounts/{{.Account.Alias}}/mount" class="quiet">Actualiser l'aperçu</button></div></form></section>
-{{if not .Problem}}<section class="panel"><h2>Aperçu</h2>
-<p>{{.Included}} fichiers inclus, {{.Excluded}} éléments exclus{{if not .Complete}}. <strong>Aperçu incomplet</strong> : seuls les {{len .Items}} premiers éléments sont montrés{{end}}.</p>
-<ul class="files">{{range .Items}}<li{{if .Excluded}} class="excluded"{{end}}>{{.Path}}{{if .Folder}}/{{end}}{{if .Excluded}} <small>exclu</small>{{end}}</li>{{end}}</ul></section>{{end}}</div>
-{{end}}{{template "bottom" .}}{{end}}

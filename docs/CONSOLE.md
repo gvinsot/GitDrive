@@ -29,7 +29,7 @@ Derrière un proxy HTTPS privé, ajouter son nom d'hôte à `GITDRIVE_CONSOLE_HO
 3. Relayer ce nom en HTTPS vers le port 8081, sauf `/mcp` qui va au port 8080. `compose.remote.yaml` ne le fait pas.
 
 La page d'accueil propose alors « Continuer avec Google » et « Continuer avec Microsoft ». Se connecter ne donne pas accès au
-drive : il se connecte ensuite, depuis la page « Comptes ». Côté Microsoft, sont admis les comptes personnels (Hotmail, Outlook) et,
+drive : il se connecte ensuite, au moment d'ajouter un dossier. Côté Microsoft, sont admis les comptes personnels (Hotmail, Outlook) et,
 si `GITDRIVE_MICROSOFT_TENANT` désigne une organisation, ceux de cette organisation. La clé d'accès reste valable en secours.
 En créer une nouvelle ferme toutes les sessions.
 
@@ -42,12 +42,12 @@ création, modification ou suppression y est un commit, donc rien n'est perdu.
 - **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des PDF, DOCX et XLSX,
   images. L'onglet « Source » montre le texte brut.
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
-- **Nouveau → Dossier, drive ou dépôt** propose quatre contenus :
+- **Nouveau → Dossier, Google Drive, OneDrive ou Sous-dépôt Git** ajoute un dossier à celui qui est ouvert, sans le quitter :
 
 | Contenu | Effet |
 |---|---|
-| Dossier local | Dossier vide du dépôt de l'espace |
-| Google Drive, OneDrive | Monte un dossier du drive, en lecture seule. Le compte se connecte au passage |
+| Dossier | Dossier vide du dépôt de l'espace |
+| Google Drive, OneDrive | Ajoute un dossier du drive, en lecture seule. Voir [Ajouter un dossier d'un drive](#ajouter-un-dossier-dun-drive) |
 | Sous-dépôt Git, sans adresse | Nouveau dépôt modifiable, avec son propre historique |
 | Sous-dépôt Git, avec une adresse | Copie en lecture seule de la branche par défaut d'un dépôt **public** en `https://`, actualisée toutes les deux minutes ou par « Actualiser » |
 
@@ -57,15 +57,26 @@ dossier. La recherche porte sur les noms des dépôts Git, et sur les textes par
 Chaque dossier indique ce qu'en voient les assistants (« Invisible », « Noms visibles », « Textes lisibles »). Cliquer sur cette
 étiquette pour modifier le partage ou démonter le dossier.
 
-## Exposer un dossier
+## Ajouter un dossier d'un drive
 
-Un dossier local se partage depuis son étiquette « Invisible ». Pour un drive, partir de « Nouveau dossier », ou :
+Tout se passe dans une fenêtre, au-dessus du dossier où l'ajout est fait. Les applications OAuth doivent exister, voir
+[CONNECTEURS.md](CONNECTEURS.md).
 
-1. **Connecter un compte** depuis la page « Comptes ». Les applications OAuth doivent exister, voir [CONNECTEURS.md](CONNECTEURS.md).
-2. **Parcourir** le compte et choisir « Monter ce dossier ».
-3. Régler les exclusions et **actualiser l'aperçu** : il liste ce qui sera inclus, sans rien enregistrer.
-4. **Monter le dossier.** Un nouveau montage est invisible par défaut (`off`).
-5. Dans « Partage et droits », relire les changements, puis **approuver**. Sans approbation, rien ne change.
+1. **Nouveau → Google Drive** ou **OneDrive**. Si aucun compte n'est connecté, la page d'accord du fournisseur s'ouvre aussitôt,
+   puis ramène à la fenêtre. Seule une console non publiée demande de copier une adresse.
+2. **Ajouter**, sur la ligne du dossier voulu. Cliquer sur un nom ouvre le dossier pour chercher plus loin.
+
+Le dossier prend le nom qu'il a dans le drive et reste invisible pour les assistants (`off`), sauf si un autre choix est fait
+dans la fenêtre. « Nom, exclusions, aperçu… » règle le reste et liste ce qui sera inclus, sans rien enregistrer.
+
+« Autre compte » en connecte un de plus. L'alias qui le désigne dans le manifeste est choisi automatiquement (`google-drive`,
+`google-drive-2`…). Si une autorisation expire, « Reconnecter » apparaît à l'ouverture du dossier et sur la page « Comptes », et
+refuse un autre compte que celui d'origine.
+
+## Partager avec les assistants
+
+1. Cliquer sur l'étiquette « Invisible » du dossier et choisir ce qui est visible. Pour un drive, ce choix peut être fait dès l'ajout.
+2. Dans « Partage et droits », relire les changements, puis **approuver**. Sans approbation, rien ne change.
 
 Chaque modification est un commit de `.gitdrive.yaml` dans le dépôt de l'espace. La console refuse d'écrire si ce
 fichier contient des changements non commités, et n'inclut jamais vos autres fichiers. Si le manifeste change après son

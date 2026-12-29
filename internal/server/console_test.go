@@ -123,7 +123,7 @@ func TestConsoleProtection(t *testing.T) {
 
 	// Another browser has no access, for any page or action.
 	other := openConsole(e)
-	for _, p := range []string{"/", "/spaces/atlas", "/spaces/atlas/explore", "/accounts/a"} {
+	for _, p := range []string{"/", "/spaces/atlas", "/spaces/atlas/explore", "/spaces/atlas/new-drive?provider=google_drive"} {
 		lacks(t, other.get(p, 200), "atlas")
 	}
 	other.post("/spaces/atlas/connections", 200, "name", "x", "days", "1", "scope", control.ScopeCatalog)
@@ -188,7 +188,7 @@ func TestConsoleSpace(t *testing.T) {
 	b.post("/spaces/atlas/root", 400, "path", "/Prive", "index", "metadata", "mcp", "excerpts")
 
 	contains(t, b.post("/spaces", 200, "name", "neuf"), "Documents", "Rien n'est encore visible")
-	b.post("/spaces/neuf/mounts", 200, "provider", "git", "path", "/Notes", "index", "fulltext", "mcp", "off")
+	b.post("/spaces/neuf/mounts", 200, "path", "/Notes", "index", "fulltext", "mcp", "off")
 	contains(t, b.get("/", 200), "Partage à approuver")
 }
 
@@ -258,36 +258,48 @@ func TestConsoleAccounts(t *testing.T) {
 			b := openConsole(e)
 			b.login(e)
 			b.post("/accounts/finish", 400, "address", "x")
-			b.post("/accounts", 400, "provider", provider, "alias", "Mauvais alias")
-			page := b.post("/accounts", 200, "provider", provider, "alias", "a")
+			b.get("/accounts/connect?provider=dropbox", 400)
+			b.get("/accounts/connect?provider="+provider+"&alias=Mauvais+alias", 400)
+			page := b.get("/accounts/connect?provider="+provider+"&space=atlas&in=/", 200)
+			contains(t, page, "<dialog open", "<main inert", ">Contrats</strong>") // The folder stays behind.
 			u, _ := url.Parse(extractOne(t, page, `(https://login[^"]+)`))
 			back := u.Query().Get("redirect_uri") + "?code=code&state="
-			b.post("/accounts/finish", 400, "address", back+"faux")
-			contains(t, b.post("/accounts/finish", 200, "address", back+u.Query().Get("state")), "Compte connecté", "Mon Drive/")
+			contains(t, b.post("/accounts/finish", 400, "address", back+"faux"), "ne correspond pas", "/accounts/finish", "<main inert")
+			page = b.post("/accounts/finish", 200, "address", back+u.Query().Get("state"))
+			contains(t, page, "Compte connecté", "<main inert", "Mon Drive", "Ajouter tout le drive")
 			b.post("/accounts/finish", 400, "address", back+u.Query().Get("state"))
+			alias := strings.ReplaceAll(provider, "_", "-")
+			contains(t, page, `name="account" value="`+alias+`"`)
 
-			contains(t, b.get("/accounts/a?folder=f", 200), "RH/", "note.txt", "mount?folder_id=f")
-			b.get("/accounts/a?folder=absent", 404)
+			at := "/spaces/atlas/new-drive?account=" + alias
+			contains(t, b.get(at+"&folder=f", 200), "RH", "note.txt", "Ajouter ce dossier", "Dossier parent", `value="off" selected`)
+			contains(t, b.get(at+"&folder=absent", 404), "Réessayer", "<main inert")
+			b.get(at+"&folder=bail", 400)
+			b.get("/spaces/atlas/new-drive?account=absent", 404)
+			b.get("/spaces/atlas/new-drive?provider=dropbox", 400)
 			f.takeReads()
-			page = b.get("/accounts/a/mount?folder_id=f&exclude=/RH/**", 200)
-			contains(t, page, `value="/Contrats"`, "/Contrats/2025/bail.md", "4 fichiers inclus, 2 éléments exclus", `value="off" selected`)
+			options := strings.Replace(at, "?", "/options?", 1) + "&folder=f"
+			page = b.get(options+"&exclude=/RH/**", 200)
+			contains(t, page, `name="name" value="Contrats"`, "2025/bail.md", "4 fichiers inclus, 2 éléments exclus", `value="off" selected`)
 			lacks(t, page, "paie")
 			for _, id := range f.takeReads() {
 				if id != "f" && id != "sub" {
 					t.Errorf("%s was read by the preview", id)
 				}
 			}
-			contains(t, b.get("/accounts/a/mount?folder_id=f&path=/x/../y", 200), "path must be absolute")
+			contains(t, b.get(options+"&name=../y", 200), "ne peut contenir")
+			contains(t, b.get(options+"&exclude=[", 200), `role="alert"`)
 
-			drive := ""
-			if provider == manifest.ProviderOneDrive {
-				drive = extractOne(t, page, `name="drive_id" value="(\w+)"`)
-			}
 			b.post("/spaces/atlas/root/remove", 200, "path", "/Cloud")
-			b.post("/spaces/-/mounts", 400, "space", "atlas", "path", "/Contrats", "provider", provider, "account", "a",
-				"drive_id", drive, "folder_id", "f", "index", "fulltext", "mcp", "excerpts")
-			page = b.post("/spaces/-/mounts", 200, "space", "atlas", "path", "/Drive", "provider", provider, "account", "a",
-				"drive_id", drive, "folder_id", "f", "index", "fulltext", "mcp", "excerpts", "exclude", "/RH/**")
+			add := func(want int, pairs ...string) string {
+				return b.post("/spaces/atlas/new-drive", want, append([]string{"in", "", "account", alias}, pairs...)...)
+			}
+			b.post("/spaces/atlas/new-drive", 400, "in", "", "account", alias) // Never the whole drive by mistake.
+			// A name that is taken is asked again, without losing the choices.
+			contains(t, add(400, "folder", "f", "mcp", "metadata"), "porte déjà ce nom", `name="name" value="Contrats"`, `value="metadata" selected`)
+			contains(t, add(400, "folder", "f", "name", "a/b"), "ni « \\ ».</span>")
+			contains(t, b.post("/spaces/atlas/new-drive", 400, "in", "/Contrats", "account", alias, "folder", "sub"), "déjà partagé")
+			page = add(200, "folder", "f", "name", "Drive", "mcp", "excerpts", "exclude", "/RH/**")
 			// The owner browses the drive at once, never above the mounted folder.
 			contains(t, page, "Relire et approuver", "2025", "note.txt", "Exclu du partage", "Lecture seule")
 			contains(t, b.get("/spaces/atlas/files/Drive?item=sub", 200), "bail.md", ">2025</a>")
@@ -308,9 +320,22 @@ func TestConsoleAccounts(t *testing.T) {
 			}
 
 			f.do(func() { f.revoked = true })
-			contains(t, b.get("/accounts/a", 502), "reconnecter")
-			contains(t, b.post("/accounts/a/remove", 200), "Compte retiré")
-			b.get("/accounts/a", 404)
+			contains(t, b.get(at, 502), "a expiré", "Reconnecter", "alias="+alias)
+			contains(t, b.get("/spaces/atlas/files/Drive", 200), "a expiré", "Reconnecter", "open=%2FDrive")
+			contains(t, b.post("/accounts/"+alias+"/remove", 200), "Compte retiré")
+			b.get(at, 404)
+
+			// The next account does not inherit the folders of the removed one.
+			f.do(func() { f.revoked = false })
+			u, _ = url.Parse(extractOne(t, b.get("/accounts/connect?provider="+provider, 200), `(https://login[^"]+)`))
+			contains(t, b.post("/accounts/finish", 200, "address", back+u.Query().Get("state")), "Compte connecté", alias+"-2")
+
+			// A mounted folder tells which account it misses, and comes back.
+			page = b.get("/spaces/atlas/files/Drive", 200)
+			contains(t, page, "n'est pas connecté", "<main inert")
+			page = b.get(strings.ReplaceAll(extractOne(t, page, `href="(/accounts/connect[^"]+)" autofocus`), "&amp;", "&"), 200)
+			u, _ = url.Parse(extractOne(t, page, `(https://login[^"]+)`))
+			contains(t, b.post("/accounts/finish", 200, "address", back+u.Query().Get("state")), "Compte reconnecté", "2025", "Lecture seule")
 		})
 	}
 }

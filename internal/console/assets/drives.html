@@ -1,0 +1,40 @@
+{{/* Contents of the modal that connects an account and adds one of its folders. */}}
+
+{{define "account-tabs"}}{{/* Dict: Tabs, Connect. */}}{{if .Tabs}}<nav class="accounts" aria-label="Comptes">{{range .Tabs}}<a class="chip" href="{{.URL}}" title="Alias : {{.Alias}}"{{if .Current}} aria-current="true"{{end}}>{{icon "user"}}{{.Label}}</a>{{end}}
+<a class="chip" href="{{.Connect}}">{{icon "plus"}}Autre compte</a></nav>{{end}}{{end}}
+
+{{define "scope"}}<p class="hint">{{label .}} accorde la lecture de <strong>tout le drive</strong>, jamais l'écriture. C'est GitDrive qui se limite ensuite aux dossiers ajoutés.</p>{{end}}
+
+{{define "connect"}}{{template "account-tabs" (dict "Tabs" .Tabs "Connect" .Other)}}{{template "scope" .Provider}}
+{{if .Configured}}<p><a class="button" href="{{.Connect}}" autofocus>{{icon .Provider}}{{if .Alias}}Reconnecter{{else}}Continuer avec {{label .Provider}}{{end}}</a></p>
+{{else}}<p>Voir <code>docs/CONNECTEURS.md</code> pour configurer ce fournisseur sur le serveur.</p>{{end}}{{end}}
+
+{{define "address"}}{{template "scope" .Provider}}
+<ol><li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">Autoriser l'accès en lecture</a>, dans un nouvel onglet.</li>
+<li>Le navigateur arrive sur une page inaccessible, dont l'adresse commence par <code>{{.Redirect}}</code> : c'est normal.</li>
+<li>Copier cette adresse complète et la coller ici.</li></ol>
+<form method="post" action="/accounts/finish" class="stack"><label>Adresse de la page <input name="address" required autocomplete="off"></label><button>Connecter le compte</button></form>{{end}}
+
+{{define "unreadable"}}{{template "account-tabs" .}}<p><a class="button" href="{{.Retry}}" autofocus>{{icon "refresh"}}Réessayer</a></p>{{end}}
+
+{{define "pick"}}{{template "account-tabs" .}}
+{{/* A single form, whose buttons keep the chosen visibility. It has no text field: Enter must not add the first folder. */}}
+<form class="picker" method="get" action="/spaces/{{.Space}}/new-drive"><input type="hidden" name="account" value="{{.Account.Alias}}"><input type="hidden" name="in" value="{{.In}}">
+<div class="picker-here">{{with .Here.ParentID}}<button class="quiet small" name="folder" value="{{.}}">{{icon "up"}}Dossier parent</button>{{end}}<strong>{{.Here.Name}}</strong></div>
+{{if .Full}}<p class="notice">Dossier très grand : la liste est incomplète.</p>{{end}}
+{{if .Items}}<ul class="results">{{range .Items}}{{if .Folder}}<li><button class="open" name="folder" value="{{.ID}}" title="Ouvrir">{{icon "folder"}}<span>{{.Name}}</span></button>
+<button class="quiet small" name="folder" value="{{.ID}}" formmethod="post" aria-label="Ajouter {{.Name}}">Ajouter</button></li>
+{{else}}<li class="muted"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span><span>{{.Name}}</span></li>{{end}}{{end}}</ul>{{else}}<p class="empty">Ce dossier est vide.</p>{{end}}
+<footer><label>Visible par les assistants, après votre approbation <select name="mcp">{{$m := .MCP}}{{range .MCPModes}}<option value="{{.Value}}"{{if eq .Value $m}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<div class="actions"><button class="quiet" name="folder" value="{{.Here.ID}}" formaction="/spaces/{{.Space}}/new-drive/options">Nom, exclusions, aperçu…</button>
+<button{{if not .Here.ParentID}} class="quiet"{{end}} name="folder" value="{{.Here.ID}}" formmethod="post">{{if .Here.ParentID}}Ajouter ce dossier{{else}}Ajouter tout le drive{{end}}</button></div></footer></form>{{end}}
+
+{{define "options"}}<p class="hint">{{icon "folder"}} {{.Here.Name}} · {{.Account.Identity}}</p>
+<form method="post" action="/spaces/{{.Space}}/new-drive" class="stack"><input type="hidden" name="account" value="{{.Account.Alias}}">
+<input type="hidden" name="in" value="{{.In}}"><input type="hidden" name="folder" value="{{.Here.ID}}">
+<label>Nom dans l'espace <input name="name" value="{{.Name}}" required maxlength="200" autocomplete="off" autofocus></label>
+{{template "modes" (dict "Index" .Mount.Index "MCP" .Mount.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
+{{template "exclude" .Exclude}}
+<div class="row"><button>Ajouter le dossier</button><button class="quiet" formmethod="get" formaction="/spaces/{{.Space}}/new-drive/options">Actualiser l'aperçu</button><a class="button quiet" href="{{.Back}}">Retour</a></div></form>
+{{if .Preview}}<h3>Aperçu</h3><p>{{plural .Included "fichier inclus" "fichiers inclus"}}, {{plural .Excluded "élément exclu" "éléments exclus"}}{{if not .Complete}}. <strong>Aperçu incomplet</strong> : seuls les {{len .Items}} premiers éléments sont montrés{{end}}.</p>
+<ul class="files">{{range .Items}}<li{{if .Excluded}} class="excluded"{{end}}>{{.Path}}{{if .Folder}}/{{end}}{{if .Excluded}} <small>exclu</small>{{end}}</li>{{end}}</ul>{{end}}{{end}}

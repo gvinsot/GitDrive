@@ -260,27 +260,14 @@ func patterns(s string) []string {
 
 const toApprove = "Changement enregistré. Rien ne change pour les assistants tant que vous n'avez pas approuvé."
 
-func mountFromForm(r *request) manifest.Mount {
-	v := func(k string) string { return strings.TrimSpace(r.FormValue(k)) }
-	return manifest.Mount{Path: v("path"), Provider: v("provider"), Account: v("account"), DriveID: v("drive_id"),
-		FolderID: v("folder_id"), Index: v("index"), MCP: v("mcp"), Exclude: patterns(r.FormValue("exclude"))}
-}
-
-func (c *console) addMount(r *request) (*result, error) {
+// shareFolder shares a folder of the repository with assistants.
+func (c *console) shareFolder(r *request) (*result, error) {
 	ws := r.PathValue("ws")
-	if ws == "-" { // Chosen in the form of a cloud folder.
-		ws = r.PostFormValue("space")
-	}
 	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
 		return nil, err
 	}
-	m := mountFromForm(r)
-	if m.Provider != manifest.ProviderGit {
-		// A mount must not hide existing files.
-		if err := c.Spaces.Free(r.Context(), ws, m.Path); err != nil {
-			return nil, explained(err)
-		}
-	}
+	m := manifest.Mount{Provider: manifest.ProviderGit, Path: strings.TrimSpace(r.PostFormValue("path")), Index: r.PostFormValue("index"),
+		MCP: r.PostFormValue("mcp"), Exclude: patterns(r.PostFormValue("exclude"))}
 	if err := c.Spaces.AddMount(r.Context(), ws, m); err != nil {
 		return nil, userError{err.Error()}
 	}

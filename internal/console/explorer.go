@@ -112,6 +112,7 @@ type folderData struct {
 	CanDelete         bool
 	Original          string
 	Readme            *preview
+	Drives            []driveLink // Set if a source can be mounted here.
 }
 
 // fileData is what the page of a file shows.
@@ -160,6 +161,27 @@ func (c *console) files(r *request) (*result, error) {
 			return nil, err
 		}
 	}
+	from, _ := strconv.Atoi(r.FormValue("from"))
+	return c.folder(ctx, active, sp, p, from)
+}
+
+// folderAt shows a folder that is not the one of the request.
+func (c *console) folderAt(ctx context.Context, ws, p string) (*result, error) {
+	active, err := c.Store.Policy(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := c.Spaces.Open(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	return c.folder(ctx, active, sp, p, 0)
+}
+
+// folder shows a folder of the repositories, starting from an entry.
+func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *workspace.Space, p string, from int) (*result, error) {
+	ws := sp.Name
+	root, inRoot := sp.Root(p)
 	entries, err := sp.List(ctx, p)
 	if err != nil {
 		return nil, err
@@ -168,10 +190,11 @@ func (c *console) files(r *request) (*result, error) {
 		IsRoot: inRoot && root.Path == p}
 	if inRoot {
 		data.Root = &root
+	} else if data.Drives, err = c.driveLinks(ctx, ws, p); err != nil {
+		return nil, err
 	}
 	data.CanDelete = p != "" && !data.ReadOnly && !data.IsRoot && manifest.ValidatePath(p) == nil &&
 		!slices.ContainsFunc(sp.Roots(), func(rt manifest.Root) bool { return manifest.Within(p, rt.Path) })
-	from, _ := strconv.Atoi(r.FormValue("from"))
 	from = min(max(from, 0), len(entries))
 	if len(entries) > from+pageSize {
 		data.Next = filesLink(ws, p, "from", strconv.Itoa(from+pageSize))
@@ -250,15 +273,19 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 // each request. Nothing outside of the mounted folder is reachable.
 func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, error) {
 	ctx, ws, m := r.Context(), r.PathValue("ws"), root.Mount()
+	back := target{Space: ws, In: parent(root.Path), Open: root.Path}
 	_, conn, err := c.connector(ctx, m.Account)
 	if errors.Is(err, control.ErrNotFound) {
-		return nil, userError{"Le compte « " + m.Account + " » de ce dossier n'est pas connecté : l'ajouter depuis la page des comptes, avec cet alias."}
+		return c.askAccount(r, back, m.Provider, m.Account, "Le compte du dossier « "+path.Base(root.Path)+" » n'est pas connecté.", nil)
 	}
 	if err != nil {
 		return nil, err
 	}
 	id := cmp.Or(r.FormValue("item"), m.FolderID)
 	it, err := conn.Get(ctx, id)
+	if errors.Is(err, cloud.ErrRevoked) {
+		return c.askAccount(r, back, m.Provider, m.Account, revoked, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +404,7 @@ func explained(err error) error {
 	case errors.As(err, &process):
 		return fmt.Errorf("git: exit status %d", process.ExitCode())
 	}
-	message := err.Error()
+	message := strings.TrimSuffix(err.Error(), ".")
 	first, size := utf8.DecodeRuneInString(message)
 	return userError{strings.ToUpper(string(first)) + message[size:] + "."}
 }
@@ -394,7 +421,11 @@ func refused(err error) (string, error) {
 
 // newName reads the name of a new item, and returns its path.
 func newName(r *request) (string, error) {
-	name := strings.TrimSpace(r.PostFormValue("name"))
+	return newPath(r.PostFormValue("in"), strings.TrimSpace(r.PostFormValue("name")))
+}
+
+// newPath returns the path of a new item of a folder.
+func newPath(in, name string) (string, error) {
 	switch {
 	case name == "" || name == "." || name == "..":
 		return "", userError{"Donner un nom."}
@@ -403,7 +434,7 @@ func newName(r *request) (string, error) {
 	case len(name) > 200:
 		return "", userError{"Ce nom est trop long."}
 	}
-	p := r.PostFormValue("in") + "/" + name
+	p := in + "/" + name
 	if manifest.ValidatePath(p) != nil || name == workspace.Keep {
 		return "", userError{"Ce nom est réservé ou contient des caractères interdits."}
 	}
@@ -532,65 +563,35 @@ func (c *console) deleteItem(r *request) (*result, error) {
 
 func (c *console) newFolder(r *request) (*result, error) { return c.newFolderForm(r, "") }
 
+// newFolderForm shows the form of a new folder above the one that will hold it.
 func (c *console) newFolderForm(r *request, problem string) (*result, error) {
-	ctx, ws, in := r.Context(), r.PathValue("ws"), r.FormValue("in")
-	if _, err := c.Store.Policy(ctx, ws); err != nil {
-		return nil, err
+	ws, in, kind := r.PathValue("ws"), r.FormValue("in"), r.FormValue("kind")
+	title, icon := "Nouveau sous-dépôt Git", manifest.ProviderRepository
+	if kind != manifest.ProviderRepository {
+		title, icon, kind = "Nouveau dossier", "folder", kindLocal
 	}
-	sp, err := c.Spaces.Open(ctx, ws)
+	res, err := c.over(r, target{Space: ws, In: in}, &modal{View: "folder", Title: title, Icon: icon, Data: map[string]any{
+		"Space": ws, "In": in, "Kind": kind, "Name": r.FormValue("name"), "URL": r.FormValue("url")}})
 	if err != nil {
 		return nil, err
 	}
-	accounts, err := c.Store.Accounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	type drive struct {
-		Provider   string
-		Accounts   []option
-		Configured bool
-	}
-	var drives []drive
-	for _, provider := range []string{manifest.ProviderGoogleDrive, manifest.ProviderOneDrive} {
-		_, err := c.OAuthClient(provider)
-		d := drive{Provider: provider, Configured: err == nil}
-		for _, a := range accounts {
-			if a.Provider == provider {
-				d.Accounts = append(d.Accounts, option{a.Alias, a.Alias + " · " + a.Identity})
-			}
-		}
-		drives = append(drives, d)
-	}
-	covering := ""
-	if rt, ok := sp.Root(in); ok {
-		covering = rt.Path
-	}
-	return &result{page: "new-folder", title: "Nouveau dossier", space: ws, section: "files", path: in, problem: problem, data: map[string]any{
-		"Space": ws, "In": in, "Crumbs": crumbs(ws, in), "Name": r.FormValue("name"), "Kind": cmp.Or(r.FormValue("kind"), kindLocal),
-		"URL": r.FormValue("url"), "Drives": drives, "Covering": covering, "MCPModes": mcpModes}}, nil
+	res.problem = problem
+	return res, nil
 }
 
-// createFolder creates a folder of the repository, or starts mounting a source
-// in its place.
+// createFolder creates a folder of the repository, or a separate repository.
 func (c *console) createFolder(r *request) (*result, error) {
-	ctx, ws, kind := r.Context(), r.PathValue("ws"), r.PostFormValue("kind")
+	ctx, ws := r.Context(), r.PathValue("ws")
 	if _, err := c.Store.Policy(ctx, ws); err != nil {
 		return nil, err
 	}
 	p, err := newName(r)
 	res := &result{redirect: filesLink(ws, p)}
 	if err == nil {
-		switch kind {
+		switch r.PostFormValue("kind") {
 		case kindLocal:
 			err = c.Spaces.CreateFolder(ctx, ws, p)
 			res.notice = "Dossier créé."
-		case manifest.ProviderGoogleDrive, manifest.ProviderOneDrive:
-			err = c.Spaces.Free(ctx, ws, p)
-			if alias := r.PostFormValue("account_" + kind); alias != "" {
-				res.redirect = link([]string{"accounts", alias}, "space", ws, "path", p)
-			} else {
-				res.redirect = link([]string{"accounts", "new"}, "provider", kind, "space", ws, "path", p)
-			}
 		case manifest.ProviderRepository:
 			address := strings.TrimSpace(r.PostFormValue("url"))
 			if address != "" && manifest.ValidateURL(address) != nil {
@@ -600,7 +601,7 @@ func (c *console) createFolder(r *request) (*result, error) {
 			err = c.Spaces.AddRepository(ctx, ws, manifest.Mount{Path: p, URL: address, Index: manifest.IndexFulltext, MCP: manifest.MCPOff})
 			res.notice = "Sous-dépôt créé, invisible pour les assistants."
 		default:
-			err = userError{"Choisir le type du dossier"}
+			return nil, userError{"Type de dossier inconnu."}
 		}
 	}
 	if err != nil {

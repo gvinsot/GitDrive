@@ -68,6 +68,7 @@ de sortie sont vérifiés. État au 29 décembre 2026.
 - [x] Interface d'explorateur : choix de l'espace, arborescence, création, édition et suppression de fichiers et dossiers
 - [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX, images
 - [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
+- [x] Connexion d'un compte et ajout d'un dossier de drive dans une seule fenêtre, sans quitter le dossier ouvert
 - [ ] Essai par le propriétaire avec de vrais comptes
 
 *Sortie : A01, A03, A04, A05, A08 (lecture), A10. Nécessite des identifiants OAuth et quatre comptes de test.*
@@ -137,6 +138,9 @@ de sortie sont vérifiés. État au 29 décembre 2026.
 - Un sous-dépôt démonté reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
 - L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique. Un drive monté y est lu en direct : sa
   navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
+- La fenêtre d'ajout d'un drive se ferme par sa croix, pas par Échap : la console n'a pas de script.
+- Un compte OneDrive qui ne donne pas son adresse n'est pas reconnu s'il est connecté une seconde fois par « Autre compte » : il
+  reçoit un second alias. « Reconnecter » conserve le sien.
 - L'aperçu avant montage s'arrête à 500 éléments et le signale.
 - La console ne chiffre pas ses échanges : y accéder depuis la machine, ou par un tunnel SSH ou un proxy HTTPS privé.
 - Les sessions sont en mémoire : un redémarrage déconnecte. Il n'y a qu'un propriétaire.
