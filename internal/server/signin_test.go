@@ -127,6 +127,12 @@ func TestConsoleSignInNotConfigured(t *testing.T) {
 		b.get("/login/google", 404)
 		b.login(e) // The key remains usable.
 	}
+	page := openPublic(e, "s").get("/", 200)
+	contains(t, page, "GITDRIVE_OWNER_EMAILS")
+	lacks(t, page, "CLIENT_ID", "CLIENT_SECRET")
+	page = openPublic(e, "", "moi@example.org").get("/", 200)
+	contains(t, page, "GITDRIVE_GOOGLE_CLIENT_SECRET", "GITDRIVE_MICROSOFT_CLIENT_SECRET")
+	lacks(t, page, "CLIENT_ID", "OWNER_EMAILS", "moi@example.org")
 	// Not offered at the private address, which providers cannot redirect to.
 	lacks(t, openConsole(e).get("/", 200), "Google")
 }

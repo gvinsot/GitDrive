@@ -23,7 +23,10 @@
 {{if or .Google .Microsoft}}<p>Se connecter avec un compte autorisé pour configurer GitDrive.</p>
 <div class="row">{{if .Google}}<a class="button" href="/login/google">Continuer avec Google</a>{{end}}
 {{if .Microsoft}}<a class="button" href="/login/microsoft">Continuer avec Microsoft (Hotmail, Outlook)</a>{{end}}</div>
-{{else if .Public}}<p class="notice">La connexion avec Google ou Microsoft n'est pas encore configurée sur ce serveur : voir <code>docs/PULSARCD.md</code>.</p>{{end}}
+{{else if .Public}}<p class="notice">La connexion avec Google ou Microsoft n'est pas encore configurée sur ce serveur : voir <code>docs/PULSARCD.md</code>.</p>
+<p>Le serveur n'a pas reçu ces réglages, absents ou vides. Un seul des deux fournisseurs suffit :</p>
+<ul><li>Google :{{range .MissingGoogle}} <code>{{.}}</code>{{end}}</li>
+<li>Microsoft :{{range .MissingMicrosoft}} <code>{{.}}</code>{{end}}</li></ul>{{end}}
 {{if .Key}}
 {{if or .Google .Microsoft}}<h2>Ou avec la clé d'accès</h2>{{end}}
 <form method="post" action="/login" class="stack">

@@ -104,6 +104,13 @@ type result struct {
 // New returns the handler of the console.
 func New(cfg Config) http.Handler {
 	c := &console{Config: cfg, sessions: map[string]*session{}}
+	if c.PublicURL != nil {
+		for _, name := range []string{"google", "microsoft"} {
+			if m := c.missing(name); len(m) > 0 {
+				c.Logger.Warn("console sign-in unavailable", "provider", name, "missing", m)
+			}
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "assets/style.css")
@@ -173,8 +180,9 @@ func (c *console) loginPage(w http.ResponseWriter, r *http.Request, status int, 
 		c.internal(w, "GET /login", err)
 		return
 	}
-	c.render(w, status, "login", view{Title: "Connexion", Error: message, Data: map[string]bool{
-		"Key": err == nil, "Public": c.public(r), "Google": c.canSignIn(r, "google"), "Microsoft": c.canSignIn(r, "microsoft")}})
+	c.render(w, status, "login", view{Title: "Connexion", Error: message, Data: map[string]any{
+		"Key": err == nil, "Public": c.public(r), "Google": c.canSignIn(r, "google"), "Microsoft": c.canSignIn(r, "microsoft"),
+		"MissingGoogle": c.missing("google"), "MissingMicrosoft": c.missing("microsoft")}})
 }
 
 func (c *console) login(w http.ResponseWriter, r *http.Request) {

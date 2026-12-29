@@ -21,6 +21,9 @@ HTTPS et le pare-feu applicatif (`global@file`) : `compose.remote.yaml` et Caddy
 Les variables `_CLIENT_SECRET` deviennent des secrets Docker, que GitDrive lit dans `/run/secrets`. Un secret existant n'est
 pas mis à jour : pour le remplacer, le supprimer du cluster depuis PulsarCD, puis redéployer.
 
+Si le bouton de connexion n'apparaît pas, la page `/login` et le journal de démarrage (`console sign-in unavailable`) nomment
+les réglages que le conteneur n'a pas reçus. Corriger leur nom ou leur valeur dans `devops/.env`, puis redéployer.
+
 ## Administrer
 
 `https://TRAEFIK_HOST` ouvre la [console](CONSOLE.md), `/mcp` sert les assistants. Tant que l'étape 3 n'est pas faite, la

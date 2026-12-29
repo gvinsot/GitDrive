@@ -71,6 +71,24 @@ func (c *console) signInClient(r *http.Request, provider string) (cloud.OAuthCli
 	return app, err
 }
 
+// missing names the settings that prevent signing in with a provider. It never
+// returns their values: the login page is public.
+func (c *console) missing(name string) []string {
+	app, _ := c.OAuthClient(signInProviders[name])
+	prefix := "GITDRIVE_" + strings.ToUpper(name) + "_CLIENT_"
+	var out []string
+	if len(c.Owners) == 0 {
+		out = append(out, "GITDRIVE_OWNER_EMAILS")
+	}
+	if app.ID == "" {
+		out = append(out, prefix+"ID")
+	}
+	if app.Secret == "" {
+		out = append(out, prefix+"SECRET")
+	}
+	return out
+}
+
 func (c *console) canSignIn(r *http.Request, name string) bool {
 	_, err := c.signInClient(r, signInProviders[name])
 	return err == nil
