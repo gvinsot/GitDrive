@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -80,5 +81,62 @@ func TestExclusions(t *testing.T) {
 	}
 	if Within("/A", "/AB") || !Within("/A", "/A/B") || strings.Contains(m.Hash(), " ") {
 		t.Error("Within")
+	}
+}
+
+func TestWriteIsExplicitAndCoherent(t *testing.T) {
+	const head = "version: 1\nworkspace: a\nmounts:\n  - {path: /A, "
+	for mount, ok := range map[string]bool{
+		"provider: git, index: fulltext, mcp: excerpts, write: true}":                                       true,
+		"provider: git, mcp: metadata, write: true}":                                                        true,
+		"provider: git, mcp: metadata}":                                                                     true,
+		"provider: git, mcp: aggregates, write: true}":                                                      false,
+		"provider: git, mcp: \"off\", write: true}":                                                         false,
+		"provider: git, mcp: metadata, write: peut-etre}":                                                   false,
+		"provider: git_repository, repository: abcdefgh, mcp: metadata, write: true}":                       true,
+		"provider: git_repository, repository: abcdefgh, url: \"https://h/p\", mcp: metadata, write: true}": false,
+	} {
+		m, err := Parse([]byte(head + mount))
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", mount, err)
+		}
+		if err == nil && m.Roots()[0].Writable() != strings.Contains(mount, "write") {
+			t.Errorf("%s: writable %v", mount, m.Roots()[0].Writable())
+		}
+	}
+	m, err := Parse([]byte("version: 1\nworkspace: a\noutputs:\n  - {path: /R, formats: [md], mcp: metadata}"))
+	if err != nil || m.Roots()[0].Writable() {
+		t.Errorf("an output is writable without approval: %v", err)
+	}
+}
+
+func TestShareCoversTheWholeSpace(t *testing.T) {
+	m, err := Parse([]byte(`version: 1
+workspace: a
+share: {mcp: excerpts, write: true}
+mounts:
+  - {path: /Drive, provider: google_drive, account: a, folder_id: f}
+  - {path: /Lu, provider: git, write: false}
+  - {path: /Copie, provider: git_repository, repository: abcdefgh, url: "https://h/p"}
+  - {path: /Prive, provider: git, mcp: "off"}
+outputs:
+  - {path: /Rapports, formats: [md]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{
+		"/Drive/a": "/Drive excerpts true", "/Lu/a": "/Lu excerpts false", "/Copie": "/Copie excerpts false", "/Prive/a": "/Prive off false",
+		"/Rapports/a.md": "/Rapports excerpts false", "/a": "/ excerpts true", "/Drives/a": "/ excerpts true", "": "/ excerpts true",
+	} {
+		r, ok := Find(m.Roots(), p)
+		if got := fmt.Sprint(r.Path, " ", r.MCP, " ", r.Writable()); !ok || got != want || r.Index != IndexFulltext && r.MCP != MCPOff {
+			t.Errorf("%q: %s, want %s", p, got, want)
+		}
+	}
+	for _, share := range []string{"{mcp: aggregates}", "{mcp: \"off\"}", "{write: true}", "{mcp: excerpts, index: metadata}", "{mcp: excerpts, writ: true}"} {
+		if _, err := Parse([]byte("version: 1\nworkspace: a\nshare: " + share)); err == nil {
+			t.Errorf("%s accepted", share)
+		}
 	}
 }

@@ -40,7 +40,8 @@ func (m *Manager) Repo(name string) (gitrepo.Repo, error) {
 	return gitrepo.Repo{Dir: filepath.Join(m.dir, name)}, nil
 }
 
-// Init creates a workspace that exposes nothing, and approves its manifest.
+// Init creates a workspace open as a whole to its future connections, and
+// approves its manifest. Nobody has access to it before a connection is made.
 func (m *Manager) Init(ctx context.Context, name string) error {
 	repo, err := m.Repo(name)
 	if err != nil {
@@ -48,17 +49,13 @@ func (m *Manager) Init(ctx context.Context, name string) error {
 	}
 	raw := fmt.Sprintf(`version: 1
 workspace: %s
-mounts:
-  - path: /Documents
-    provider: git
-    index: fulltext
-    mcp: "off" # off, metadata ou excerpts
-outputs:
-  - path: /Rapports
-    formats: [md, csv, json]
-    approval: required
-    index: fulltext
-    mcp: "off"
+# Droits des connexions MCP sur tout l'espace. Un montage peut fixer les siens.
+share:
+  index: fulltext
+  mcp: excerpts # excerpts : noms et textes, metadata : noms seulement
+  write: true # pour les connexions qui ont la portée content.write
+mounts: []
+outputs: []
 `, name)
 	if _, err := gitrepo.Init(ctx, repo.Dir, map[string]string{
 		manifest.FileName:     raw,
@@ -112,6 +109,9 @@ func (m *Manager) Approve(ctx context.Context, name, hash string) (*manifest.Man
 // AddMount commits a manifest with one more mount. It is not approved.
 func (m *Manager) AddMount(ctx context.Context, name string, mt manifest.Mount) error {
 	return m.edit(ctx, name, "Monte "+mt.Path, func(doc *yaml.Node) error {
+		if mt.Write != nil && !*mt.Write && field(doc, "share") == nil {
+			mt.Write = nil // This is the default.
+		}
 		var item yaml.Node
 		if err := item.Encode(struct {
 			Path     string   `yaml:"path"`
@@ -121,10 +121,11 @@ func (m *Manager) AddMount(ctx context.Context, name string, mt manifest.Mount) 
 			FolderID string   `yaml:"folder_id,omitempty"`
 			Repo     string   `yaml:"repository,omitempty"`
 			URL      string   `yaml:"url,omitempty"`
-			Index    string   `yaml:"index"`
-			MCP      string   `yaml:"mcp"`
+			Index    string   `yaml:"index,omitempty"`
+			MCP      string   `yaml:"mcp,omitempty"`
+			Write    *bool    `yaml:"write,omitempty"`
 			Exclude  []string `yaml:"exclude,omitempty"`
-		}{mt.Path, mt.Provider, mt.Account, mt.DriveID, mt.FolderID, mt.Repository, mt.URL, mt.Index, mt.MCP, mt.Exclude}); err != nil {
+		}{mt.Path, mt.Provider, mt.Account, mt.DriveID, mt.FolderID, mt.Repository, mt.URL, mt.Index, mt.MCP, mt.Write, mt.Exclude}); err != nil {
 			return err
 		}
 		list := field(doc, "mounts")
@@ -143,8 +144,8 @@ func (m *Manager) AddMount(ctx context.Context, name string, mt manifest.Mount) 
 }
 
 // UpdateRoot commits other modes for a mount or an output, and other
-// exclusions for a mount. The new manifest is not approved.
-func (m *Manager) UpdateRoot(ctx context.Context, name, path, index, mcp string, exclude []string) error {
+// exclusions and right to write for a mount. The new manifest is not approved.
+func (m *Manager) UpdateRoot(ctx context.Context, name, path, index, mcp string, write bool, exclude []string) error {
 	return m.edit(ctx, name, "Modifie "+path, func(doc *yaml.Node) error {
 		key, list, i := find(doc, path)
 		if list == nil {
@@ -152,9 +153,9 @@ func (m *Manager) UpdateRoot(ctx context.Context, name, path, index, mcp string,
 		}
 		values := map[string]any{"index": index, "mcp": mcp}
 		if key == "mounts" {
-			values["exclude"] = exclude
+			values["exclude"], values["write"] = exclude, write
 		}
-		for _, k := range []string{"index", "mcp", "exclude"} {
+		for _, k := range []string{"index", "mcp", "write", "exclude"} {
 			v, ok := values[k]
 			if !ok {
 				continue
@@ -163,11 +164,44 @@ func (m *Manager) UpdateRoot(ctx context.Context, name, path, index, mcp string,
 			if err := n.Encode(v); err != nil {
 				return err
 			}
-			if k == "exclude" && len(exclude) == 0 {
+			if k == "exclude" && len(exclude) == 0 || k == "write" && !write && field(doc, "share") == nil {
 				removeField(list.Content[i], k)
 				continue
 			}
 			setField(list.Content[i], k, &n)
+		}
+		return nil
+	})
+}
+
+// ShareSpace commits the opening of the whole workspace to its connections:
+// mounts and outputs lose their own rights, not their exclusions. A nil share
+// ends it. The new manifest is not approved.
+func (m *Manager) ShareSpace(ctx context.Context, name string, share *manifest.Share) error {
+	message := "Partage tout l'espace"
+	if share == nil {
+		message = "Arrête le partage de tout l'espace"
+	}
+	return m.edit(ctx, name, message, func(doc *yaml.Node) error {
+		if share == nil {
+			removeField(doc, "share")
+			return nil
+		}
+		var n yaml.Node
+		if err := n.Encode(share); err != nil {
+			return err
+		}
+		setField(doc, "share", &n)
+		for _, key := range []string{"mounts", "outputs"} {
+			list := field(doc, key)
+			if list == nil {
+				continue
+			}
+			for _, item := range list.Content {
+				for _, k := range []string{"index", "mcp", "write"} {
+					removeField(item, k)
+				}
+			}
 		}
 		return nil
 	})

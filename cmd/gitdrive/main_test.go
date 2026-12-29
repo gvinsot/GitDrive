@@ -38,7 +38,7 @@ func TestAdministration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, bytes.Replace(raw, []byte(`"off"`), []byte("excerpts"), 1), 0o600); err != nil {
+	if err := os.WriteFile(file, bytes.Replace(raw, []byte("mcp: excerpts"), []byte("mcp: metadata"), 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := (gitrepo.Repo{Dir: filepath.Dir(file)}).CommitAll(t.Context(), "expose"); err != nil {

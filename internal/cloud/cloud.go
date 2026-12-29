@@ -1,9 +1,13 @@
-// Package cloud reads Google Drive and OneDrive through one interface. It only
-// ever issues read requests.
+// Package cloud gives access to Google Drive and OneDrive through one
+// interface. A Connector only issues read requests: changes go through a
+// Volume, confined to a mounted folder.
 package cloud
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +32,7 @@ var (
 	ErrCursorInvalid = errors.New("cloud: change cursor is no longer valid")
 	ErrTooLarge      = errors.New("cloud: content exceeds the size limit")
 	ErrForbidden     = errors.New("cloud: content cannot be downloaded")
+	ErrToken         = errors.New("cloud: token refresh failed")
 )
 
 // RateLimitError asks to wait before the next request.
@@ -50,6 +55,13 @@ type Item struct {
 	// content cannot be read).
 	Extension, Format string
 	MIME              string
+	// ETag is only needed to change the item just read, hence never stored.
+	ETag string `json:"-"`
+}
+
+func shortHash(s string, n int) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])[:n]
 }
 
 // Connector reads one drive.
@@ -74,7 +86,7 @@ func Open(provider string, tokens oauth2.TokenSource, driveID string) (Connector
 	c := &client{http: &http.Client{Timeout: 3 * time.Minute, CheckRedirect: dropToken}, tokens: tokens}
 	switch provider {
 	case manifest.ProviderGoogleDrive:
-		c.base = GoogleAPI
+		c.base, c.upload = GoogleAPI, GoogleUpload
 		return &google{c}, nil
 	case manifest.ProviderOneDrive:
 		c.base = GraphAPI
@@ -85,8 +97,9 @@ func Open(provider string, tokens oauth2.TokenSource, driveID string) (Connector
 
 // API addresses. Variables only so that tests can replace them.
 var (
-	GoogleAPI = "https://www.googleapis.com/drive/v3"
-	GraphAPI  = "https://graph.microsoft.com/v1.0"
+	GoogleAPI    = "https://www.googleapis.com/drive/v3"
+	GoogleUpload = "https://www.googleapis.com/upload/drive/v3"
+	GraphAPI     = "https://graph.microsoft.com/v1.0"
 	// RetryUnit is the base of the exponential backoff.
 	RetryUnit = time.Second
 )
@@ -101,6 +114,7 @@ type client struct {
 	http   *http.Client
 	tokens oauth2.TokenSource
 	base   string
+	upload string // Where Google receives contents.
 }
 
 // dropToken keeps the token from following a redirect to another server.
@@ -139,7 +153,7 @@ func (c *client) get(ctx context.Context, target string) (*http.Response, error)
 		return nil, errors.New("cloud: refusing to send a token to another host")
 	}
 	for attempt := 1; ; attempt++ {
-		res, err := c.once(ctx, target)
+		res, err := c.once(ctx, http.MethodGet, target, nil, nil)
 		if err == nil || ctx.Err() != nil || errors.Is(err, ErrRevoked) {
 			return res, err
 		}
@@ -171,14 +185,17 @@ func (c *client) get(ctx context.Context, target string) (*http.Response, error)
 	}
 }
 
-func (c *client) once(ctx context.Context, target string) (*http.Response, error) {
+func (c *client) once(ctx context.Context, method, target string, header http.Header, body []byte) (*http.Response, error) {
 	tok, err := c.tokens.Token()
 	if err != nil {
 		return nil, tokenError(err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	res, err := c.http.Do(req)
@@ -189,7 +206,7 @@ func (c *client) once(ctx context.Context, target string) (*http.Response, error
 		}
 		return nil, fmt.Errorf("cloud: request failed: %w", err)
 	}
-	if res.StatusCode == http.StatusOK {
+	if res.StatusCode == http.StatusOK || method != http.MethodGet && res.StatusCode/100 == 2 {
 		return res, nil
 	}
 	defer res.Body.Close()
@@ -197,16 +214,16 @@ func (c *client) once(ctx context.Context, target string) (*http.Response, error
 	if s, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && s > 0 {
 		e.after = time.Duration(s) * time.Second
 	}
-	var body struct {
+	var failure struct {
 		Error struct {
 			Code   any
 			Errors []struct{ Reason string }
 		}
 	}
-	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&body) == nil {
-		if len(body.Error.Errors) > 0 {
-			e.reason = body.Error.Errors[0].Reason
-		} else if s, ok := body.Error.Code.(string); ok {
+	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&failure) == nil {
+		if len(failure.Error.Errors) > 0 {
+			e.reason = failure.Error.Errors[0].Reason
+		} else if s, ok := failure.Error.Code.(string); ok {
 			e.reason = s
 		}
 	}
@@ -220,9 +237,9 @@ func tokenError(err error) error {
 		if r.ErrorCode == "invalid_grant" {
 			return ErrRevoked
 		}
-		return fmt.Errorf("cloud: token refresh refused: %s", r.ErrorCode)
+		return fmt.Errorf("%w: %s", ErrToken, r.ErrorCode)
 	}
-	return fmt.Errorf("cloud: token refresh failed: %w", err)
+	return fmt.Errorf("%w: %w", ErrToken, err)
 }
 
 func (c *client) json(ctx context.Context, target string, out any) error {

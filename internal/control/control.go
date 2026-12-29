@@ -27,10 +27,14 @@ const (
 	ScopeCatalog = "catalog.read"
 	ScopeContent = "content.read"
 	ScopeJobs    = "jobs.run"
+	ScopeWrite   = "content.write"
 )
 
 // Scopes lists the scopes that can be granted by this version.
-var Scopes = []string{ScopeCatalog, ScopeContent, ScopeJobs}
+var Scopes = []string{ScopeCatalog, ScopeContent, ScopeJobs, ScopeWrite}
+
+// DefaultScopes are granted unless the owner chooses: none changes a file.
+var DefaultScopes = []string{ScopeCatalog, ScopeContent, ScopeJobs}
 
 // ErrNotFound is returned for unknown, expired or revoked objects.
 var ErrNotFound = errors.New("not found")

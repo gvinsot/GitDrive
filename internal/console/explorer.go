@@ -47,7 +47,7 @@ func spaceLink(ws, section, p string, query ...string) string {
 }
 
 func filesLink(ws, p string, query ...string) string {
-	if p == "" {
+	if p == "" || p == manifest.SpacePath {
 		return link([]string{"spaces", ws}, query...)
 	}
 	return spaceLink(ws, "files", p, query...)
@@ -64,10 +64,8 @@ type sharing struct {
 func sharingOf(active *manifest.Manifest, sp *workspace.Space, p string) sharing {
 	s := sharing{Mode: manifest.MCPOff}
 	before, after := "", ""
-	for _, r := range active.Roots() {
-		if manifest.Within(r.Path, p) {
-			s.Mode, before = r.MCP, describeRoot(r)
-		}
+	if r, ok := manifest.Find(active.Roots(), p); ok {
+		s.Mode, before = r.MCP, describeRoot(r)
 	}
 	if r, ok := sp.Root(p); ok {
 		after = describeRoot(r)
@@ -103,6 +101,7 @@ type item struct {
 // folderData is what the page of a folder shows.
 type folderData struct {
 	Space, Path, Next string
+	Item              string // Folder of a drive, if any.
 	Crumbs            []crumb
 	Folders, Files    []item
 	Sharing           sharing
@@ -118,6 +117,7 @@ type folderData struct {
 // fileData is what the page of a file shows.
 type fileData struct {
 	Space, Path, Name string
+	Item              string // File of a drive, if any.
 	Crumbs            []crumb
 	Sharing           sharing
 	Size              int64
@@ -166,7 +166,8 @@ func (c *console) files(r *request) (*result, error) {
 }
 
 // folderAt shows a folder that is not the one of the request.
-func (c *console) folderAt(ctx context.Context, ws, p string) (*result, error) {
+func (c *console) folderAt(r *request, to target, p string) (*result, error) {
+	ctx, ws := r.Context(), to.Space
 	active, err := c.Store.Policy(ctx, ws)
 	if err != nil {
 		return nil, err
@@ -174,6 +175,9 @@ func (c *console) folderAt(ctx context.Context, ws, p string) (*result, error) {
 	sp, err := c.Spaces.Open(ctx, ws)
 	if err != nil {
 		return nil, err
+	}
+	if root, ok := sp.Root(p); ok && root.Remote() && to.Item != "" {
+		return c.drive(r, root, sharingOf(active, sp, p)) // It reads the same item.
 	}
 	return c.folder(ctx, active, sp, p, 0)
 }
@@ -190,8 +194,11 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 		IsRoot: inRoot && root.Path == p}
 	if inRoot {
 		data.Root = &root
-	} else if data.Drives, err = c.driveLinks(ctx, ws, p); err != nil {
-		return nil, err
+	}
+	if !inRoot || root.Space {
+		if data.Drives, err = c.driveLinks(ctx, ws, p); err != nil {
+			return nil, err
+		}
 	}
 	data.CanDelete = p != "" && !data.ReadOnly && !data.IsRoot && manifest.ValidatePath(p) == nil &&
 		!slices.ContainsFunc(sp.Roots(), func(rt manifest.Root) bool { return manifest.Within(p, rt.Path) })
@@ -274,34 +281,28 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, error) {
 	ctx, ws, m := r.Context(), r.PathValue("ws"), root.Mount()
 	back := target{Space: ws, In: parent(root.Path), Open: root.Path}
-	_, conn, err := c.connector(ctx, m.Account)
+	acc, conn, err := c.connector(ctx, m.Account)
 	if errors.Is(err, control.ErrNotFound) {
 		return c.askAccount(r, back, m.Provider, m.Account, "Le compte du dossier « "+path.Base(root.Path)+" » n'est pas connecté.", nil)
 	}
 	if err != nil {
 		return nil, err
 	}
-	id := cmp.Or(r.FormValue("item"), m.FolderID)
-	it, err := conn.Get(ctx, id)
+	// Nothing proves that an item is inside the mounted folder, except its parents.
+	it, trail, err := cloud.Trail(ctx, conn, m.FolderID, cmp.Or(r.FormValue("item"), m.FolderID))
 	if errors.Is(err, cloud.ErrRevoked) {
 		return c.askAccount(r, back, m.Provider, m.Account, revoked, nil)
+	}
+	if errors.Is(err, cloud.ErrNotFound) && r.FormValue("item") != "" {
+		return nil, workspace.ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	// The parents are followed up to the mounted folder, which proves that the
-	// item is inside.
-	trail := []cloud.Item{}
-	for at := it; at.ID != m.FolderID; {
-		trail = append(trail, at)
-		if at.ParentID == "" || at.Removed || len(trail) > maxDepth {
-			return nil, workspace.ErrNotFound
-		}
-		if at, err = conn.Get(ctx, at.ParentID); err != nil {
-			return nil, err
-		}
+	if len(trail) > 0 {
+		it = trail[len(trail)-1]
 	}
-	slices.Reverse(trail)
+	writable := c.canWrite(ctx, acc.Provider, acc.Alias)
 	trailCrumbs, p := crumbs(ws, root.Path), root.Path
 	for _, t := range trail {
 		p += "/" + t.Name
@@ -314,7 +315,7 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	res := &result{title: path.Base(p), space: ws, section: "files", path: root.Path}
 	if !it.Folder {
 		data := &fileData{Space: ws, Path: root.Path, Name: it.Name, Crumbs: trailCrumbs, Sharing: s, Size: it.Size, Modified: it.Modified,
-			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original}
+			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), CanDelete: writable}
 		res.page, res.data = "file", data
 		reason := extract.Precheck(it.Format, it.Size)
 		if it.Format == "" {
@@ -335,6 +336,14 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		case err != nil:
 			return nil, err
 		}
+		data.CanEdit = writable && cloud.Editable(it) && editable(raw)
+		if r.FormValue("edit") != "" {
+			if !data.CanEdit {
+				return nil, userError{"Ce fichier ne peut pas être modifié ici."}
+			}
+			data.Text, res.page = string(raw), "editor"
+			return res, nil
+		}
 		data.Preview, err = render(ctx, it.Format, raw, data.Source, nil)
 		return res, err
 	}
@@ -342,7 +351,7 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	if err != nil {
 		return nil, err
 	}
-	data := &folderData{Space: ws, Path: root.Path, Crumbs: trailCrumbs, Sharing: s, Root: &root, IsRoot: len(trail) == 0, ReadOnly: true, Original: original}
+	data := &folderData{Space: ws, Path: root.Path, Crumbs: trailCrumbs, Sharing: s, Root: &root, IsRoot: len(trail) == 0, ReadOnly: !writable, Item: it.ID, Original: original}
 	if full {
 		res.problem = fmt.Sprintf("Dossier très grand : seuls %d éléments sont affichés.", maxBrowse)
 	}
@@ -396,8 +405,10 @@ func (c *console) raw(w http.ResponseWriter, r *request) error {
 func explained(err error) error {
 	var file *fs.PathError
 	var process *exec.ExitError
+	var limited *cloud.RateLimitError
 	switch {
-	case err == nil, errors.Is(err, workspace.ErrNotFound), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case err == nil, errors.Is(err, workspace.ErrNotFound), errors.Is(err, control.ErrNotFound), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled),
+		errors.Is(err, cloud.ErrNotFound), errors.Is(err, cloud.ErrRevoked), errors.Is(err, cloud.ErrToken), errors.As(err, &limited):
 		return err
 	case errors.As(err, &file):
 		return fmt.Errorf("file operation: %w", file.Err)
@@ -460,7 +471,7 @@ func (c *console) newFileForm(r *request, problem string) (*result, error) {
 		return nil, err
 	}
 	return &result{page: "new-file", title: "Nouveau fichier", space: ws, section: "files", path: in, problem: problem, data: map[string]any{
-		"Space": ws, "In": in, "Crumbs": crumbs(ws, in), "Name": r.FormValue("name"), "Type": cmp.Or(r.FormValue("type"), "md"), "Types": fileTypes}}, nil
+		"Space": ws, "In": in, "Item": r.FormValue("item"), "Crumbs": crumbs(ws, in), "Name": r.FormValue("name"), "Type": cmp.Or(r.FormValue("type"), "md"), "Types": fileTypes}}, nil
 }
 
 func (c *console) createFile(r *request) (*result, error) {
@@ -487,7 +498,14 @@ func (c *console) createFile(r *request) (*result, error) {
 		case "json":
 			content = "{}\n"
 		}
-		err = c.Spaces.CreateFile(r.Context(), ws, p, []byte(content))
+		if r.PostFormValue("item") == "" {
+			err = c.Spaces.CreateFile(r.Context(), ws, p, []byte(content))
+		} else {
+			var ch cloud.Change
+			if ch, err = c.createOnDrive(r, path.Base(p), []byte(content)); err == nil {
+				return &result{redirect: filesLink(ws, r.PostFormValue("in"), "item", ch.Item.ID, "edit", "1")}, nil
+			}
+		}
 	}
 	if err != nil {
 		message, err := refused(err)
@@ -497,6 +515,78 @@ func (c *console) createFile(r *request) (*result, error) {
 		return c.newFileForm(r, message)
 	}
 	return &result{redirect: filesLink(ws, p, "edit", "1")}, nil
+}
+
+// volume opens for changes the drive mounted at a path of the committed
+// manifest.
+func (c *console) volume(ctx context.Context, ws, p string) (*cloud.Volume, error) {
+	rt, err := c.committedRoot(ctx, ws, p)
+	if err != nil {
+		return nil, err
+	}
+	if !rt.Remote() {
+		return nil, workspace.ErrNotFound
+	}
+	accounts, err := c.Accounts(ctx, false)
+	if err != nil {
+		return nil, userError{err.Error()}
+	}
+	return accounts.Volume(ctx, rt.Mount())
+}
+
+// anything: the owner also sees what is hidden from assistants.
+func anything([]string, bool) bool { return true }
+
+// createOnDrive creates a file, or a folder if content is nil, in the folder
+// of a drive given by the form.
+func (c *console) createOnDrive(r *request, name string, content []byte) (cloud.Change, error) {
+	v, err := c.volume(r.Context(), r.PathValue("ws"), r.PostFormValue("in"))
+	if err != nil {
+		return cloud.Change{}, err
+	}
+	if content == nil {
+		return v.CreateFolder(r.Context(), r.PostFormValue("item"), name, anything)
+	}
+	return v.CreateFile(r.Context(), r.PostFormValue("item"), name, content, anything)
+}
+
+// saveOnDrive replaces an edited text. If it is refused, the text is given back.
+func (c *console) saveOnDrive(r *request, s sharing) (*result, error) {
+	ctx, ws, p, id, blob := r.Context(), r.PathValue("ws"), r.PostFormValue("path"), r.PostFormValue("item"), r.PostFormValue("blob")
+	text := strings.ReplaceAll(r.PostFormValue("text"), "\r\n", "\n")
+	here := filesLink(ws, p, "item", id)
+	v, err := c.volume(ctx, ws, p)
+	if err == nil && !editable([]byte(text)) {
+		err = userError{"Ce texte est trop long ou contient des caractères interdits"}
+	}
+	if err == nil {
+		_, err = v.Replace(ctx, id, blob, func(old []byte) []byte { return keepBreaks(old, text) }, anything)
+	}
+	if err == nil {
+		return &result{redirect: here, notice: "Fichier enregistré."}, nil
+	}
+	conflict := errors.Is(err, cloud.ErrConflict)
+	message, err := refused(err)
+	if err != nil {
+		return nil, err
+	}
+	if conflict {
+		message += keptText
+	}
+	name := cmp.Or(r.PostFormValue("name"), path.Base(p))
+	return &result{page: "editor", title: name, space: ws, section: "files", path: p, problem: message,
+		data: &fileData{Space: ws, Path: p, Name: name, Item: id, Crumbs: append(crumbs(ws, p), crumb{name, here}), Sharing: s, Here: here, Text: text, Blob: blob}}, nil
+}
+
+const keptText = " Votre texte est conservé ci-dessous : le copier, annuler pour voir la version actuelle, puis reporter vos changements."
+
+// keepBreaks gives a text coming from a form, which has lost them, the line
+// breaks of the file it replaces.
+func keepBreaks(old []byte, text string) []byte {
+	if strings.Contains(string(old), "\r\n") {
+		text = strings.ReplaceAll(text, "\n", "\r\n")
+	}
+	return []byte(text)
 }
 
 // saveFile commits an edited text. If it is refused, the text is given back.
@@ -510,6 +600,9 @@ func (c *console) saveFile(r *request) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.PostFormValue("item") != "" {
+		return c.saveOnDrive(r, sharingOf(active, sp, p))
+	}
 	// Forms always send CRLF.
 	text := strings.ReplaceAll(r.PostFormValue("text"), "\r\n", "\n")
 	content := text
@@ -519,9 +612,7 @@ func (c *console) saveFile(r *request) (*result, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.Contains(string(old), "\r\n") {
-			content = strings.ReplaceAll(text, "\n", "\r\n")
-		}
+		content = string(keepBreaks(old, text))
 	} else if !errors.Is(err, workspace.ErrNotFound) {
 		return nil, err
 	}
@@ -543,7 +634,7 @@ func (c *console) saveFile(r *request) (*result, error) {
 		return nil, err
 	}
 	if conflict {
-		message += " Votre texte est conservé ci-dessous : le copier, annuler pour voir la version actuelle, puis reporter vos changements."
+		message += keptText
 	}
 	return &result{page: "editor", title: path.Base(p), space: ws, section: "files", path: p, problem: message,
 		data: &fileData{Space: ws, Path: p, Name: path.Base(p), Crumbs: crumbs(ws, p), Sharing: sharingOf(active, sp, p),
@@ -554,6 +645,17 @@ func (c *console) deleteItem(r *request) (*result, error) {
 	ws, p := r.PathValue("ws"), r.PostFormValue("path")
 	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
 		return nil, err
+	}
+	if id := r.PostFormValue("item"); id != "" {
+		v, err := c.volume(r.Context(), ws, p)
+		if err != nil {
+			return nil, explained(err)
+		}
+		ch, err := v.Trash(r.Context(), id, r.PostFormValue("blob"), anything)
+		if err != nil {
+			return nil, explained(err)
+		}
+		return &result{redirect: filesLink(ws, p, "item", ch.Item.ParentID), notice: "« " + ch.Item.Name + " » est dans la corbeille du drive."}, nil
 	}
 	if err := c.Spaces.Delete(r.Context(), ws, p); err != nil {
 		return nil, explained(err)
@@ -570,8 +672,8 @@ func (c *console) newFolderForm(r *request, problem string) (*result, error) {
 	if kind != manifest.ProviderRepository {
 		title, icon, kind = "Nouveau dossier", "folder", kindLocal
 	}
-	res, err := c.over(r, target{Space: ws, In: in}, &modal{View: "folder", Title: title, Icon: icon, Data: map[string]any{
-		"Space": ws, "In": in, "Kind": kind, "Name": r.FormValue("name"), "URL": r.FormValue("url")}})
+	res, err := c.over(r, target{Space: ws, In: in, Item: r.FormValue("item")}, &modal{View: "folder", Title: title, Icon: icon, Data: map[string]any{
+		"Space": ws, "In": in, "Item": r.FormValue("item"), "Kind": kind, "Name": r.FormValue("name"), "URL": r.FormValue("url")}})
 	if err != nil {
 		return nil, err
 	}
@@ -590,6 +692,13 @@ func (c *console) createFolder(r *request) (*result, error) {
 	if err == nil {
 		switch r.PostFormValue("kind") {
 		case kindLocal:
+			if r.PostFormValue("item") != "" {
+				var ch cloud.Change
+				if ch, err = c.createOnDrive(r, path.Base(p), nil); err == nil {
+					return &result{redirect: filesLink(ws, r.PostFormValue("in"), "item", ch.Item.ID), notice: "Dossier créé."}, nil
+				}
+				break
+			}
 			err = c.Spaces.CreateFolder(ctx, ws, p)
 			res.notice = "Dossier créé."
 		case manifest.ProviderRepository:
@@ -598,8 +707,13 @@ func (c *console) createFolder(r *request) (*result, error) {
 				err = userError{"L'adresse doit être de la forme https://hôte/chemin, sans identifiant, mot de passe ni paramètre"}
 				break
 			}
-			err = c.Spaces.AddRepository(ctx, ws, manifest.Mount{Path: p, URL: address, Index: manifest.IndexFulltext, MCP: manifest.MCPOff})
+			mt := manifest.Mount{Path: p, URL: address, Index: manifest.IndexFulltext, MCP: manifest.MCPOff}
 			res.notice = "Sous-dépôt créé, invisible pour les assistants."
+			if c.spaceShare(ctx, ws) != nil {
+				mt.Index, mt.MCP = "", ""
+				res.notice = "Sous-dépôt créé. Il suivra le partage de tout l'espace dès que vous l'aurez approuvé."
+			}
+			err = c.Spaces.AddRepository(ctx, ws, mt)
 		default:
 			return nil, userError{"Type de dossier inconnu."}
 		}

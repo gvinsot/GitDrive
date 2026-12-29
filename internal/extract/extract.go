@@ -81,6 +81,15 @@ func Precheck(format string, size int64) string {
 	return ""
 }
 
+// Textual reports whether the files of a format are texts, as far as their
+// extension tells.
+func Textual(format string) bool {
+	return !unsupported[format] && format != "pdf" && format != "docx" && format != "xlsx"
+}
+
+// IsText reports whether data is a text that GitDrive can read.
+func IsText(data []byte) bool { return utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 }
+
 // Document extracts a document of the given format, an extension without dot.
 // A non-empty reason means that no text is available. An error is only
 // returned when the context ends.
@@ -112,7 +121,7 @@ var headingRE = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$`)
 // Text splits a text document. A non-empty reason means it is not readable.
 func Text(format string, data []byte) (frags []Fragment, reason string) {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+	if !IsText(data) {
 		return nil, ReasonNotText
 	}
 	markdown := format == "md" || format == "markdown"

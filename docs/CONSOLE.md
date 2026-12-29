@@ -47,15 +47,29 @@ création, modification ou suppression y est un commit, donc rien n'est perdu.
 | Contenu | Effet |
 |---|---|
 | Dossier | Dossier vide du dépôt de l'espace |
-| Google Drive, OneDrive | Ajoute un dossier du drive, en lecture seule. Voir [Ajouter un dossier d'un drive](#ajouter-un-dossier-dun-drive) |
+| Google Drive, OneDrive | Ajoute un dossier du drive, modifiable si le compte est [connecté en écriture](CONNECTEURS.md#autoriser-lécriture). Voir [Ajouter un dossier d'un drive](#ajouter-un-dossier-dun-drive) |
 | Sous-dépôt Git, sans adresse | Nouveau dépôt modifiable, avec son propre historique |
 | Sous-dépôt Git, avec une adresse | Copie en lecture seule de la branche par défaut d'un dépôt **public** en `https://`, actualisée toutes les deux minutes ou par « Actualiser » |
 
 Un montage ne peut pas se trouver dans un dossier déjà partagé ou monté. Un fichier `README.md` s'affiche sous le contenu de son
 dossier. La recherche porte sur les noms des dépôts Git, et sur les textes partagés avec les assistants.
 
+Dans un drive connecté en écriture, l'explorateur crée des fichiers et des dossiers, modifie les textes, et met les fichiers à la
+corbeille du drive. Il ne supprime pas les dossiers. La case « Les assistants peuvent créer, modifier et supprimer des fichiers » d'un
+partage ne concerne que les assistants, pas la console.
+
 Chaque dossier indique ce qu'en voient les assistants (« Invisible », « Noms visibles », « Textes lisibles »). Cliquer sur cette
 étiquette pour modifier le partage ou démonter le dossier.
+
+## Ouvrir tout l'espace
+
+Une connexion est faite pour un espace entier. Un nouvel espace lui est ouvert d'office : fichiers, sous-dépôts et drives ajoutés. Personne
+n'y accède avant la création d'une connexion, dont les droits cochés (voir, lire, lancer des lots, modifier) valent pour tout l'espace.
+
+Un espace plus ancien reste partagé dossier par dossier jusqu'à votre décision : « Partage et droits → **Ouvrir tout l'espace** », relire les
+changements, puis approuver. Les droits propres aux dossiers sont remplacés, donc un dossier « Invisible » devient visible : la relecture
+les liste tous. Les exclusions sont conservées. Pour garder un dossier privé, l'ouvrir ensuite, cliquer sur son étiquette et choisir
+« Invisible » avant d'approuver.
 
 ## Ajouter un dossier d'un drive
 
@@ -66,8 +80,12 @@ Tout se passe dans une fenêtre, au-dessus du dossier où l'ajout est fait. Les 
    puis ramène à la fenêtre. Seule une console non publiée demande de copier une adresse.
 2. **Ajouter**, sur la ligne du dossier voulu. Cliquer sur un nom ouvre le dossier pour chercher plus loin.
 
-Le dossier prend le nom qu'il a dans le drive et reste invisible pour les assistants (`off`), sauf si un autre choix est fait
-dans la fenêtre. « Nom, exclusions, aperçu… » règle le reste et liste ce qui sera inclus, sans rien enregistrer.
+Le dossier prend le nom qu'il a dans le drive et suit les droits de tout l'espace. Dans un espace partagé dossier par dossier, il reste
+invisible pour les assistants (`off`). La fenêtre permet un autre choix. « Nom, exclusions, aperçu… » règle le reste et liste ce qui
+sera inclus, sans rien enregistrer.
+
+Le compte est d'abord connecté en lecture seule. « Autoriser l'écriture », dans la fenêtre ou sur la page « Comptes », demande un
+nouvel accord au fournisseur, nécessaire pour modifier des fichiers depuis la console ou un assistant.
 
 « Autre compte » en connecte un de plus. L'alias qui le désigne dans le manifeste est choisi automatiquement (`google-drive`,
 `google-drive-2`…). Si une autorisation expire, « Reconnecter » apparaît à l'ouverture du dossier et sur la page « Comptes », et
@@ -75,7 +93,8 @@ refuse un autre compte que celui d'origine.
 
 ## Partager avec les assistants
 
-1. Cliquer sur l'étiquette « Invisible » du dossier et choisir ce qui est visible. Pour un drive, ce choix peut être fait dès l'ajout.
+1. Cliquer sur l'étiquette du dossier et choisir ce qui est visible, à la place des droits de tout l'espace s'il y en a. Pour un drive, ce
+   choix peut être fait dès l'ajout.
 2. Dans « Partage et droits », relire les changements, puis **approuver**. Sans approbation, rien ne change.
 
 Chaque modification est un commit de `.gitdrive.yaml` dans le dépôt de l'espace. La console refuse d'écrire si ce

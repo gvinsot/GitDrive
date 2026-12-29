@@ -1,8 +1,8 @@
 # GitDrive
 
 Serveur [MCP](https://modelcontextprotocol.io) auto-hébergé, livré en conteneur Docker, qui fait le pont entre
-Google Drive, OneDrive et Git : les assistants lisent les dossiers que vous choisissez, et les livrables
-approuvés sont conservés dans Git.
+Google Drive, OneDrive et Git : les assistants lisent les dossiers que vous choisissez, et
+modifient ceux où vous le permettez.
 
 - [Spécifications](docs/SPECIFICATIONS.md)
 - [Connecter Google Drive et OneDrive](docs/CONNECTEURS.md)
@@ -11,7 +11,7 @@ approuvés sont conservés dans Git.
 - [Plan et avancement](docs/PLAN.md)
 
 > **État : prototype (lot 3 en cours).** Les dossiers Google Drive et OneDrive choisis et les dépôts Git locaux sont
-> servis en lecture. Les connecteurs n'ont encore été essayés que contre des serveurs simulés.
+> servis en lecture et, si vous le permettez, en écriture. Les connecteurs n'ont encore été essayés que contre des serveurs simulés.
 > L'agrégation de fichiers CSV et les brouillons ne sont pas encore développés.
 
 ## Démarrer
@@ -27,10 +27,10 @@ docker compose exec gitdrive gitdrive console key
 La dernière commande donne la clé de la [console](docs/CONSOLE.md), ouverte sur <http://127.0.0.1:8081>. Les étapes
 1 à 4 ci-dessous peuvent aussi s'y faire, dans un explorateur de fichiers.
 
-1. Ajouter des fichiers texte dans `data/repos/atlas/Documents/`.
-2. Dans `data/repos/atlas/.gitdrive.yaml`, choisir ce qui est exposé, par exemple `mcp: excerpts`.
-3. Commiter dans ce dépôt : seul le contenu commité est lu.
-4. Activer la politique, puis créer un jeton :
+1. Ajouter des fichiers texte dans `data/repos/atlas/`, puis les commiter : seul le contenu commité est lu.
+2. Un nouvel espace est ouvert **en entier** à ses connexions. Pour restreindre leurs droits, modifier `.gitdrive.yaml` et le commiter.
+3. Activer la politique si elle a changé.
+4. Créer un jeton :
 
 ```sh
 docker compose exec gitdrive gitdrive workspace approve atlas
@@ -38,6 +38,20 @@ docker compose exec gitdrive gitdrive token create -workspace atlas -name claude
 ```
 
 Pour ajouter un dossier Google Drive ou OneDrive, suivre [CONNECTEURS.md](docs/CONNECTEURS.md).
+
+### Une connexion pour tout un espace
+
+`share` ouvre l'espace entier aux connexions : les fichiers du dépôt, les sous-dépôts et les drives montés, dans une seule arborescence.
+Un montage suit ces droits, sauf s'il fixe les siens :
+
+```yaml
+share: { mcp: excerpts, write: true }     # tout l'espace
+mounts:
+  - { path: /Prive, provider: git, mcp: "off" }     # sauf ce dossier, invisible
+```
+
+Sans `share`, seuls les dossiers déclarés un par un sont visibles : c'est le cas des **espaces créés avant cette option**. Pour les
+ouvrir : « Partage et droits → Ouvrir tout l'espace » dans la console, puis relire et approuver.
 
 Un manifeste commité n'accorde aucun droit tant qu'il n'est pas approuvé. `gitdrive workspace show atlas`
 affiche l'écart. `gitdrive token revoke ID` prend effet à la requête suivante.
@@ -76,6 +90,23 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `fetch` | `content.read` | Lecture bornée avec version et repère |
 | `start_job` | `jobs.run`, plus `catalog.read` (`inventory`) ou `content.read` (`find_terms`) | Compter des fichiers, ou chercher des expressions dans chaque texte d'une sélection |
 | `get_job`, `read_result`, `cancel_job` | `jobs.run` | Suivre, lire et arrêter un lot |
+| `create_file`, `create_folder` | `content.write` | Créer un fichier texte ou un dossier |
+| `update_file` | `content.write` | Remplacer un fichier texte, si sa version est celle qui a été lue |
+| `delete_file` | `content.write` | Supprimer un fichier, récupérable dans l'historique Git ou la corbeille du drive |
+
+Les outils sont les mêmes pour Git, Google Drive et OneDrive.
+
+### Laisser un assistant écrire
+
+Une connexion est en lecture seule par défaut. Pour qu'elle modifie des fichiers, il faut réunir :
+
+1. `write: true` dans `share` ou sur un montage, dans le manifeste ou depuis « Partage » dans la console, puis l'approbation. C'est le
+   cas d'un nouvel espace ;
+2. un jeton qui a la portée `content.write` : `gitdrive token create … -scopes catalog.read,content.read,jobs.run,content.write` ;
+3. pour un drive, un compte connecté en écriture, voir [CONNECTEURS.md](docs/CONNECTEURS.md#autoriser-lécriture).
+
+Les changements d'un assistant s'appliquent aussitôt, sans relecture de votre part. Dans Git, chacun est un commit qui porte
+l'identifiant de la connexion. Les sorties (`outputs`), qui exigent une approbation, ne sont pas modifiables par ces outils.
 
 Un lot n'est visible que de la connexion qui l'a créé, et ses résultats sont effacés après sept jours. Un jeton créé avant
 l'arrivée des lots n'a pas `jobs.run` : en créer un nouveau pour les utiliser.

@@ -89,4 +89,7 @@
 <label>Contenu indexé sur ce serveur <select name="index">{{$i := .Index}}{{range .IndexModes}}<option value="{{.Value}}"{{if eq .Value $i}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
 {{end}}
 
+{{define "write"}}<label class="check"><input type="checkbox" name="write" value="1"{{if .}} checked{{end}}> Les assistants peuvent créer, modifier et supprimer des fichiers</label>
+<p class="hint">Seulement avec une connexion qui en a le droit et, sur un drive, un compte connecté en écriture. Un fichier supprimé reste dans l'historique Git ou la corbeille du drive.</p>{{end}}
+
 {{define "exclude"}}<label>Exclusions, une par ligne <textarea name="exclude" rows="3" placeholder="/RH/**&#10;**/*.zip">{{.}}</textarea></label>{{end}}

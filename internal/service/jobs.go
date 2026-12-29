@@ -171,7 +171,7 @@ func (ss *session) permits(op string, r manifest.Root) bool {
 
 func (ss *session) checkRoot(op string, r manifest.Root) error {
 	if !ss.permits(op, r) {
-		return fail(CodePolicyDenied, "%s n’est pas permis sur ce dossier avec les droits de cette connexion", op)
+		return fail(CodePolicyDenied, "%s n’est pas permis sur %s avec les droits de cette connexion ; sélectionner les autres dossiers un par un", op, r.Path)
 	}
 	return ss.available(r)
 }
@@ -186,13 +186,15 @@ func (ss *session) selected(ctx context.Context, req *StartRequest) (cond string
 		if err != nil {
 			return "", nil, nil, err
 		}
-		if err := ss.checkRoot(req.Operation.Type, r); err != nil {
-			return "", nil, nil, err
+		for _, in := range ss.covered(p, r) {
+			if err := ss.checkRoot(req.Operation.Type, in); err != nil {
+				return "", nil, nil, err
+			}
+			roots[in.Path] = true
 		}
-		roots[r.Path] = true
-		// "0" follows "/": the range holds exactly the descendants of p.
+		from, to := manifest.Below(p)
 		parts = append(parts, "(d.path > ? AND d.path < ?)")
-		args = append(args, p+"/", p+"0")
+		args = append(args, from, to)
 	}
 	for _, id := range req.Selection.DocumentIDs {
 		var root string

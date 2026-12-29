@@ -11,18 +11,27 @@
 <p class="hint">Tout nom ou texte rendu visible peut être transmis au fournisseur de l'assistant. Une révocation ne rappelle pas ce qui a déjà été transmis.</p>
 <form method="post" action="/spaces/{{$ws}}/approve"><input type="hidden" name="hash" value="{{.Hash}}"><button>{{icon "shield"}}Approuver ces droits</button></form>
 </section>{{end}}
+<section class="panel"><h2>Tout l'espace</h2>
+<p>{{if .Whole}}Chaque connexion a accès à <strong>tout l'espace</strong> : ses fichiers, ses sous-dépôts et ses drives, sauf les dossiers qui ont leurs propres droits.{{else}}Les connexions ne voient que les dossiers partagés un par un. Ouvrir tout l'espace leur donne aussi les autres, <strong>y compris ceux qui sont invisibles aujourd'hui</strong> et ceux qui seront ajoutés.{{end}}</p>
+<form method="post" action="/spaces/{{$ws}}/share-space" class="stack">
+{{if .Share}}{{template "modes" (dict "Index" .Share.Index "MCP" .Share.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}{{template "write" .Share.Write}}
+{{else}}{{template "modes" (dict "Index" "fulltext" "MCP" "excerpts" "IndexModes" .IndexModes "MCPModes" .MCPModes)}}{{template "write" true}}{{end}}
+<p class="hint">Les droits propres à un dossier sont remplacés, ses exclusions sont conservées. Les changements sont à relire et à approuver.</p>
+<div class="row"><button>{{if .Share}}Appliquer à tout l'espace{{else}}Ouvrir tout l'espace{{end}}</button></div></form>
+{{if .Share}}<form method="post" action="/spaces/{{$ws}}/share-space"><input type="hidden" name="stop" value="1"><button class="quiet">Revenir au partage dossier par dossier</button></form>{{end}}</section>
 <section class="panel"><h2>Dossiers actifs</h2>
 {{if .Roots}}<table><thead><tr><th>Dossier</th><th>Assistants</th><th>État</th><th></th></tr></thead><tbody>
 {{range .Roots}}<tr><td><a href="{{files $ws .Path}}">{{if eq .Provider "git"}}{{icon "folder"}}{{else}}{{icon .Provider}}{{end}}</a> <a href="{{files $ws .Path}}">{{.Path}}</a>{{if .Output}} <small>livrables</small>{{end}}<br><small>{{.Rights}}</small></td>
 <td><span class="chip mode-{{.MCP}}">{{mode .MCP}}</span></td>
 <td>{{if eq .MCP "off"}}non indexé{{else if .Info}}{{label .Info.Status}}{{with .Info.Reason}} : {{label .}}{{end}}{{if .Info.Documents}}<br><small>{{.Info.Documents}} documents, {{.Info.Pending}} en attente, {{.Info.Unavailable}} sans texte</small>{{end}}{{with .Info.VerifiedAt}}<br><small>accès vérifié {{.}}</small>{{end}}{{end}}</td>
-<td><a class="button quiet small" href="/spaces/{{$ws}}/root?path={{.Path}}">Modifier</a></td></tr>{{end}}
+<td>{{if not .Space}}<a class="button quiet small" href="/spaces/{{$ws}}/root?path={{.Path}}">Modifier</a>{{end}}</td></tr>{{end}}
 </tbody></table>{{else}}<p>Aucun dossier n'est partagé.</p>{{end}}
-<p class="hint">Pour partager un autre dossier, l'ouvrir dans <a href="/spaces/{{$ws}}">les fichiers</a> et choisir « Invisible ».</p></section>
+<p class="hint">Pour donner ses propres droits à un dossier, l'ouvrir dans <a href="/spaces/{{$ws}}">les fichiers</a> et cliquer sur son étiquette de partage.</p></section>
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "connections"}}{{template "top" .}}{{with .Data}}{{$ws := .Name}}
 <h1>Connexions</h1><p class="hint">Chaque assistant se connecte avec son propre jeton, révocable à tout moment.</p>
+{{if .Whole}}<p class="notice">Une connexion donne accès à tout l'espace, selon les droits cochés à sa création.</p>{{else}}<p class="notice warn">Les connexions ne voient que les dossiers partagés un par un. <a href="/spaces/{{$ws}}/sharing">Ouvrir tout l'espace</a></p>{{end}}
 <section class="panel">{{if .Connections}}<table><thead><tr><th>Nom</th><th>Droits</th><th>Expire le</th><th>État</th><th></th></tr></thead><tbody>
 {{range .Connections}}<tr><td><strong>{{.Name}}</strong><br><small class="tight">{{.ID}}</small></td><td>{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{label $s}}{{end}}</td><td class="tight">{{date .Expires}}</td><td class="tight">{{.State}}</td>
 <td>{{if eq .State "active"}}<div class="row tight"><a class="button quiet small" href="/spaces/{{$ws}}/explore?as={{.ID}}">Simuler</a>
@@ -32,26 +41,26 @@
 <form method="post" action="/spaces/{{$ws}}/connections" class="row">
 <label>Nom <input name="name" required maxlength="100" placeholder="claude"></label>
 <label>Durée, en jours <input name="days" type="number" min="1" max="366" value="90" required></label>
-<fieldset><legend>Droits</legend>{{range .Scopes}}<label class="check"><input type="checkbox" name="scope" value="{{.}}" checked> {{label .}}</label>{{end}}</fieldset>
+<fieldset><legend>Droits</legend>{{range .Scopes}}<label class="check"><input type="checkbox" name="scope" value="{{.Value}}"{{if .Label}} checked{{end}}> {{label .Value}}</label>{{end}}</fieldset>
 <button>Créer</button></form></section>
 {{end}}{{template "bottom" .}}{{end}}
 
 
 {{define "share-folder"}}{{template "top" .}}{{with .Data}}<section class="panel narrow"><h1>Partager {{.Path}}</h1>
-<p class="hint">Le dossier et tout ce qu'il contiendra sont partagés avec les assistants, après votre approbation.</p>
+<p class="hint">{{if .Whole}}Droits propres à ce dossier, à la place de ceux de tout l'espace. {{end}}Le dossier et tout ce qu'il contiendra sont partagés avec les assistants, après votre approbation.</p>
 <form method="post" action="/spaces/{{.Space}}/mounts" class="stack"><input type="hidden" name="provider" value="git"><input type="hidden" name="path" value="{{.Path}}">
-{{template "modes" (dict "Index" "fulltext" "MCP" "excerpts" "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
-{{template "exclude" ""}}<div class="row"><button>Enregistrer</button><a class="button quiet" href="{{files .Space .Path}}">Annuler</a></div></form></section>{{end}}{{template "bottom" .}}{{end}}
+{{template "modes" (dict "Index" .Index "MCP" .MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
+{{template "write" .Write}}{{template "exclude" ""}}<div class="row"><button>Enregistrer</button><a class="button quiet" href="{{files .Space .Path}}">Annuler</a></div></form></section>{{end}}{{template "bottom" .}}{{end}}
 
 {{define "root"}}{{template "top" .}}
 {{with .Data}}<section class="panel narrow"><h1>Partage de {{.Root.Path}}</h1><p class="hint">{{label .Root.Provider}} · <a href="{{files .Space .Root.Path}}">ouvrir le dossier</a></p>
 <form method="post" action="/spaces/{{.Space}}/root" class="stack"><input type="hidden" name="path" value="{{.Root.Path}}">
 {{template "modes" (dict "Index" .Root.Index "MCP" .Root.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
-{{if not .Root.Output}}{{template "exclude" .Exclude}}{{end}}
+{{if not .Root.Output}}{{if not .Root.Mount.URL}}{{template "write" .Root.Writable}}{{end}}{{template "exclude" .Exclude}}{{end}}
 <button>Enregistrer</button></form></section>
-<section class="panel narrow"><h2>{{if eq .Root.Provider "git"}}Arrêter le partage{{else}}Démonter{{end}}</h2>
-<p>{{if eq .Root.Provider "git"}}Le dossier reste dans l'espace, invisible pour les assistants.{{else if eq .Root.Provider "git_repository"}}Le dossier disparaît de l'espace. Le dépôt reste sur le serveur, sous l'identifiant <code>{{.Root.Mount.Repository}}</code>, mais la console ne permet pas de le remonter.{{else}}Le dossier disparaît de l'espace. Aucun fichier du drive n'est supprimé.{{end}}</p>
-<form method="post" action="/spaces/{{.Space}}/root/remove"><input type="hidden" name="path" value="{{.Root.Path}}"><button class="danger">{{if eq .Root.Provider "git"}}Arrêter le partage{{else}}Démonter{{end}}</button></form></section>
+<section class="panel narrow"><h2>{{if eq .Root.Provider "git"}}{{if .Whole}}Retirer ses droits propres{{else}}Arrêter le partage{{end}}{{else}}Démonter{{end}}</h2>
+<p>{{if eq .Root.Provider "git"}}Le dossier reste dans l'espace, {{if .Whole}}avec les droits de tout l'espace{{else}}invisible pour les assistants{{end}}.{{else if eq .Root.Provider "git_repository"}}Le dossier disparaît de l'espace. Le dépôt reste sur le serveur, sous l'identifiant <code>{{.Root.Mount.Repository}}</code>, mais la console ne permet pas de le remonter.{{else}}Le dossier disparaît de l'espace. Aucun fichier du drive n'est supprimé.{{end}}</p>
+<form method="post" action="/spaces/{{.Space}}/root/remove"><input type="hidden" name="path" value="{{.Root.Path}}"><button class="danger">{{if eq .Root.Provider "git"}}{{if .Whole}}Retirer ses droits propres{{else}}Arrêter le partage{{end}}{{else}}Démonter{{end}}</button></form></section>
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "token"}}{{template "top" .}}

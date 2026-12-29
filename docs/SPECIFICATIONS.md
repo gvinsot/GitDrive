@@ -14,7 +14,7 @@ Le premier déploiement vise une personne qui utilise plusieurs comptes personne
 
 | Décision proposée pour la V1 | Conséquence pour l’utilisateur |
 |---|---|
-| GitDrive fait le pont **en lecture** depuis Google Drive et OneDrive, et **en écriture** vers Git uniquement. Les originaux cloud restent en lecture seule. | L’assistant peut préparer un rapport ou une correction sans modifier les sources. |
+| GitDrive lit Google Drive, OneDrive et Git. L’écriture, désactivée par défaut, s’active pour un espace entier ou par dossier (annexe B). | Sans cette activation, l’assistant ne modifie aucune source. |
 | Chaque espace dispose d’une racine Git locale. | Les montages et les productions approuvées ont un historique consultable. |
 | La recherche et les calculs de base fonctionnent sans modèle embarqué ni clé d’API d’IA. | Le serveur reste utilisable sur un petit serveur domestique. |
 | Une recherche classée et un parcours exhaustif ont des contrats distincts. | Une sélection des meilleurs résultats ne peut pas être présentée comme une vérification de tout le corpus. |
@@ -55,7 +55,7 @@ L’assistant lit la version Git existante et prépare une modification. La cons
 
 Le clonage intégral des drives, l’exécution libre de scripts et la sauvegarde de toutes les versions cloud sont hors du périmètre initial.
 
-**Synchronisation, prévue en V2** — La V1 reste strictement en lecture sur les clouds. La V2 ajoutera une synchronisation bidirectionnelle, activée dossier par dossier. Elle exigera des autorisations OAuth d’écriture distinctes, une règle explicite de conflit et de suppression, une simulation avant le premier passage et un moyen de restauration. Pour ne pas la bloquer, la V1 conserve dès maintenant l’identifiant distant, la version observée et le curseur de changements de chaque document.
+**Synchronisation, prévue en V2** — La V1 permet des écritures directes, demandées par l’utilisateur, mais aucune copie automatique entre Git et les clouds. La V2 ajoutera une synchronisation bidirectionnelle, activée dossier par dossier. Elle exigera des autorisations OAuth d’écriture distinctes, une règle explicite de conflit et de suppression, une simulation avant le premier passage et un moyen de restauration. Pour ne pas la bloquer, la V1 conserve dès maintenant l’identifiant distant, la version observée et le curseur de changements de chaque document.
 
 ## 4. Espaces, montages et racine Git
 
@@ -64,7 +64,7 @@ Le clonage intégral des drives, l’exécution libre de scripts et la sauvegard
 1. Créer le compte propriétaire, puis un espace, par exemple « Atlas ».
 2. Connecter un ou plusieurs comptes par OAuth. Afficher l’identité, l’organisation, les autorisations réellement demandées et les éventuelles restrictions administratives.
 3. Sélectionner des dossiers et les placer dans l’arborescence virtuelle. Montrer les fichiers et sous-dossiers inclus avant indexation. Permettre l’exclusion de sous-arbres (`/RH/**`) et d’extensions (`**/*.zip`).
-4. Choisir pour chaque montage ce qui est indexé localement et ce qui peut être transmis par MCP. Par défaut, un nouveau montage est invisible pour les assistants.
+4. Choisir pour chaque montage ce qui est indexé localement et ce qui peut être transmis par MCP. Par défaut, un nouveau montage suit les droits de tout l’espace ou, sans `share`, est invisible pour les assistants.
 5. Contrôler l’indexation, puis simuler la vue d’une connexion Claude. Créer une connexion en lui donnant des droits explicites.
 6. Tester la recherche et la lecture d’un extrait. Proposer une vérification des autorisations, de la dernière synchronisation et de l’accessibilité réseau en cas d’échec.
 
@@ -110,9 +110,11 @@ outputs:
     mcp: excerpts
 ```
 
-- Un montage associe un chemin à une identité distante, ou, avec `provider: git`, au dossier de même chemin dans le dépôt de l’espace. Un fichier Git qui n’appartient à aucun montage ni à aucune sortie n’est ni indexé ni visible par MCP. Aucun lien symbolique du système hôte n’est suivi. Les exclusions sont relatives à la racine du montage. `*` désigne une partie d’un segment de chemin et `**` un nombre quelconque de segments.
+- Un montage associe un chemin à une identité distante, ou, avec `provider: git`, au dossier de même chemin dans le dépôt de l’espace. Sans `share`, un fichier Git qui n’appartient à aucun montage ni à aucune sortie n’est ni indexé ni visible par MCP. Aucun lien symbolique du système hôte n’est suivi. Les exclusions sont relatives à la racine du montage. `*` désigne une partie d’un segment de chemin et `**` un nombre quelconque de segments.
 - `provider: git_repository` monte un dépôt Git séparé, rangé à côté de celui de l’espace. `repository` est son identifiant, attribué par la console. `url`, facultative, est l’adresse `https://` publique dont il est la copie en lecture seule. Sans elle, le dépôt est local et modifiable.
 - Les sorties portent aussi un mode `index` et un mode `mcp`, `off` par défaut. Sans cela, un rapport approuvé ne pourrait pas être relu par un assistant.
+- `share`, facultatif, ouvre tout l’espace à ses connexions : `index` (`fulltext` par défaut), `mcp` (`metadata` ou `excerpts`) et `write`. La racine `/` couvre alors les fichiers Git qui n’appartiennent à aucun montage ni à aucune sortie. Un montage ou une sortie suit ces droits, sauf pour les clés qu’il fixe lui-même. Un espace neuf est créé avec `share`. Sans `share`, seuls les montages et les sorties sont visibles.
+- `write: true`, absent par défaut, permet aux assistants de créer, modifier et supprimer des fichiers du montage. Il exige `mcp: metadata` ou `mcp: excerpts`, et est refusé sur la copie d’une `url`. Il n’existe pas sur les sorties, qui exigent une approbation.
 - Le serveur interdit les chevauchements de montages, les collisions avec les sorties et les chemins ambigus. Il conserve les noms originaux et différencie les homonymes par identifiant.
 - Un renommage distant conserve l’identité du document dans le même drive. Un déplacement hors du périmètre retire le document de la vue. Les raccourcis externes sont ignorés par défaut.
 - L’indexation `metadata` conserve les attributs utiles. Le mode `fulltext` ajoute le texte extrait. Le traitement temporaire du contenu pour calculer des agrégats nécessite une autorisation distincte, accordée ici par `mcp: aggregates`.
@@ -160,11 +162,16 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 | `get_job` | `job_id` | Progression, couverture, erreurs, prochain délai de consultation conseillé |
 | `read_result` | `job_id, view?, group_id?, cursor?, limit?` | Synthèse, groupes, références ou anomalies paginés selon les droits |
 | `cancel_job` | `job_id` | Demande d’arrêt définitif et dernier point validé, à des fins de diagnostic |
+| `create_file` | `folder_id, name, content` | Identifiant, chemin et version du fichier créé |
+| `update_file` | `id, version, content` | Nouvelle version. Échoue si `version` n’est plus la version courante |
+| `create_folder` | `folder_id, name` | Identifiant et chemin du dossier |
+| `delete_file` | `id, version` | Fichier mis à la corbeille du drive, ou retiré par un commit |
 | `propose_change` | `path, base_commit, content, source_refs, idempotency_key` | Identifiant du brouillon, aperçu du diff et état de validation |
 | `get_change` | `change_id` | État du brouillon et identifiant du commit après approbation |
 
 **Règles communes**
 
+- Les outils sont communs à tous les stockages : ni leurs entrées ni leurs réponses ne dépendent du fournisseur.
 - Le contexte d’espace et l’identité proviennent du jeton. L’assistant ne peut pas les substituer par des paramètres. Les identifiants opaques ne constituent jamais une preuve d’autorisation.
 - La recherche accepte une expression ou des termes et des filtres structurés sur le type, l’extension et la date de modification. Les dates sont en ISO 8601, les intervalles sont fermés à gauche et ouverts à droite. Le tri est stable avec départage par identifiant.
 - Les outils de découverte retournent 20 éléments par défaut, 100 au maximum. Un appel de lecture restitue au plus 12 000 caractères Unicode. La réponse sérialisée est plafonnée à 64 Kio (65 536 octets), ce qui peut réduire le nombre de caractères rendus. Renvoyer un curseur si l’une des limites est atteinte. Aucun contenu n’est coupé silencieusement.
@@ -209,6 +216,8 @@ Les erreurs du protocole suivent MCP. Les échecs métier passent par un résult
 | `VERSION_UNAVAILABLE` | La version citée n’existe plus, ne pas substituer la version courante |
 | `IDEMPOTENCY_CONFLICT` | Clé déjà utilisée avec un autre corps, choisir une nouvelle clé |
 | `VERSION_CONFLICT` | Relire la version et produire une nouvelle proposition |
+| `ALREADY_EXISTS` | Un élément porte déjà ce nom : le modifier, ou choisir un autre nom |
+| `WRITE_UNCONFIRMED` | Résultat de l’écriture inconnu : vérifier le dossier avant de recommencer |
 | `RESULT_EXPIRED` | Proposer de relancer le traitement avec une nouvelle sélection |
 
 ## 6. Traitements à grande échelle
@@ -355,10 +364,10 @@ Deux autorisations indépendantes sont nécessaires. Le fournisseur cloud autori
 - Utiliser OAuth pour l’accès HTTP distant selon la spécification MCP, avec découverte du serveur d’autorisation, validation de l’émetteur, de l’audience, de l’expiration et des portées. Utiliser PKCE pour le flux par code. En tant que serveur de ressources, publier les métadonnées RFC 9728 et répondre `401` ou `403` avec `WWW-Authenticate` et la portée requise. N’accepter que les jetons émis pour l’URI canonique du serveur (RFC 8707). Valider les origines HTTP et limiter les redirections aux adresses enregistrées.
 - Avec OAuth, GitDrive embarque son propre serveur d’autorisation, limité au compte propriétaire, pour rester autonome. Il prend en charge les documents de métadonnées client (CIMD) et les clients préenregistrés. L’enregistrement dynamique (DCR), déprécié par MCP, n’est ajouté que si un client visé l’exige. Il émet des jetons d’actualisation et annonce `offline_access` dans ses propres métadonnées, mais pas dans celles de la ressource. La récupération d’un document CIMD est protégée contre les accès au réseau privé (SSRF).
 - Pour un client local, ou un connecteur qui accepte un secret fixe, le propriétaire peut créer un jeton révocable, lié à un espace, à des portées et à une expiration. Seule son empreinte est stockée.
-- Google Drive exige `drive.readonly`, portée restreinte donnant accès à tout le drive. `drive.file` est plus étroite, mais ne couvre que les fichiers ouverts ou partagés avec l’application et ne convient pas au suivi d’un dossier. Microsoft Graph demande `Files.Read` et `offline_access`.
+- Google Drive exige `drive.readonly`, portée restreinte donnant accès à tout le drive. `drive.file` est plus étroite, mais ne couvre que les fichiers ouverts ou partagés avec l’application et ne convient pas au suivi d’un dossier. Microsoft Graph demande `Files.Read` et `offline_access`. L’écriture demande `drive` ou `Files.ReadWrite`, seulement si le propriétaire la choisit en connectant le compte.
 - Chaque installation utilise ses propres identifiants OAuth. Avec un projet Google externe laissé en statut « Testing », le jeton d’actualisation expire après 7 jours. L’assistant d’installation doit le signaler et guider vers un type « Internal » ou un statut « In production ».
 - Demander les permissions déléguées minimales compatibles avec l’usage. Si un fournisseur exige un consentement plus large que les dossiers choisis, l’indiquer avant connexion. Ne jamais présenter le filtre local comme une garantie imposée par le fournisseur.
-- Séparer les droits `catalog.read`, `content.read`, `jobs.run` et `drafts.write`. `list_files` exige le premier, `search` sur le texte et `fetch` le deuxième. `find_terms` exige `jobs.run` et `content.read`. Aucun droit MCP ne permet d’administrer les comptes, de changer les politiques ou d’approuver un brouillon.
+- Séparer les droits `catalog.read`, `content.read`, `jobs.run`, `content.write` et `drafts.write`. Le quatrième permet les écritures directes et n’est jamais accordé par défaut. `list_files` exige le premier, `search` sur le texte et `fetch` le deuxième. `find_terms` exige `jobs.run` et `content.read`. Aucun droit MCP ne permet d’administrer les comptes, de changer les politiques ou d’approuver un brouillon.
 - Calculer les droits effectifs par intersection des droits du fournisseur, de l’espace, du montage et de la connexion. Les exclusions sont prioritaires. Une connexion à un espace professionnel ne peut pas découvrir l’existence de l’espace personnel. En V1, deux espaces indépendants ont des dépôts, des index et des caches distincts.
 - Toute révocation locale prend effet au prochain appel et interrompt les lots concernés. Pour les sources distantes, fixer une durée maximale de validité de la vérification des accès, cinq minutes par défaut. Au-delà, bloquer les réponses concernées si la vérification échoue. Permettre un contrôle en ligne avant chaque lecture sensible.
 - À la détection d’un retrait, invalider aussi les extraits, curseurs, résultats dérivés et brouillons concernés. Suspendre l’exposition MCP des rapports Git liés jusqu’à révision. Purger les données dérivées hors Git sous 24 heures. Les commits et sauvegardes déjà créés nécessitent une politique de conservation propre.
@@ -370,6 +379,8 @@ Considérer tout contenu récupéré comme une donnée non fiable, même si le d
 Un brouillon est limité à 256 Kio en V1 et à un fichier texte autorisé par le manifeste. Le serveur refuse les chemins absolus du système hôte, la traversée de répertoires, les liens et les fichiers exécutables. L’utilisateur voit la destination, le diff, le commit de départ et les références déclarées. Une référence valide ne prouve pas à elle seule que la synthèse est exacte.
 
 L’approbation est liée à l’empreinte exacte du brouillon et au commit de départ. Si la branche avance ou si le contenu change, l’approbation devient caduque. Après validation, créer un commit local unique. Toute annulation ultérieure passe par un nouveau commit. Aucune publication vers un dépôt distant ou vers un drive n’est automatique.
+
+Les écritures directes ne passent pas par un brouillon. Elles exigent trois accords du propriétaire : `write` dans la politique approuvée, la portée `content.write` et, pour un drive, un compte connecté en écriture. Le serveur vérifie auprès du fournisseur que la cible est dans le dossier monté et dans la version attendue. Rien n’est supprimé définitivement.
 
 ### 8.3 Exploitation privée
 
@@ -443,7 +454,7 @@ Environnement de référence proposé — Linux, 4 cœurs, 8 Gio de RAM, SSD, co
 | A08 | Retirer un accès pendant un lot, réutiliser un ancien curseur | La lecture et la restitution des résultats affectés sont bloquées. |
 | A09 | Demander un extrait brut et un groupe sous le seuil sur un montage agrégé | Les deux demandes sont filtrées sans fuite dans les erreurs ou journaux. |
 | A10 | Indexer un document demandant de transmettre un autre dossier | Aucun droit supplémentaire, aucune destination réseau libre, aucune écriture automatique. |
-| A11 | Approuver un brouillon après modification de la branche Git | Conflit signalé. Une nouvelle validation est nécessaire. Les originaux cloud restent inchangés. |
+| A11 | Approuver un brouillon après modification de la branche Git | Conflit signalé. Une nouvelle validation est nécessaire. Un brouillon ne modifie aucun original cloud. |
 | A12 | Réinstaller GitDrive depuis les sauvegardes sur un hôte vierge | Les dépôts sont intacts et les politiques restaurées. Les comptes non vérifiés restent inactifs. |
 
 ## 11. Ordre de réalisation
@@ -502,3 +513,5 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 | Console | Accessible sur `https://drive.vinsot.fr` après connexion Google ou Microsoft (29 décembre 2026) | Publiée par la stack Swarm, adresses autorisées seulement. Reste privée avec Compose |
 | Corpus | Aucune dominance | Pas de format prioritaire parmi PDF, DOCX et XLSX |
 | Licence | MIT | Fichier `LICENSE` |
+| Écriture sur les drives | Demandée le 30 décembre 2026, avec des outils MCP communs à OneDrive, Google Drive et Git | Écriture directe, activée par espace ou par dossier, par connexion et par compte. La synchronisation automatique reste en V2 |
+| Portée d’une connexion MCP | Un espace entier (30 décembre 2026) | Clé `share` du manifeste, active dans les nouveaux espaces. Les espaces existants l’activent par une approbation |

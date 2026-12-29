@@ -25,11 +25,12 @@ func (c *console) accounts(r *request) (*result, error) {
 	}
 	type line struct {
 		*control.Account
-		Connect string
+		Write          bool
+		Connect, Allow string // Allow also asks for changes.
 	}
 	var lines []line
 	for _, a := range accounts {
-		lines = append(lines, line{a, connectLink(target{}, a.Provider, a.Alias)})
+		lines = append(lines, line{a, c.canWrite(r.Context(), a.Provider, a.Alias), connectLink(target{}, a.Provider, a.Alias), writeLink(target{}, a.Provider, a.Alias)})
 	}
 	return &result{page: "accounts", title: "Comptes", data: map[string]any{"Accounts": lines}}, nil
 }
@@ -52,6 +53,17 @@ func (c *console) connector(ctx context.Context, alias string) (*control.Account
 	}
 	conn, err := accounts.Open(ctx, acc.Provider, alias, "")
 	return acc, conn, err
+}
+
+// canWrite reports whether files can be changed with an account. Failures are
+// reported by what reads the drive.
+func (c *console) canWrite(ctx context.Context, provider, alias string) bool {
+	accounts, err := c.Accounts(ctx, false)
+	if err != nil {
+		return false
+	}
+	ok, err := accounts.CanWrite(ctx, provider, alias)
+	return err == nil && ok
 }
 
 // children lists a folder, sub-folders first. full is true if the limit was

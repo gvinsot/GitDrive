@@ -76,6 +76,7 @@ END;`
 type Index struct {
 	db        *sql.DB
 	workspace string
+	recorded  records
 }
 
 // State identifies the content of the index.
@@ -274,6 +275,14 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 			return false, err
 		}
 	}
+	for _, r := range roots {
+		if _, ok := manifest.Find(roots, manifest.SpacePath); ok && !r.Space && r.MCP != manifest.MCPOff {
+			// The folders leading to a mount may not exist in the repository.
+			if err := x.addFolders(ctx, tx, manifest.SpacePath, path.Dir(r.Path)); err != nil {
+				return false, err
+			}
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	local := func(p string) (manifest.Root, bool) { return rootOf(roots, p) }
 	if err := x.syncRepo(ctx, tx, repo, commit, "/", local, known, now); err != nil {
@@ -365,12 +374,9 @@ ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
 }
 
 func rootOf(roots []manifest.Root, p string) (manifest.Root, bool) {
-	for _, r := range roots {
-		if r.Provider == manifest.ProviderGit && strings.HasPrefix(p, r.Path+"/") {
-			return r, true
-		}
-	}
-	return manifest.Root{}, false
+	// A mount hides the files that the repository has at the same place.
+	r, ok := manifest.Find(roots, p)
+	return r, ok && r.Provider == manifest.ProviderGit && p != r.Path
 }
 
 func knownVersions(ctx context.Context, tx *sql.Tx) (map[string]string, error) {

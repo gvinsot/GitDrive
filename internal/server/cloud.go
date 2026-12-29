@@ -100,6 +100,15 @@ func (s *Server) openAccount(ctx context.Context, m *manifest.Mount) (cloud.Conn
 	return accounts.Open(ctx, m.Provider, m.Account, m.DriveID)
 }
 
+// volume opens a mounted folder for a change.
+func (s *Server) volume(ctx context.Context, m *manifest.Mount) (*cloud.Volume, error) {
+	accounts, err := s.Accounts(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	return accounts.Volume(ctx, m)
+}
+
 // cloudStep polls a root, then reads pending contents until the next poll is
 // due. It returns the time to wait before the next step.
 func (s *Server) cloudStep(ctx context.Context, ws string, policy *manifest.Manifest, root manifest.Root) time.Duration {

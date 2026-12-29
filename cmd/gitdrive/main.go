@@ -32,11 +32,12 @@ const usage = `Usage :
   gitdrive workspace init NOM         crée un espace et approuve son manifeste initial
   gitdrive workspace show NOM         compare le manifeste commité à la politique active
   gitdrive workspace approve NOM      active le manifeste du commit courant
-  gitdrive account add google|onedrive ALIAS   connecte un compte (interactif)
+  gitdrive account add google|onedrive ALIAS [-write]   connecte un compte (interactif), en lecture seule sans -write
   gitdrive account list
   gitdrive account folders ALIAS [ID]          liste les sous-dossiers et leurs identifiants
   gitdrive account remove ALIAS
   gitdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read,jobs.run] [-ttl 2160h]
+                                      ajouter content.write aux portées pour laisser modifier les fichiers
   gitdrive token list
   gitdrive token revoke ID
   gitdrive console key                crée ou remplace la clé d'accès à la console
@@ -111,8 +112,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch {
 	case command == "serve":
 		return a.serve(ctx)
-	case command == "account add" && len(args) == 4:
-		return a.accountAdd(ctx, args[2], args[3], os.Stdin)
+	case command == "account add" && (len(args) == 4 || len(args) == 5 && args[4] == "-write"):
+		return a.accountAdd(ctx, args[2], args[3], len(args) == 5, os.Stdin)
 	case command == "account list" && len(args) == 2:
 		return a.accountList(ctx)
 	case command == "account folders" && (len(args) == 3 || len(args) == 4):
@@ -161,7 +162,7 @@ func (a *app) serve(ctx context.Context) error {
 	if !extract.HasPDF() {
 		log.Warn("pdftotext is not installed: PDF files will have no text")
 	}
-	srv := server.New(server.Config{DBDir: a.dbDir, ReposDir: a.reposDir, AllowedOrigins: list("GITDRIVE_ALLOWED_ORIGINS"),
+	srv := server.New(server.Config{DBDir: a.dbDir, ReposDir: a.reposDir, Spaces: a.spaces, AllowedOrigins: list("GITDRIVE_ALLOWED_ORIGINS"),
 		SyncInterval: interval, CloudInterval: poll, AccessTTL: ttl, KeyFile: a.keyFile, Logger: log}, a.store)
 	defer srv.Close()
 
@@ -269,9 +270,9 @@ func (a *app) workspaceInit(ctx context.Context, name string) error {
 	if err := a.spaces.Init(ctx, name); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "Espace %s créé dans %s. Rien n'est encore visible par MCP :\n"+
-		"modifier %s, commiter, puis lancer « gitdrive workspace approve %s ».\n",
-		name, filepath.Join(a.reposDir, name), manifest.FileName, name)
+	fmt.Fprintf(a.out, "Espace %s créé dans %s. Il est ouvert en entier aux connexions créées\n"+
+		"avec « gitdrive token create -workspace %s -name CLIENT ». Pour restreindre ces droits : modifier\n%s, commiter, puis lancer « gitdrive workspace approve %s ».\n",
+		name, filepath.Join(a.reposDir, name), name, manifest.FileName, name)
 	return nil
 }
 
@@ -282,6 +283,9 @@ func (a *app) printPolicy(m *manifest.Manifest) {
 			note = fmt.Sprintf("  (compte %s, dossier %s)", r.Mount().Account, r.Mount().FolderID)
 		} else if r.Provider == manifest.ProviderRepository {
 			note = fmt.Sprintf("  (dépôt %s %s)", r.Mount().Repository, r.Mount().URL)
+		}
+		if r.Writable() {
+			note = " write=true" + note
 		}
 		fmt.Fprintf(a.out, "  %-30s %-13s index=%-9s mcp=%s%s\n", r.Path, r.Provider, r.Index, r.MCP, note)
 	}
@@ -325,7 +329,7 @@ func (a *app) tokenCreate(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("token create", flag.ContinueOnError)
 	ws := fs.String("workspace", "", "espace")
 	name := fs.String("name", "", "nom du client")
-	scopes := fs.String("scopes", strings.Join(control.Scopes, ","), "portées")
+	scopes := fs.String("scopes", strings.Join(control.DefaultScopes, ","), "portées")
 	ttl := fs.Duration("ttl", 90*24*time.Hour, "durée de validité")
 	if err := fs.Parse(args); err != nil {
 		return err

@@ -14,11 +14,11 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `ParserVersion` |
 | `internal/gitrepo` | Dépôts des espaces et sous-dépôts, par l'exécutable `git` | `Repo.Files`, `Repo.Apply`, `Repo.Mirror` |
 | `internal/control` | Base privée : politiques, connexions, comptes, clé de console | `Store` |
-| `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector`, `Accounts` |
-| `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives) |
+| `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector` (lecture), `Volume` (écriture), `Accounts` |
+| `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives), `Remote.Record` (écriture faite) |
 | `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte | `Store`, `Snapshot` |
 | `internal/workspace` | Actions du propriétaire sur un espace, arborescence et édition des fichiers | `Manager.Approve`, `Manager.AddMount`, `Manager.Open`, `Space.List` |
-| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `Start`, `StepJobs`, `Result` |
+| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `Start`, `StepJobs`, `Result`, `CreateFile`, `UpdateFile` |
 | `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
 | `internal/console` | Interface web du propriétaire, HTML rendu par le serveur | `New`, `assets/` |
 | `cmd/gitdrive` | Commandes et configuration par variables d'environnement | `run`, `serve` |
@@ -27,6 +27,10 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 
 **Approbation.** Le manifeste commité est relu par `workspace.Manager.Approve`, qui en copie le contenu dans
 `control.db`. Tout le reste lit cette copie.
+
+**Racines.** `Manifest.Roots` donne les montages, les sorties et, si `share` existe, la racine `/` (`Root.Space`), qui contient les fichiers du
+dépôt qu'aucune autre ne contient. `manifest.Find` donne la racine d'un chemin. `list_files` montre les autres racines visibles comme
+des dossiers de `/`, et une recherche ou un lot sur `/` les couvre (`session.covered`), chacune avec ses propres droits.
 
 **Indexation.** `Server.Run` appelle `Sync` à chaque `GITDRIVE_SYNC_INTERVAL` : `Index.Sync` indexe le commit courant.
 Pour les drives, des tâches de fond exécutent `cloudStep` : `Remote.Poll` suit les changements et vérifie
@@ -43,6 +47,17 @@ par les portées → `addTool`, qui journalise et met en forme les erreurs → `
 - les racines visibles, hors `off` ;
 - `INDEX_INCOMPLETE` tant que l'index n'a pas appliqué la politique active ;
 - le blocage des drives dont l'accès n'est plus vérifié depuis `GITDRIVE_ACCESS_TTL`.
+
+**Écriture par MCP.** Les mêmes outils servent tous les stockages : `service/write.go` vérifie la politique approuvée et la portée, puis
+choisit :
+
+- Git : `workspace.Manager.Edit`, qui place les fichiers selon la politique approuvée et non le manifeste commité, fait un commit,
+  puis `Server.syncOne` indexe ce commit ;
+- drive : `cloud.Volume`, qui remonte les parents chez le fournisseur jusqu'au dossier monté, compare la version, puis écrit.
+  `Remote.Record` indexe le résultat sans attendre le flux de changements. Un `Poll` commencé avant relit les éléments
+  ainsi modifiés (`catchUp`) au lieu de les effacer.
+
+Une écriture n'est répétée que si le fournisseur dit n'avoir rien fait. Sans réponse, l'erreur est `WRITE_UNCONFIRMED`.
 
 **Lots.** `start_job` valide la demande et l'enregistre. `Server.runJobs` appelle `Service.StepJobs`, qui avance chaque lot d'un pas
 court : d'abord figer la sélection, puis traiter des documents. L'état d'un document et sa contribution sont écrits dans la même
@@ -64,7 +79,7 @@ lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste commit
 
 **Édition.** Une création, une modification ou une suppression passe par `workspace.Manager` puis `Repo.Apply`, qui fait un seul
 commit, refuse une version périmée ou un fichier modifié sur le serveur, et annule tout en cas d'échec. `.gitdrive.yaml` n'est pas
-modifiable par là.
+modifiable par là. Dans un drive, la console passe par le même `cloud.Volume` que les assistants, sans les exclusions.
 
 ## Données
 
@@ -82,6 +97,7 @@ modifiable par là.
 | Besoin | Fichiers |
 |---|---|
 | Outil MCP | `internal/service/service.go`, `internal/server/server.go` (skill `add-mcp-tool`) |
+| Écriture dans un stockage | `internal/service/write.go`, `internal/cloud/write.go` (interface `writer`), `internal/workspace/files.go` |
 | Opération par lot | `internal/service/jobs.go` : `normalize`, `permits`, `examine` ; `results.go` pour les vues ; `schemaVersion` de `internal/jobs` |
 | Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
 | Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
@@ -94,5 +110,5 @@ modifiable par là.
 
 `internal/server` porte l'essentiel : `setup` crée un espace complet et un serveur HTTP, `connect` un vrai client MCP, `call`
 exécute un outil et vérifie la taille de la réponse. `bothProviders` rejoue un test sur Google et OneDrive simulés,
-`openConsole` pilote la console. `explorer_test.go` couvre les fichiers et les
+`everyStorage` rejoue les écritures sur chaque stockage, `openConsole` pilote la console. `explorer_test.go` couvre les fichiers et les
 sous-dépôts, avec un vrai serveur HTTPS local. `control`, `index` et `jobs` n'ont pas de tests propres : ils sont couverts par là.

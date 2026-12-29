@@ -44,6 +44,10 @@ type fakeCloud struct {
 	revoked, expired bool     // Consent withdrawn, change cursors lost.
 	limited          int      // Number of requests to reject with 429.
 	down             bool
+	changes          []string // Requests that changed the drive.
+	afterChanges     func()   // Runs once, before the next list of changes is received.
+	refuse           int      // Status of the next change, instead of doing it.
+	lost             bool     // The next change is done, but its answer lost.
 	reads            []string // Identifiers whose content or children were read.
 	api, cdn         *httptest.Server
 }
@@ -74,9 +78,23 @@ func newFakeCloud(t *testing.T) *fakeCloud {
 		defer f.Unlock()
 		_, _ = io.WriteString(w, f.nodes[r.URL.Path[1:]].content)
 	}))
-	f.api = httptest.NewServer(http.HandlerFunc(f.serve))
+	f.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.serve(w, r)
+		if strings.HasSuffix(r.URL.Path, "/changes") || strings.HasSuffix(r.URL.Path, "/delta") {
+			f.Lock()
+			hook := f.afterChanges
+			f.afterChanges = nil
+			f.Unlock()
+			if hook != nil {
+				hook()
+			}
+		}
+	}))
 	t.Cleanup(f.api.Close)
 	t.Cleanup(f.cdn.Close)
+	upload := cloud.GoogleUpload
+	t.Cleanup(func() { cloud.GoogleUpload = upload })
+	cloud.GoogleUpload = f.api.URL + "/upload"
 	google, graph, endpoint, unit := cloud.GoogleAPI, cloud.GraphAPI, cloud.Endpoint, cloud.RetryUnit
 	t.Cleanup(func() {
 		cloud.GoogleAPI, cloud.GraphAPI, cloud.Endpoint, cloud.RetryUnit = google, graph, endpoint, unit
@@ -140,13 +158,17 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		reply(200, args{"access_token": "access", "token_type": "Bearer", "expires_in": 1, "refresh_token": "refresh-" + strconv.Itoa(f.refresh), "id_token": f.idToken})
 		return
 	}
-	if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer access" {
+	if r.Header.Get("Authorization") != "Bearer access" {
 		reply(401, nil)
 		return
 	}
 	if f.limited > 0 {
 		f.limited--
 		reply(429, nil)
+		return
+	}
+	if r.Method != http.MethodGet {
+		f.change(w, r, reply)
 		return
 	}
 	if p, ok := strings.CutPrefix(r.URL.Path, "/google"); ok {
@@ -231,7 +253,7 @@ func (f *fakeCloud) google(w http.ResponseWriter, r *http.Request, p string, rep
 
 func (f *fakeCloud) graphItem(n *node, delta bool) args {
 	out := args{"id": n.id, "name": n.name, "parentReference": args{"id": n.parent}, "lastModifiedDateTime": day,
-		"webUrl": "https://onedrive.example/" + n.id}
+		"webUrl": "https://onedrive.example/" + n.id, "eTag": fmt.Sprintf(`"%s,%d"`, n.id, n.rev)}
 	switch {
 	case n.removed:
 		return args{"id": n.id, "deleted": args{"state": "deleted"}}
@@ -290,7 +312,9 @@ func (f *fakeCloud) graph(w http.ResponseWriter, r *http.Request, p string, repl
 }
 
 // connectAccount goes through the consent as the owner would.
-func connectAccount(t *testing.T, e *env, provider string) {
+func connectAccount(t *testing.T, e *env, provider string) { connectAccountFor(t, e, provider, false) }
+
+func connectAccountFor(t *testing.T, e *env, provider string, write bool) {
 	t.Helper()
 	key := e.srv.cfg.KeyFile
 	if err := secret.Create(key); err != nil && !os.IsExist(err) {
@@ -315,12 +339,15 @@ func connectAccount(t *testing.T, e *env, provider string) {
 		}
 		u, _ := url.Parse(regexp.MustCompile(`https://login\S+`).FindString(shown.String()))
 		q := u.Query()
+		if scope := q.Get("scope"); write != (strings.HasSuffix(scope, "auth/drive") || strings.HasPrefix(scope, "Files.ReadWrite ")) {
+			t.Errorf("write %v, scope %q", write, scope)
+		}
 		if q.Get("code_challenge_method") != "S256" {
 			t.Error("PKCE is missing")
 		}
 		fmt.Fprintf(inW, "%s?code=code&state=%s\n", q.Get("redirect_uri"), q.Get("state"))
 	}()
-	acc, err := cloud.NewAccounts(e.store, box).Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, inR, outW)
+	acc, err := cloud.NewAccounts(e.store, box).Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, write, inR, outW)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,12 +535,12 @@ func TestCloudAccessLoss(t *testing.T) {
 		if err != nil || src["/Cloud"].Error != index.SourceFailing || time.Since(src["/Cloud"].Verified) > time.Minute {
 			t.Errorf("%v %+v", err, src)
 		}
-		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, e.srv.jobStore, -time.Hour)
+		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, e.srv.jobStore, service.Storage{}, -time.Hour)
 		if code := fetch(); code != service.CodeSourceUnavailable {
 			t.Error(code)
 		}
 		expect(t, search("tacite"))
-		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, e.srv.jobStore, time.Hour)
+		e.srv.service = service.New(e.store, func(string) *index.Index { return x }, e.srv.jobStore, service.Storage{}, time.Hour)
 		// Withdrawing the consent blocks at once.
 		f.do(func() { f.down, f.revoked = false, true })
 		e.steps()

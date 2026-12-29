@@ -14,21 +14,21 @@ type onedrive struct {
 	drive string
 }
 
-const graphFields = "id,name,size,cTag,webUrl,parentReference,file,folder,package,remoteItem,deleted,root,lastModifiedDateTime"
+const graphFields = "id,name,size,cTag,eTag,webUrl,parentReference,file,folder,package,remoteItem,deleted,root,lastModifiedDateTime"
 
 type driveItem struct {
-	ID, Name, CTag, WebURL string
-	Size                   *int64
-	LastModifiedDateTime   time.Time
-	ParentReference        struct{ ID string }
-	File                   *struct{ MimeType string }
+	ID, Name, CTag, ETag, WebURL string
+	Size                         *int64
+	LastModifiedDateTime         time.Time
+	ParentReference              struct{ ID string }
+	File                         *struct{ MimeType string }
 	// Facets matter by their presence only.
 	Folder, Package, RemoteItem, Deleted, Root *struct{}
 }
 
 func (d *driveItem) item() Item {
 	it := Item{ID: d.ID, ParentID: d.ParentReference.ID, Name: d.Name, Folder: d.Folder != nil || d.Root != nil,
-		Removed: d.Deleted != nil || d.RemoteItem != nil, Size: -1, Modified: d.LastModifiedDateTime, URL: d.WebURL}
+		Removed: d.Deleted != nil || d.RemoteItem != nil, Size: -1, Modified: d.LastModifiedDateTime, URL: d.WebURL, ETag: d.ETag}
 	if it.Folder {
 		return it
 	}

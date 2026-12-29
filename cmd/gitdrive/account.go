@@ -29,7 +29,7 @@ func oauthClient(provider string) (cloud.OAuthClient, error) {
 	return c, nil
 }
 
-func (a *app) accountAdd(ctx context.Context, kind, alias string, in io.Reader) error {
+func (a *app) accountAdd(ctx context.Context, kind, alias string, write bool, in io.Reader) error {
 	provider := map[string]string{"google": manifest.ProviderGoogleDrive, "onedrive": manifest.ProviderOneDrive}[kind]
 	if provider == "" {
 		return fmt.Errorf("fournisseur inconnu %q : google ou onedrive", kind)
@@ -45,7 +45,7 @@ func (a *app) accountAdd(ctx context.Context, kind, alias string, in io.Reader) 
 	if created {
 		fmt.Fprintf(a.out, "Clé de chiffrement créée : %s. La sauvegarder à part.\n\n", a.keyFile)
 	}
-	acc, err := accounts.Connect(ctx, provider, alias, client, in, a.out)
+	acc, err := accounts.Connect(ctx, provider, alias, client, write, in, a.out)
 	if err != nil {
 		return err
 	}

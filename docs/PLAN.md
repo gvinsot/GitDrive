@@ -1,7 +1,7 @@
 # Plan de réalisation
 
 Ce plan détaille la section 11 des [spécifications](SPECIFICATIONS.md). Un lot n'est terminé que si ses critères
-de sortie sont vérifiés. État au 29 décembre 2026.
+de sortie sont vérifiés. État au 30 décembre 2026.
 
 ## Choix techniques
 
@@ -111,11 +111,28 @@ de sortie sont vérifiés. État au 29 décembre 2026.
 - [ ] Réponse `403 insufficient_scope` avec la portée requise
 - [ ] Essai depuis un espace ChatGPT éligible
 
+### Écriture directe (code terminé, vérifié contre des serveurs simulés)
+
+- [x] Outils `create_file`, `update_file`, `create_folder` et `delete_file`, communs à Git, Google Drive et OneDrive
+- [x] Autorisations OAuth d'écriture séparées, activation par dossier (`write`), portée `content.write`
+- [x] Conflit : version vérifiée avant chaque écriture. Suppression : corbeille du drive ou historique Git
+- [x] Création, édition et suppression dans les drives depuis la console
+- [x] Connexion valable pour tout un espace (`share`), droits propres possibles par dossier
+- [ ] Essai avec de vrais comptes Google et Microsoft
+
 ### V2 — Synchronisation bidirectionnelle
 
-- [ ] Règles de conflit et de suppression, à décider avec le propriétaire
-- [ ] Autorisations OAuth d'écriture séparées, activation par dossier
-- [ ] Simulation, journal, restauration, puis écriture vers Google Drive et OneDrive
+- [ ] Copie automatique entre Git et les drives : règles, simulation et journal, à décider avec le propriétaire
+
+## Limites connues de l'écriture
+
+- Fichiers texte UTF-8 de 256 Kio au plus par MCP, 1 Mio dans la console. Ni renommage, ni déplacement, ni suppression de dossier.
+- `update_file` remplace tout le fichier : il n'y a pas de modification partielle.
+- Google Drive n'a pas d'écriture conditionnelle : une modification faite par ailleurs dans l'instant qui sépare le contrôle de
+  l'écriture est recouverte. Elle reste dans l'historique des versions du fichier. `If-Match` est envoyé à OneDrive ; Microsoft
+  ne le documente que pour la suppression et les sessions d'envoi, pas pour ce mode d'écriture.
+- Les noms suivent partout les règles de OneDrive, les plus strictes.
+- Aucune relecture par le propriétaire avant l'écriture : elle viendra avec `propose_change` (lot 4).
 
 ## Limites connues du lot 3a
 
@@ -136,7 +153,7 @@ de sortie sont vérifiés. État au 29 décembre 2026.
 - Sous-dépôt copié : dépôts publics seulement, branche par défaut, première copie en 45 secondes au plus. Si le dépôt distant
   disparaît, la dernière copie reste servie jusqu'au démontage.
 - Un sous-dépôt démonté reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
-- L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique. Un drive monté y est lu en direct : sa
+- L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique, ni supprimer un dossier d'un drive. Un drive monté y est lu en direct : sa
   navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
 - La fenêtre d'ajout d'un drive se ferme par sa croix, pas par Échap : la console n'a pas de script.
 - Un compte OneDrive qui ne donne pas son adresse n'est pas reconnu s'il est connecté une seconde fois par « Autre compte » : il

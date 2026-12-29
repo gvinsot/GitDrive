@@ -37,10 +37,11 @@ type modal struct {
 type target struct {
 	Space, In string // Folder a drive is being added to.
 	Open      string // Mounted folder to come back to instead.
+	Item      string // Folder of the drive mounted at In, for other modals.
 }
 
 func targetOf(r *request) target {
-	return target{r.FormValue("space"), r.FormValue("in"), r.FormValue("open")}
+	return target{Space: r.FormValue("space"), In: r.FormValue("in"), Open: r.FormValue("open")}
 }
 
 // over draws a modal above the folder of its target, or above the accounts.
@@ -52,8 +53,8 @@ func (c *console) over(r *request, to target, m *modal) (*result, error) {
 		res, err = c.accounts(r)
 	} else {
 		in := strings.TrimSuffix("/"+strings.Trim(to.In, "/"), "/")
-		m.Close = filesLink(to.Space, in)
-		res, err = c.folderAt(r.Context(), to.Space, in)
+		m.Close = filesLink(to.Space, in, "item", to.Item)
+		res, err = c.folderAt(r, to, in)
 	}
 	if err != nil {
 		return nil, err
@@ -68,8 +69,13 @@ func isDrive(provider string) bool {
 
 // connectLink leads to the consent of a provider. It must be the address of a
 // link: the content security policy forbids forms to end up on another site.
-func connectLink(to target, provider, alias string) string {
-	return link([]string{"accounts", "connect"}, "provider", provider, "alias", alias, "space", to.Space, "in", to.In, "open", to.Open)
+func connectLink(to target, provider, alias string, query ...string) string {
+	return link([]string{"accounts", "connect"}, append([]string{"provider", provider, "alias", alias, "space", to.Space, "in", to.In, "open", to.Open}, query...)...)
+}
+
+// writeLink is a connectLink that also asks for the right to change files.
+func writeLink(to target, provider, alias string) string {
+	return connectLink(to, provider, alias, "write", "1")
 }
 
 func pickLink(to target, alias string, query ...string) string {
@@ -120,8 +126,10 @@ func (c *console) askAccount(r *request, to target, provider, alias, problem str
 		title = "Reconnecter " + label(provider)
 	}
 	_, unconfigured := c.OAuthClient(provider)
+	write := alias != "" && c.canWrite(r.Context(), provider, alias)
 	res, err := c.over(r, to, &modal{View: "connect", Title: title, Icon: provider, Data: map[string]any{
 		"Provider": provider, "Alias": alias, "Connect": connectLink(to, provider, alias), "Other": connectLink(to, provider, ""),
+		"Write": write, "Allow": writeLink(to, provider, alias),
 		"Tabs": others, "Configured": unconfigured == nil}})
 	if err != nil {
 		return nil, err
@@ -152,7 +160,9 @@ func (c *console) connectAccount(r *request) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	z, err := cloud.Authorize(provider, alias, app, callback, alias == "" && len(same) > 0)
+	// Connecting an account again must not take away what it allowed.
+	write := r.FormValue("write") != "" || alias != "" && c.canWrite(r.Context(), provider, alias)
+	z, err := cloud.Authorize(provider, alias, app, callback, alias == "" && len(same) > 0, write)
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
@@ -277,6 +287,8 @@ type picked struct {
 	tabs    []tab
 	conn    cloud.Connector
 	here    cloud.Item
+	share   *manifest.Share // Rights on the whole workspace, if any.
+	write   bool            // The account may change files.
 }
 
 // pick finds the folder of a drive a request is about. If it cannot be read, it
@@ -295,7 +307,7 @@ func (c *console) pick(r *request) (*picked, *result, error) {
 		res, err := c.askAccount(r, to, provider, "", "", nil)
 		return nil, res, err
 	}
-	p := &picked{to: to, account: acc, tabs: tabs(to, same, acc.Alias)}
+	p := &picked{to: to, account: acc, tabs: tabs(to, same, acc.Alias), share: c.spaceShare(ctx, to.Space), write: c.canWrite(ctx, acc.Provider, acc.Alias)}
 	if _, p.conn, err = c.connector(ctx, acc.Alias); err == nil {
 		p.here, err = p.conn.Get(ctx, cmp.Or(r.FormValue("folder"), "root"))
 	}
@@ -342,9 +354,14 @@ func (c *console) newDrive(r *request) (*result, error) {
 	if err != nil {
 		return c.unreadable(r, p, err)
 	}
+	m := p.rights(r)
+	allow := ""
+	if !p.write {
+		allow = writeLink(p.to, p.account.Provider, p.account.Alias)
+	}
 	return c.over(r, p.to, &modal{View: "pick", Title: addTitle(p.account.Provider), Icon: p.account.Provider, Data: map[string]any{
 		"Space": p.to.Space, "In": p.to.In, "Account": p.account, "Tabs": p.tabs, "Connect": connectLink(p.to, p.account.Provider, ""),
-		"Here": p.here, "Items": items, "Full": full, "MCP": cmp.Or(r.FormValue("mcp"), manifest.MCPOff), "MCPModes": mcpModes}})
+		"Here": p.here, "Items": items, "Full": full, "MCP": m.MCP, "MCPModes": mcpModes, "Allow": allow}})
 }
 
 // driveName proposes the name of a mounted folder.
@@ -360,12 +377,28 @@ func driveName(p *picked) string {
 	}, p.here.Name))
 }
 
-// mount reads the settings of a mount. By default, it is invisible to
-// assistants.
+// rights reads what assistants may do in a mount. By default, it has the rights
+// of the whole workspace or, without any, it is invisible.
+func (p *picked) rights(r *request) manifest.Mount {
+	share := manifest.Share{Index: manifest.IndexFulltext, MCP: manifest.MCPOff}
+	if p.share != nil {
+		share = *p.share
+	}
+	m := manifest.Mount{Index: cmp.Or(r.FormValue("index"), share.Index), MCP: cmp.Or(r.FormValue("mcp"), share.MCP)}
+	write := r.FormValue("write") != ""
+	if r.FormValue("index") == "" { // The first form does not ask for it.
+		write = share.Write && m.MCP != manifest.MCPOff
+	}
+	m.Write = &write
+	return m
+}
+
+// mount reads the settings of a mount.
 func (p *picked) mount(ctx context.Context, r *request) (m manifest.Mount, name string, err error) {
 	name = cmp.Or(strings.TrimSpace(r.FormValue("name")), driveName(p))
-	m = manifest.Mount{Path: p.to.In + "/" + name, Provider: p.account.Provider, Account: p.account.Alias, FolderID: p.here.ID,
-		Index: cmp.Or(r.FormValue("index"), manifest.IndexFulltext), MCP: cmp.Or(r.FormValue("mcp"), manifest.MCPOff), Exclude: patterns(r.FormValue("exclude"))}
+	m = p.rights(r)
+	m.Path, m.Provider, m.Account = p.to.In+"/"+name, p.account.Provider, p.account.Alias
+	m.FolderID, m.Exclude = p.here.ID, patterns(r.FormValue("exclude"))
 	if m.Provider == manifest.ProviderOneDrive {
 		_, m.DriveID, err = p.conn.Identity(ctx)
 	}
@@ -395,10 +428,10 @@ func (c *console) optionsOf(r *request, p *picked, problem string) (*result, err
 		Here                           cloud.Item
 		Mount                          manifest.Mount
 		IndexModes, MCPModes           []option
-		Preview, Complete              bool
+		Write, Preview, Complete       bool
 		Items                          []index.PreviewItem
 		Included, Excluded             int
-	}{Space: p.to.Space, In: p.to.In, Name: name, Exclude: strings.Join(m.Exclude, "\n"), Account: p.account, Here: p.here, Mount: m,
+	}{Space: p.to.Space, In: p.to.In, Name: name, Exclude: strings.Join(m.Exclude, "\n"), Account: p.account, Here: p.here, Mount: m, Write: *m.Write,
 		Back: pickLink(p.to, p.account.Alias, "folder", p.here.ID, "mcp", m.MCP), IndexModes: indexModes, MCPModes: mcpModes}
 	if problem == "" {
 		var root manifest.Root
@@ -447,6 +480,9 @@ func (c *console) mountDrive(r *request) (*result, error) {
 	if m.Path, err = newPath(p.to.In, name); err == nil {
 		err = c.Spaces.Free(r.Context(), ws, m.Path) // A mount must not hide existing files.
 	}
+	if s := p.share; s != nil && m.Index == s.Index && m.MCP == s.MCP && *m.Write == s.Write {
+		m.Index, m.MCP, m.Write = "", "", nil // It follows the whole workspace, even if its rights change.
+	}
 	if err == nil {
 		err = c.Spaces.AddMount(r.Context(), ws, m)
 	}
@@ -458,6 +494,9 @@ func (c *console) mountDrive(r *request) (*result, error) {
 		return c.optionsOf(r, p, problem)
 	}
 	notice := "« " + path.Base(m.Path) + " » est ajouté en lecture seule. "
+	if p.write {
+		notice = "« " + path.Base(m.Path) + " » est ajouté. "
+	}
 	if m.MCP == manifest.MCPOff {
 		notice += "Il est invisible pour les assistants."
 	} else {

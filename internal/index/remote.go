@@ -173,6 +173,10 @@ func (r *Remote) load(ctx context.Context) (row sourceRow, t *tree, err error) {
 		return row, nil, err
 	}
 	defer tx.Rollback()
+	return r.loadFrom(ctx, tx)
+}
+
+func (r *Remote) loadFrom(ctx context.Context, tx *sql.Tx) (row sourceRow, t *tree, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT cursor, reconciled, failing_since FROM sources WHERE root = ? AND spec = ?`,
 		r.Root.Path, spec(r.Root)).Scan(&row.cursor, &row.reconciled, &row.failingFor)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -201,6 +205,7 @@ func (r *Remote) load(ctx context.Context) (row sourceRow, t *tree, err error) {
 // Poll brings the list of files up to date and confirms the access to the
 // folder. Contents are read separately by Extract.
 func (r *Remote) Poll(ctx context.Context, c cloud.Connector) error {
+	seen := r.Index.recorded.last()
 	row, t, err := r.load(ctx)
 	if err != nil {
 		return err
@@ -244,20 +249,30 @@ func (r *Remote) Poll(ctx context.Context, c cloud.Connector) error {
 			return err
 		}
 		row.cursor = next
-		return r.store(ctx, t, row, verified, full)
+		for {
+			if seen, err = r.catchUp(ctx, c, t, seen); err != nil {
+				return err
+			}
+			if err := r.store(ctx, t, row, verified, full, seen); !errors.Is(err, errRecorded) {
+				return err
+			}
+		}
 	}
 }
 
 type knownDoc struct{ path, name, version, modified, url string }
 
 // store applies the difference between a tree and the index.
-func (r *Remote) store(ctx context.Context, t *tree, row sourceRow, verified time.Time, full bool) error {
+func (r *Remote) store(ctx context.Context, t *tree, row sourceRow, verified time.Time, full bool, seen int) error {
 	list := t.layout()
 	tx, err := r.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if len(r.Index.recorded.since(r.Root.Path, seen)) > 0 {
+		return errRecorded
+	}
 	changed, err := r.storeItems(ctx, tx, t)
 	if err != nil {
 		return err
@@ -282,7 +297,11 @@ WHERE root = ? AND reason = ?`, StatusPending, r.Root.Path, ReasonDownloadFailed
 		r.Root.Path, spec(r.Root), row.cursor, verified.Unix(), row.reconciled); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.Index.recorded.forget(r.Root.Path, seen)
+	return nil
 }
 
 func (r *Remote) storeItems(ctx context.Context, tx *sql.Tx, t *tree) (changed bool, err error) {
@@ -351,8 +370,7 @@ func (r *Remote) storeDocuments(ctx context.Context, tx *sql.Tx, list []placed) 
 			continue
 		}
 		id := r.id("doc_", p.ID)
-		// The format is part of the version: it decides how bytes are read.
-		version := shortHash(p.Version+"\x00"+p.Format, 24)
+		version := p.Revision()
 		doc := knownDoc{p.path, p.Name, version, p.Modified.UTC().Format(time.RFC3339), p.URL}
 		old, exists := known[id]
 		delete(known, id)

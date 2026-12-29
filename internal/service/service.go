@@ -49,6 +49,10 @@ const (
 	CodeLimitExceeded      = "LIMIT_EXCEEDED"
 	CodeIdempotency        = "IDEMPOTENCY_CONFLICT"
 	CodeResultExpired      = "RESULT_EXPIRED"
+	CodeVersionConflict    = "VERSION_CONFLICT"
+	CodeAlreadyExists      = "ALREADY_EXISTS"
+	CodeRateLimited        = "RATE_LIMITED"
+	CodeUnconfirmed        = "WRITE_UNCONFIRMED"
 	CodeInternal           = "INTERNAL"
 )
 
@@ -76,6 +80,7 @@ type Service struct {
 	jobs      func(workspace string) *jobs.Store
 	wake      chan struct{} // Signals a new job.
 	cursorKey []byte
+	storage   Storage
 	accessTTL time.Duration
 	now       func() time.Time
 }
@@ -83,11 +88,11 @@ type Service struct {
 // New creates a Service. indexes and jobStores return nil for a workspace not yet loaded.
 // Cloud files are only served for accessTTL after their provider last
 // confirmed the access.
-func New(c *control.Store, indexes func(string) *index.Index, jobStores func(string) *jobs.Store, accessTTL time.Duration) *Service {
+func New(c *control.Store, indexes func(string) *index.Index, jobStores func(string) *jobs.Store, storage Storage, accessTTL time.Duration) *Service {
 	// The key is per process: a restart merely expires pending cursors.
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	return &Service{control: c, indexes: indexes, jobs: jobStores, wake: make(chan struct{}, 1), cursorKey: key, accessTTL: accessTTL, now: time.Now}
+	return &Service{control: c, indexes: indexes, jobs: jobStores, wake: make(chan struct{}, 1), cursorKey: key, storage: storage, accessTTL: accessTTL, now: time.Now}
 }
 
 // Filters restricts files on their metadata.
@@ -322,14 +327,28 @@ func (ss *session) folder(ctx context.Context, id string) (string, manifest.Root
 	return p, r, nil
 }
 
+// covered lists the visible roots that a folder of r holds files of.
+func (ss *session) covered(p string, r manifest.Root) []manifest.Root {
+	out := []manifest.Root{r}
+	if r.Space {
+		for _, other := range ss.roots {
+			if !other.Space && manifest.Within(p, other.Path) {
+				out = append(out, other)
+			}
+		}
+	}
+	return out
+}
+
 // RootInfo describes an exposed root.
 type RootInfo struct {
 	ID          string `json:"id"`
-	Path        string `json:"path"`
+	Path        string `json:"path" jsonschema:"« / » est l'espace entier : ses fichiers, et les autres racines comme sous-dossiers"`
 	Provider    string `json:"provider"`
 	Index       string `json:"index"`
 	MCP         string `json:"mcp"`
 	Output      bool   `json:"output"`
+	Writable    bool   `json:"writable" jsonschema:"cette connexion peut y créer, modifier et supprimer des fichiers"`
 	Status      string `json:"status" jsonschema:"ready, indexing (contenu partiel), unavailable ou not_indexed"`
 	Reason      string `json:"reason,omitempty"`
 	VerifiedAt  string `json:"access_verified_at,omitempty" jsonschema:"dernière confirmation de l'accès par Google ou Microsoft"`
@@ -344,6 +363,7 @@ type Limits struct {
 	MaxItems         int `json:"max_items"`
 	MaxChars         int `json:"max_chars"`
 	MaxResponseBytes int `json:"max_response_bytes"`
+	MaxWriteBytes    int `json:"max_write_bytes" jsonschema:"taille d'un fichier créé ou modifié"`
 	MaxJobFiles      int `json:"max_job_files" jsonschema:"documents par lot"`
 	MaxActiveJobs    int `json:"max_active_jobs" jsonschema:"lots en cours dans l'espace"`
 }
@@ -372,14 +392,15 @@ func (s *Service) Describe(ctx context.Context, conn *control.Connection) (*Work
 		Workspace: conn.Workspace, Commit: ss.state.Commit, Generation: ss.state.Generation,
 		IndexedAt: ss.state.SyncedAt.Format(time.RFC3339), Scopes: conn.Scopes, Roots: []RootInfo{},
 		TextFormats: "texte UTF-8 (Markdown, code, CSV, JSON…) jusqu’à 10 Mio ; PDF avec couche texte, DOCX et XLSX jusqu’à 50 Mio ; Google Docs, Sheets et Slides jusqu’à 10 Mio",
-		Limits:      Limits{DefaultItems, MaxItems, MaxChars, MaxResponseBytes, MaxJobFiles, MaxActiveJobs},
+		Limits:      Limits{DefaultItems, MaxItems, MaxChars, MaxResponseBytes, MaxWriteBytes, MaxJobFiles, MaxActiveJobs},
 		Warnings:    []Warning{},
 	}
 	for _, r := range ss.policy.Roots() {
 		if r.MCP == manifest.MCPOff {
 			continue
 		}
-		info := RootInfo{Path: r.Path, Provider: r.Provider, Index: r.Index, MCP: r.MCP, Output: r.Output, Status: "ready"}
+		info := RootInfo{Path: r.Path, Provider: r.Provider, Index: r.Index, MCP: r.MCP, Output: r.Output, Status: "ready",
+			Writable: r.Writable() && conn.Has(control.ScopeWrite)}
 		if err := ss.tx.QueryRowContext(ctx, `SELECT id FROM folders WHERE path = ?`, r.Path).Scan(&info.ID); err != nil {
 			return nil, err
 		}
@@ -496,9 +517,19 @@ func (s *Service) List(ctx context.Context, conn *control.Connection, req ListRe
 	if err != nil {
 		return nil, err
 	}
-	args := append([]any{p, p}, condArgs...)
+	args, mounts := []any{p}, ""
+	if root.Space {
+		// The other roots are folders of the workspace, wherever they are stored.
+		for at := range ss.roots {
+			if at != p && path.Dir(at) == p {
+				mounts += " OR path = ?"
+				args = append(args, at)
+			}
+		}
+	}
+	args = append(append(args, p), condArgs...)
 	rows, err := ss.tx.QueryContext(ctx, `
-SELECT 0 AS k, id, path AS name, '', '', 0, '', '', '' FROM folders WHERE parent = ?
+SELECT 0 AS k, id, path AS name, '', '', 0, '', '', '' FROM folders WHERE parent = ?`+mounts+`
 UNION ALL
 SELECT 1, d.id, d.name, d.extension, d.version, d.size, d.modified, d.status, d.reason
 FROM documents d WHERE d.parent = ?`+cond+`
@@ -656,10 +687,12 @@ func (s *Service) Search(ctx context.Context, conn *control.Connection, req Sear
 			if err != nil {
 				return nil, err
 			}
-			selected[r.Path] = true
-			// "0" follows "/": the range holds exactly the descendants of p.
+			for _, in := range ss.covered(p, r) {
+				selected[in.Path] = true
+			}
+			from, to := manifest.Below(p)
 			parts = append(parts, "(d.path > ? AND d.path < ?)")
-			args = append(args, p+"/", p+"0")
+			args = append(args, from, to)
 		}
 		scope = " AND (" + strings.Join(parts, " OR ") + ")"
 	}

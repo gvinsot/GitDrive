@@ -22,16 +22,16 @@
 {{if .Drives}}<hr>{{range .Drives}}<a href="{{.URL}}">{{icon .Provider}}{{label .Provider}}</a>{{end}}
 <button popovertarget="pop-repository">{{icon "git_repository"}}Sous-dépôt Git</button>
 {{else}}<p>Un drive ou un sous-dépôt s'ajoute hors d'un dossier déjà partagé ou monté.</p>{{end}}</div>
-<div popover id="pop-folder" class="dialog"><h2>Nouveau dossier</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Kind" "local" "Name" "")}}</div>
-{{if .Drives}}<div popover id="pop-repository" class="dialog"><h2>Nouveau sous-dépôt Git</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Kind" "git_repository" "Name" "" "URL" "")}}</div>{{end}}
-<div popover id="pop-file" class="dialog"><h2>Nouveau fichier</h2>{{template "file-form" (dict "Space" $ws "In" .Path "Name" "" "Type" "md" "Types" fileTypes)}}</div>{{end}}
+<div popover id="pop-folder" class="dialog"><h2>Nouveau dossier</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Item" .Item "Kind" "local" "Name" "")}}</div>
+{{if .Drives}}<div popover id="pop-repository" class="dialog"><h2>Nouveau sous-dépôt Git</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Item" "" "Kind" "git_repository" "Name" "" "URL" "")}}</div>{{end}}
+<div popover id="pop-file" class="dialog"><h2>Nouveau fichier</h2>{{template "file-form" (dict "Space" $ws "In" .Path "Item" .Item "Name" "" "Type" "md" "Types" fileTypes)}}</div>{{end}}
 {{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer ce dossier" title="Supprimer ce dossier">{{icon "trash"}}</button>
 <div popover id="pop-delete" class="dialog"><h2>Supprimer ce dossier ?</h2><p>Tous ses fichiers sont supprimés. Ils restent dans l'historique Git.</p>
 <form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
 </div></div>
 <div class="facts">
 {{if .Root}}{{if ne .Root.Provider "git"}}<span class="chip source">{{icon .Root.Provider}}{{label .Root.Provider}}</span>{{end}}{{if .Root.Output}}<span class="chip">Livrables</span>{{end}}{{end}}
-{{if .Path}}{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}{{end}}
+{{if or .Path .Root}}{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}{{end}}
 {{if .ReadOnly}}<span class="chip">Lecture seule</span>{{end}}
 {{if .Root}}{{with .Root.Mount}}{{with .URL}}<small>Copie de {{.}}</small>{{end}}{{end}}{{end}}</div>
 
@@ -50,13 +50,13 @@
 {{define "file"}}{{template "top" .}}{{with .Data}}{{$ws := .Space}}
 <div class="toolbar">{{template "crumbs" .Crumbs}}
 <div class="actions">
-{{if .Preview.Pretty}}<div class="tabs"><a href="{{.Here}}"{{if not .Source}} aria-current="true"{{end}}>Mis en forme</a><a href="{{.Here}}{{if .Original}}&amp;{{else}}?{{end}}view=source"{{if .Source}} aria-current="true"{{end}}>Source</a></div>{{end}}
+{{if .Preview.Pretty}}<div class="tabs"><a href="{{.Here}}"{{if not .Source}} aria-current="true"{{end}}>Mis en forme</a><a href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}view=source"{{if .Source}} aria-current="true"{{end}}>Source</a></div>{{end}}
 {{with .Original}}<a class="button quiet" href="{{.}}" target="_blank" rel="noopener noreferrer">{{icon "external"}}Ouvrir l'original</a>{{end}}
 {{with .Download}}<a class="button quiet icon-only" href="{{.}}" download aria-label="Télécharger" title="Télécharger">{{icon "download"}}</a>{{end}}
 {{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer" title="Supprimer">{{icon "trash"}}</button>
-<div popover id="pop-delete" class="dialog"><h2>Supprimer {{.Name}} ?</h2><p>Le fichier reste dans l'historique Git.</p>
-<form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
-{{if .CanEdit}}<a class="button" href="{{.Here}}?edit=1">{{icon "edit"}}Modifier</a>{{end}}
+<div popover id="pop-delete" class="dialog"><h2>Supprimer {{.Name}} ?</h2><p>{{if .Item}}Le fichier part dans la corbeille du drive.{{else}}Le fichier reste dans l'historique Git.{{end}}</p>
+<form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}">{{with .Item}}<input type="hidden" name="item" value="{{.}}">{{end}}<input type="hidden" name="blob" value="{{.Blob}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
+{{if .CanEdit}}<a class="button" href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}edit=1">{{icon "edit"}}Modifier</a>{{end}}
 </div></div>
 <div class="facts"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span>{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}
 <small>{{size .Size}} · modifié le {{day .Modified}}</small></div>
@@ -80,14 +80,14 @@
 
 {{define "editor"}}{{template "top" .}}{{with .Data}}
 <form method="post" action="/spaces/{{.Space}}/save" class="editor">
-<input type="hidden" name="path" value="{{.Path}}"><input type="hidden" name="blob" value="{{.Blob}}">
+<input type="hidden" name="path" value="{{.Path}}"><input type="hidden" name="blob" value="{{.Blob}}">{{if .Item}}<input type="hidden" name="item" value="{{.Item}}"><input type="hidden" name="name" value="{{.Name}}">{{end}}
 <div class="toolbar">{{template "crumbs" .Crumbs}}<div class="actions"><a class="button quiet" href="{{.Here}}">Annuler</a><button>Enregistrer</button></div></div>
 <textarea name="text" spellcheck="false" autofocus aria-label="Contenu de {{.Name}}">
 {{.Text}}</textarea>
-<label class="message">Description de la modification, facultative <input name="message" maxlength="200" autocomplete="off" placeholder="Modifie {{.Name}}"></label>
+{{if not .Item}}<label class="message">Description de la modification, facultative <input name="message" maxlength="200" autocomplete="off" placeholder="Modifie {{.Name}}"></label>{{end}}
 </form>{{end}}{{template "bottom" .}}{{end}}
 
-{{define "file-form"}}<form method="post" action="/spaces/{{.Space}}/new-file" class="stack"><input type="hidden" name="in" value="{{.In}}">
+{{define "file-form"}}<form method="post" action="/spaces/{{.Space}}/new-file" class="stack"><input type="hidden" name="in" value="{{.In}}">{{with .Item}}<input type="hidden" name="item" value="{{.}}">{{end}}
 <label>Nom <input name="name" value="{{.Name}}" required maxlength="200" autocomplete="off" autofocus placeholder="compte-rendu"></label>
 <fieldset class="choices small"><legend>Type</legend>{{$t := .Type}}{{range .Types}}<label class="choice"><input type="radio" name="type" value="{{.Ext}}"{{if eq .Ext $t}} checked{{end}}><span class="ext ext-{{badge (print "x." .Ext)}}">{{ext (print "x." .Ext)}}</span><span><strong>{{.Name}}</strong><small>{{.Hint}}</small></span></label>{{end}}</fieldset>
 <p class="hint">Un nom avec extension, comme <code>notes.toml</code>, la conserve.</p>
@@ -95,7 +95,7 @@
 
 {{define "new-file"}}{{template "top" .}}{{with .Data}}{{template "crumbs" .Crumbs}}<section class="panel narrow"><h1>Nouveau fichier</h1>{{template "file-form" .}}</section>{{end}}{{template "bottom" .}}{{end}}
 
-{{define "folder-form"}}<form method="post" action="/spaces/{{.Space}}/new-folder" class="stack"><input type="hidden" name="in" value="{{.In}}"><input type="hidden" name="kind" value="{{.Kind}}">
+{{define "folder-form"}}<form method="post" action="/spaces/{{.Space}}/new-folder" class="stack"><input type="hidden" name="in" value="{{.In}}">{{with .Item}}<input type="hidden" name="item" value="{{.}}">{{end}}<input type="hidden" name="kind" value="{{.Kind}}">
 <label>Nom <input name="name" value="{{.Name}}" required maxlength="200" autocomplete="off" autofocus placeholder="Contrats"></label>
 {{if eq .Kind "git_repository"}}<label>Adresse à copier, facultative <input name="url" type="url" value="{{.URL}}" placeholder="https://github.com/organisation/projet.git" pattern="https://.+"></label>
 <p class="hint">Sans adresse, un dépôt vide et modifiable est créé. Avec une adresse, la branche par défaut d'un dépôt public est copiée en lecture seule, puis actualisée automatiquement.</p>{{end}}

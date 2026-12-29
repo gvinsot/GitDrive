@@ -46,12 +46,9 @@ seed() {
   "$bin" workspace init demo >/dev/null
   local repo="$dev/repos/demo"
   printf '# Contrat\n\n## Durée\n\nLe contrat est renouvelé par tacite reconduction.\n' >"$repo/Documents/contrat.md"
-  sed -i.bak '/path: \/Documents/,/mcp:/ s/mcp: "off"/mcp: excerpts/' "$repo/.gitdrive.yaml"
-  rm "$repo/.gitdrive.yaml.bak"
   git -C "$repo" add -A
   git -C "$repo" -c user.name=dev -c user.email=dev@localhost commit -qm "Données de démonstration"
-  "$bin" workspace approve demo >/dev/null
-  "$bin" token create -workspace demo -name dev | tail -n 1 >"$dev/token"
+  "$bin" token create -workspace demo -name dev -scopes catalog.read,content.read,jobs.run,content.write | tail -n 1 >"$dev/token"
   "$bin" console key | tail -n 1 >"$dev/console-key"
 }
 

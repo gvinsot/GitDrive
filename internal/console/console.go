@@ -164,6 +164,7 @@ func New(cfg Config) http.Handler {
 		"GET /spaces/{ws}/sharing":           c.sharing,
 		"GET /spaces/{ws}/connections":       c.connections,
 		"POST /spaces/{ws}/approve":          c.approve,
+		"POST /spaces/{ws}/share-space":      c.shareSpace,
 		"POST /spaces/{ws}/mounts":           c.shareFolder,
 		"GET /spaces/{ws}/root":              c.root,
 		"POST /spaces/{ws}/root":             c.updateRoot,

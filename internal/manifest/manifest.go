@@ -67,8 +67,44 @@ type Manifest struct {
 	Workspace string   `yaml:"workspace"`
 	Mounts    []Mount  `yaml:"mounts"`
 	Outputs   []Output `yaml:"outputs"`
+	// Share opens the whole workspace to its connections, if set.
+	Share *Share `yaml:"share"`
 
 	hash string
+}
+
+// Share holds the rights on all the files of a workspace. A mount or an output
+// may set its own, key by key.
+type Share struct {
+	Index string `yaml:"index"`
+	MCP   string `yaml:"mcp"`
+	Write bool   `yaml:"write"`
+}
+
+func (s *Share) validate() error {
+	if s.Index == "" {
+		s.Index = IndexFulltext
+	}
+	if err := validateModes(&s.Index, &s.MCP); err != nil {
+		return err
+	}
+	if s.MCP != MCPMetadata && s.MCP != MCPExcerpts {
+		return errors.New("mcp must be metadata or excerpts")
+	}
+	return nil
+}
+
+// inherit completes the modes that a mount or an output leaves out.
+func (s *Share) inherit(index, mcp *string) {
+	if s == nil {
+		return
+	}
+	if *index == "" {
+		*index = s.Index
+	}
+	if *mcp == "" {
+		*mcp = s.MCP
+	}
 }
 
 // Mount maps a virtual path to a source.
@@ -85,6 +121,10 @@ type Mount struct {
 	Index      string   `yaml:"index"`
 	MCP        string   `yaml:"mcp"`
 	Exclude    []string `yaml:"exclude"`
+	// Write lets assistants create, replace and delete files. If absent, the
+	// share of the workspace decides.
+	Write *bool `yaml:"write"`
+	write bool
 
 	excludeREs []*regexp.Regexp
 }
@@ -128,17 +168,22 @@ func (m *Manifest) validate() error {
 	if !ValidName(m.Workspace) {
 		return fmt.Errorf("invalid workspace name %q", m.Workspace)
 	}
+	if m.Share != nil {
+		if err := m.Share.validate(); err != nil {
+			return fmt.Errorf("share: %w", err)
+		}
+	}
 	var paths []string
 	for i := range m.Mounts {
 		mt := &m.Mounts[i]
-		if err := mt.validate(); err != nil {
+		if err := mt.validate(m.Share); err != nil {
 			return fmt.Errorf("mount %q: %w", mt.Path, err)
 		}
 		paths = append(paths, mt.Path)
 	}
 	for i := range m.Outputs {
 		o := &m.Outputs[i]
-		if err := o.validate(); err != nil {
+		if err := o.validate(m.Share); err != nil {
 			return fmt.Errorf("output %q: %w", o.Path, err)
 		}
 		paths = append(paths, o.Path)
@@ -155,7 +200,7 @@ func (m *Manifest) validate() error {
 	return nil
 }
 
-func (mt *Mount) validate() error {
+func (mt *Mount) validate(share *Share) error {
 	if err := validatePath(mt.Path); err != nil {
 		return err
 	}
@@ -193,9 +238,20 @@ func (mt *Mount) validate() error {
 	if (mt.Provider == ProviderGoogleDrive || mt.Provider == ProviderOneDrive) && !ValidAlias(mt.Account) {
 		return fmt.Errorf("invalid account alias %q", mt.Account)
 	}
+	share.inherit(&mt.Index, &mt.MCP)
 	if err := validateModes(&mt.Index, &mt.MCP); err != nil {
 		return err
 	}
+	visible := mt.MCP == MCPMetadata || mt.MCP == MCPExcerpts
+	if mt.Write != nil && *mt.Write {
+		if !visible {
+			return errors.New("write requires mcp: metadata or mcp: excerpts")
+		}
+		if mt.URL != "" {
+			return errors.New("write is impossible on the copy of a url")
+		}
+	}
+	mt.write = visible && mt.URL == "" && (mt.Write != nil && *mt.Write || mt.Write == nil && share != nil && share.Write)
 	for _, g := range mt.Exclude {
 		re, err := compileGlob(g)
 		if err != nil {
@@ -206,7 +262,7 @@ func (mt *Mount) validate() error {
 	return nil
 }
 
-func (o *Output) validate() error {
+func (o *Output) validate(share *Share) error {
 	if err := validatePath(o.Path); err != nil {
 		return err
 	}
@@ -226,6 +282,7 @@ func (o *Output) validate() error {
 			return fmt.Errorf("unsupported format %q", f)
 		}
 	}
+	share.inherit(&o.Index, &o.MCP)
 	return validateModes(&o.Index, &o.MCP)
 }
 
@@ -282,9 +339,22 @@ func validatePath(p string) error {
 	return nil
 }
 
+// SpacePath is the root of a workspace shared as a whole.
+const SpacePath = "/"
+
 // Within reports whether p is root or one of its descendants.
 func Within(root, p string) bool {
-	return p == root || strings.HasPrefix(p, root+"/")
+	return root == SpacePath || p == root || strings.HasPrefix(p, root+"/")
+}
+
+// Join returns the path of an item of a folder.
+func Join(folder, name string) string { return strings.TrimSuffix(folder, "/") + "/" + name }
+
+// Below returns the bounds, excluded, of the paths of the descendants of a
+// folder: "0" follows "/".
+func Below(folder string) (from, to string) {
+	folder = strings.TrimSuffix(folder, "/")
+	return folder + "/", folder + "0"
 }
 
 // Excluded reports whether the virtual path p, located inside the mount, is
@@ -343,11 +413,18 @@ type Root struct {
 	Index    string
 	MCP      string
 	Output   bool
-	mount    *Mount
+	// Space marks the root of a workspace shared as a whole. It holds the files
+	// of its repository that no other root holds.
+	Space bool
+	mount *Mount
 }
 
 // Excluded reports whether p is hidden by the exclusions of the root.
 func (r Root) Excluded(p string) bool { return r.mount != nil && r.mount.Excluded(p) }
+
+// Writable reports whether assistants may change the files. Outputs require an
+// approval, which these changes do not have.
+func (r Root) Writable() bool { return r.mount != nil && r.mount.write }
 
 // Mount returns the mount behind the root, nil for an output.
 func (r Root) Mount() *Mount { return r.mount }
@@ -363,7 +440,8 @@ func (r Root) NamesVisible() bool { return r.MCP == MCPMetadata || r.MCP == MCPE
 // TextVisible reports whether raw text may leave through MCP.
 func (r Root) TextVisible() bool { return r.MCP == MCPExcerpts }
 
-// Roots lists mounts then outputs, in manifest order.
+// Roots lists mounts then outputs, in manifest order, then the whole workspace
+// if it is shared.
 func (m *Manifest) Roots() []Root {
 	var out []Root
 	for i := range m.Mounts {
@@ -373,12 +451,33 @@ func (m *Manifest) Roots() []Root {
 	for _, o := range m.Outputs {
 		out = append(out, Root{Path: o.Path, Provider: ProviderGit, Index: o.Index, MCP: o.MCP, Output: true})
 	}
+	if s := m.Share; s != nil {
+		out = append(out, Root{Path: SpacePath, Provider: ProviderGit, Index: s.Index, MCP: s.MCP, Space: true,
+			mount: &Mount{Path: SpacePath, Provider: ProviderGit, Index: s.Index, MCP: s.MCP, write: s.Write}})
+	}
 	return out
+}
+
+// Find returns the root holding a path: the whole workspace only holds what
+// the others do not.
+func Find(roots []Root, p string) (Root, bool) {
+	space := -1
+	for i, r := range roots {
+		if r.Space {
+			space = i
+		} else if Within(r.Path, p) {
+			return r, true
+		}
+	}
+	if space < 0 {
+		return Root{}, false
+	}
+	return roots[space], true
 }
 
 // MountRoot validates a mount outside of any manifest and returns its root.
 func MountRoot(mt Mount) (Root, error) {
-	if err := mt.validate(); err != nil {
+	if err := mt.validate(nil); err != nil {
 		return Root{}, err
 	}
 	return Root{Path: mt.Path, Provider: mt.Provider, Index: mt.Index, MCP: mt.MCP, mount: &mt}, nil

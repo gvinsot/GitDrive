@@ -8,8 +8,23 @@ import (
 	"testing"
 
 	"github.com/gvinsot/GitDrive/internal/control"
+	"github.com/gvinsot/GitDrive/internal/gitrepo"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
+
+const byFolder = `version: 1
+workspace: atlas
+mounts:
+  - path: /Documents
+    provider: git
+    index: fulltext
+    mcp: "off" # off, metadata ou excerpts
+outputs:
+  - path: /Rapports
+    formats: [md, csv, json]
+    index: fulltext
+    mcp: "off"
+`
 
 func setup(t *testing.T) (*Manager, *control.Store, string) {
 	t.Helper()
@@ -23,7 +38,17 @@ func setup(t *testing.T) (*Manager, *control.Store, string) {
 	if err := m.Init(t.Context(), "atlas"); err != nil {
 		t.Fatal(err)
 	}
-	return m, store, filepath.Join(dir, "repos", "atlas")
+	repo := filepath.Join(dir, "repos", "atlas")
+	if err := os.WriteFile(filepath.Join(repo, manifest.FileName), []byte(byFolder), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (gitrepo.Repo{Dir: repo}).CommitAll(t.Context(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Approve(t.Context(), "atlas", ""); err != nil {
+		t.Fatal(err)
+	}
+	return m, store, repo
 }
 
 func TestEditThenApprove(t *testing.T) {
@@ -34,10 +59,10 @@ func TestEditThenApprove(t *testing.T) {
 	if err := m.AddMount(ctx, "atlas", mount); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.UpdateRoot(ctx, "atlas", "/Documents", "fulltext", "excerpts", []string{"**/*.zip"}); err != nil {
+	if err := m.UpdateRoot(ctx, "atlas", "/Documents", "fulltext", "excerpts", true, []string{"**/*.zip"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.UpdateRoot(ctx, "atlas", "/Rapports", "fulltext", "metadata", nil); err != nil {
+	if err := m.UpdateRoot(ctx, "atlas", "/Rapports", "fulltext", "metadata", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, head, err := m.Committed(ctx, "atlas")
@@ -51,7 +76,7 @@ func TestEditThenApprove(t *testing.T) {
 	if got.DriveID != "0123" || got.FolderID != "1e5" || got.MCP != "off" || !got.Excluded("/Contrats/RH/x") {
 		t.Errorf("%+v", got)
 	}
-	if head.Mounts[0].MCP != "excerpts" || !head.Mounts[0].Excluded("/Documents/a/b.zip") || head.Outputs[0].MCP != "metadata" {
+	if head.Mounts[0].MCP != "excerpts" || !head.Roots()[0].Writable() || head.Roots()[1].Writable() || !head.Mounts[0].Excluded("/Documents/a/b.zip") || head.Outputs[0].MCP != "metadata" {
 		t.Errorf("%+v", head)
 	}
 	// Editing grants nothing.
@@ -98,7 +123,7 @@ func TestEditRefusals(t *testing.T) {
 	if err := os.WriteFile(draft, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.UpdateRoot(ctx, "atlas", "/Documents", "fulltext", "metadata", nil); err != nil {
+	if err := m.UpdateRoot(ctx, "atlas", "/Documents", "fulltext", "metadata", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	repo, _ := m.Repo("atlas")

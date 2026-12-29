@@ -1,6 +1,7 @@
 package console
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -19,6 +20,7 @@ var labels = map[string]string{
 	"ready":                     "à jour", "indexing": "indexation en cours", "unavailable": "indisponible", "not_indexed": "non indexé",
 	"indexed": "texte lu", "metadata": "nom seul", "pending": "en attente de lecture",
 	control.ScopeCatalog: "voir les noms", control.ScopeContent: "lire les textes", control.ScopeJobs: "lancer des lots",
+	control.ScopeWrite:       "modifier les fichiers",
 	"FIRST_READ_IN_PROGRESS": "premier parcours en cours", "ACCOUNT_NOT_CONNECTED": "compte non connecté",
 	"ACCESS_REVOKED": "autorisation expirée ou retirée", "FOLDER_NOT_FOUND": "dossier introuvable",
 	"SOURCE_ERROR": "accès non vérifié, nouvel essai automatique", "ACCESS_NOT_VERIFIED": "accès non vérifié",
@@ -99,14 +101,21 @@ func (c *console) createSpace(r *request) (*result, error) {
 	if err := c.Spaces.Init(r.Context(), name); err != nil {
 		return nil, userError{err.Error()}
 	}
-	return &result{redirect: link([]string{"spaces", name}), notice: "Espace créé. Rien n'est encore visible par les assistants."}, nil
+	return &result{redirect: link([]string{"spaces", name}), notice: "Espace créé. Il est ouvert en entier aux connexions que vous créerez, et à elles seules."}, nil
 }
 
 // describeRoot sums up all that a root grants.
 func describeRoot(r manifest.Root) string {
-	parts := []string{label(r.Provider), strings.ToLower(modeNames[r.MCP])}
+	origin := label(r.Provider)
+	if r.Space {
+		origin = "Tout l'espace"
+	}
+	parts := []string{origin, strings.ToLower(modeNames[r.MCP])}
 	if r.Index == manifest.IndexMetadata {
 		parts = append(parts, "seuls les noms sont indexés")
+	}
+	if r.Writable() {
+		parts = append(parts, "modifiable par les assistants")
 	}
 	if m := r.Mount(); m != nil {
 		if r.Remote() {
@@ -174,7 +183,10 @@ func (c *console) sharing(r *request) (*result, error) {
 		Roots                         []root
 		Pending                       bool
 		Changes                       []change
-	}{Name: ws}
+		Share                         *manifest.Share // Committed, approved or not.
+		Whole                         bool
+		IndexModes, MCPModes          []option
+	}{Name: ws, Whole: active.Share != nil, IndexModes: indexModes, MCPModes: mcpModes[1:3]}
 
 	infos := map[string]*service.RootInfo{}
 	desc, err := c.Service.Describe(r.Context(), everything(ws))
@@ -194,16 +206,43 @@ func (c *console) sharing(r *request) (*result, error) {
 	}
 	if _, head, err := c.Spaces.Committed(r.Context(), ws); err != nil {
 		data.Problem = err.Error()
-	} else if head.Hash() != active.Hash() {
+	} else if data.Share = head.Share; head.Hash() != active.Hash() {
 		data.Pending, data.Hash, data.Changes = true, head.Hash(), compare(active, head)
 	}
 	return &result{page: "sharing", title: "Partage et droits", space: ws, section: "sharing", data: data}, nil
 }
 
+// spaceShare returns the rights on the whole workspace in the manifest that
+// edits apply to, nil if there are none.
+func (c *console) spaceShare(ctx context.Context, ws string) *manifest.Share {
+	_, head, err := c.Spaces.Committed(ctx, ws)
+	if err != nil {
+		return nil
+	}
+	return head.Share
+}
+
+// shareSpace opens the whole workspace to its connections, or ends it.
+func (c *console) shareSpace(r *request) (*result, error) {
+	ws := r.PathValue("ws")
+	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
+		return nil, err
+	}
+	var share *manifest.Share
+	if r.PostFormValue("stop") == "" {
+		share = &manifest.Share{Index: r.PostFormValue("index"), MCP: r.PostFormValue("mcp"), Write: r.PostFormValue("write") != ""}
+	}
+	if err := c.Spaces.ShareSpace(r.Context(), ws, share); err != nil {
+		return nil, userError{err.Error()}
+	}
+	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: toApprove}, nil
+}
+
 // connections lists the clients of the workspace.
 func (c *console) connections(r *request) (*result, error) {
 	ws := r.PathValue("ws")
-	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
+	active, err := c.Store.Policy(r.Context(), ws)
+	if err != nil {
 		return nil, err
 	}
 	type connection struct {
@@ -213,8 +252,16 @@ func (c *console) connections(r *request) (*result, error) {
 	data := struct {
 		Name        string
 		Connections []connection
-		Scopes      []string
-	}{Name: ws, Scopes: control.Scopes}
+		Scopes      []option
+		Whole       bool
+	}{Name: ws, Whole: active.Share != nil}
+	for _, s := range control.Scopes {
+		o := option{Value: s}
+		if slices.Contains(control.DefaultScopes, s) {
+			o.Label = "default"
+		}
+		data.Scopes = append(data.Scopes, o)
+	}
 	conns, err := c.Store.Connections(r.Context())
 	if err != nil {
 		return nil, err
@@ -266,8 +313,9 @@ func (c *console) shareFolder(r *request) (*result, error) {
 	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
 		return nil, err
 	}
+	write := r.PostFormValue("write") != ""
 	m := manifest.Mount{Provider: manifest.ProviderGit, Path: strings.TrimSpace(r.PostFormValue("path")), Index: r.PostFormValue("index"),
-		MCP: r.PostFormValue("mcp"), Exclude: patterns(r.PostFormValue("exclude"))}
+		MCP: r.PostFormValue("mcp"), Write: &write, Exclude: patterns(r.PostFormValue("exclude"))}
 	if err := c.Spaces.AddMount(r.Context(), ws, m); err != nil {
 		return nil, userError{err.Error()}
 	}
@@ -305,7 +353,8 @@ func (c *console) share(r *request) (*result, error) {
 	if _, err := sp.File(ctx, p); err == nil {
 		p = parent(p) // Only folders are shared.
 	}
-	if rt, ok := sp.Root(p); ok {
+	rt, shared := sp.Root(p)
+	if shared && !rt.Space {
 		return &result{redirect: link([]string{"spaces", ws, "root"}, "path", rt.Path)}, nil
 	}
 	if p == "" || sp.Problem != nil {
@@ -319,7 +368,8 @@ func (c *console) share(r *request) (*result, error) {
 			return nil, userError{"Ce dossier contient " + rt.Path + ", déjà partagé ou monté. Partager plutôt ses autres sous-dossiers un par un."}
 		}
 	}
-	return &result{page: "share-folder", title: "Partager " + p, space: ws, section: "sharing", path: p, data: map[string]any{"Space": ws, "Path": p,
+	return &result{page: "share-folder", title: "Partager " + p, space: ws, section: "sharing", path: p, data: map[string]any{"Space": ws, "Path": p, "Whole": shared,
+		"Index": cmp.Or(rt.Index, manifest.IndexFulltext), "MCP": cmp.Or(rt.MCP, manifest.MCPExcerpts), "Write": rt.Writable(),
 		"IndexModes": indexModes, "MCPModes": mcpModes}}, nil
 }
 
@@ -329,11 +379,14 @@ func (c *console) root(r *request) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rt.Space {
+		return &result{redirect: link([]string{"spaces", ws, "sharing"})}, nil
+	}
 	exclude := ""
 	if m := rt.Mount(); m != nil {
 		exclude = strings.Join(m.Exclude, "\n")
 	}
-	return &result{page: "root", title: "Partage de " + rt.Path, space: ws, section: "sharing", path: rt.Path, data: map[string]any{"Space": ws, "Root": rt, "Exclude": exclude,
+	return &result{page: "root", title: "Partage de " + rt.Path, space: ws, section: "sharing", path: rt.Path, data: map[string]any{"Space": ws, "Root": rt, "Exclude": exclude, "Whole": c.spaceShare(r.Context(), ws) != nil,
 		"IndexModes": indexModes, "MCPModes": mcpModes}}, nil
 }
 
@@ -342,7 +395,7 @@ func (c *console) updateRoot(r *request) (*result, error) {
 	if _, err := c.committedRoot(r.Context(), ws, path); err != nil {
 		return nil, err
 	}
-	if err := c.Spaces.UpdateRoot(r.Context(), ws, path, r.PostFormValue("index"), r.PostFormValue("mcp"),
+	if err := c.Spaces.UpdateRoot(r.Context(), ws, path, r.PostFormValue("index"), r.PostFormValue("mcp"), r.PostFormValue("write") != "",
 		patterns(r.PostFormValue("exclude"))); err != nil {
 		return nil, userError{err.Error()}
 	}

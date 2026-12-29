@@ -1,6 +1,6 @@
 # Connecter Google Drive et OneDrive
 
-GitDrive demande un accès **en lecture seule**. Chaque installation utilise ses propres applications OAuth :
+GitDrive demande un accès **en lecture seule**, sauf si vous [autorisez l'écriture](#autoriser-lécriture). Chaque installation utilise ses propres applications OAuth :
 elles sont à créer une fois, puis servent à tous vos comptes.
 
 Google et Microsoft accordent la lecture de **tout le drive**. C'est GitDrive qui limite l'accès aux dossiers
@@ -13,7 +13,8 @@ montés : rien d'autre n'est enregistré ni téléchargé.
 Dans la [console Google Cloud](https://console.cloud.google.com/) :
 
 1. Créer un projet et activer **Google Drive API**.
-2. Configurer l'écran de consentement avec la portée `https://www.googleapis.com/auth/drive.readonly`.
+2. Configurer l'écran de consentement avec la portée `https://www.googleapis.com/auth/drive.readonly`, et
+   `https://www.googleapis.com/auth/drive` pour écrire.
    - Compte Workspace : choisir le type **Internal**.
    - Compte personnel : choisir **External**, puis publier l'application (**In production**). En statut
      « Testing », l'autorisation expire après 7 jours. L'application n'étant pas validée par Google, un
@@ -30,7 +31,8 @@ Dans le [centre d'administration Entra](https://entra.microsoft.com/), **App reg
 
 1. Types de comptes : organisations et comptes personnels, selon vos besoins.
 2. Ajouter la plateforme **Mobile and desktop applications** avec l'adresse de redirection `http://localhost`.
-3. Dans **API permissions**, ajouter les permissions déléguées Microsoft Graph `Files.Read` et `offline_access`.
+3. Dans **API permissions**, ajouter les permissions déléguées Microsoft Graph `Files.Read` et `offline_access`, et
+   `Files.ReadWrite` pour écrire.
 4. Reporter l'identifiant de l'application dans `GITDRIVE_MICROSOFT_CLIENT_ID`. Aucun secret n'est nécessaire pour une console privée.
    Si la console est publiée, ajouter la plateforme **Web** avec `https://drive.vinsot.fr/oauth/callback`, créer un secret dans
    **Certificates & secrets** et le reporter dans `GITDRIVE_MICROSOFT_CLIENT_SECRET`.
@@ -56,6 +58,27 @@ navigateur arrive sur une page inaccessible : copier son adresse et la coller da
 La première connexion crée `secrets/gitdrive.key`, qui chiffre les autorisations. **La sauvegarder à part** : sans
 elle, il faut reconnecter les comptes.
 
+### Autoriser l'écriture
+
+Un compte est connecté en lecture seule par défaut. Pour créer, modifier ou supprimer des fichiers de ses drives, suivre « Autoriser
+l'écriture » sur la page « Comptes » ou dans la fenêtre d'ajout d'un drive, ou ajouter `-write` :
+
+```sh
+docker compose exec gitdrive gitdrive account add google perso -write
+```
+
+**Un compte déjà connecté reste en lecture seule** tant que ce nouvel accord n'est pas donné. Ajouter d'abord la portée ou la permission à
+l'application (étape 1).
+
+Le fournisseur accorde l'écriture sur tout le drive ; GitDrive se limite aux dossiers montés, ce qu'il vérifie auprès de lui avant
+chaque modification. Les assistants n'écrivent que là où `write` est actif, pour tout l'espace (`share`) ou pour un
+montage, avec une connexion qui a la portée `content.write`.
+
+- Seuls les fichiers texte sont modifiables, pas les documents Google, Word, Excel ou PDF.
+- Un fichier modifié entre-temps n'est jamais remplacé. Google n'offre pas de contrôle atomique : la version y est vérifiée juste
+  avant l'écriture, et l'ancienne reste dans l'historique des versions du fichier.
+- Une suppression met le fichier à la corbeille du drive.
+
 ## 3. Choisir un dossier
 
 ```sh
@@ -73,6 +96,7 @@ mounts:
     folder_id: 1AbC…
     index: fulltext
     mcp: excerpts
+    write: true          # facultatif : les assistants peuvent modifier ce dossier
     exclude: ["/RH/**", "**/*.zip"]
   - path: /Ventes
     provider: onedrive
@@ -82,6 +106,8 @@ mounts:
     index: fulltext
     mcp: excerpts
 ```
+
+Si le manifeste contient `share`, `index`, `mcp` et `write` peuvent être omis : le montage suit les droits de tout l'espace.
 
 Commiter, puis activer avec `docker compose exec gitdrive gitdrive workspace approve ESPACE`.
 Un compte ajouté après l'activation est pris en compte en deux minutes au plus.
@@ -106,4 +132,4 @@ interdit ou format sans contenu lisible), `TOO_LARGE`, `UNREADABLE_FILE` (endomm
 
 `gitdrive account remove ALIAS` supprime l'autorisation enregistrée. Les textes indexés sont effacés dès la
 vérification suivante, en deux minutes au plus. Retirer aussi l'application dans les paramètres de sécurité du
-compte Google ou Microsoft. Aucun fichier distant n'est jamais modifié.
+compte Google ou Microsoft. Retirer un compte ne modifie aucun fichier distant.

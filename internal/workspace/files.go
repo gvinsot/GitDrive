@@ -107,6 +107,7 @@ type Space struct {
 	repo     gitrepo.Repo
 	tree     *Tree
 	m        *Manager
+	author   string // Ends the messages of the commits, if set.
 }
 
 // Open reads the current state of a workspace.
@@ -131,14 +132,10 @@ func (s *Space) Roots() []manifest.Root {
 	return s.Manifest.Roots()
 }
 
-// Root returns the mount or output holding a path.
+// Root returns the mount or output holding a path, or the whole space if it is
+// shared.
 func (s *Space) Root(p string) (manifest.Root, bool) {
-	for _, r := range s.Roots() {
-		if manifest.Within(r.Path, p) {
-			return r, true
-		}
-	}
-	return manifest.Root{}, false
+	return manifest.Find(s.Roots(), p)
 }
 
 // place is where the files of a virtual path are.
@@ -210,7 +207,7 @@ func (s *Space) List(ctx context.Context, dir string) ([]Entry, error) {
 	}
 	for _, r := range s.Roots() {
 		below, ok := strings.CutPrefix(r.Path, dir+"/")
-		if !ok {
+		if !ok || r.Space {
 			continue
 		}
 		exists = true
@@ -345,7 +342,18 @@ func (s *Space) apply(ctx context.Context, dir, message string, edits ...gitrepo
 			return err
 		}
 	}
-	return pl.repo.Apply(ctx, message, edits...)
+	if s.author != "" {
+		message += "\n\n" + s.author
+	}
+	if err := pl.repo.Apply(ctx, message, edits...); err != nil {
+		return err
+	}
+	if pl.repo == s.repo { // Trees of the other repositories are read when needed.
+		if tree, err := s.m.Tree(ctx, s.repo); err == nil {
+			s.tree = tree
+		}
+	}
+	return nil
 }
 
 func relative(pl place, dir, p string) (string, error) {
@@ -360,76 +368,31 @@ func parentOf(p string) string { return p[:strings.LastIndexByte(p, '/')] }
 
 // CreateFile commits a new file.
 func (m *Manager) CreateFile(ctx context.Context, name, p string, content []byte) error {
-	return m.change(ctx, name, func(s *Space) error {
-		if err := s.free(ctx, p); err != nil {
-			return err
-		}
-		return s.apply(ctx, parentOf(p), "Crée "+path.Base(p), gitrepo.Edit{Path: p, Content: content})
-	})
+	return m.change(ctx, name, func(s *Space) error { return s.CreateFile(ctx, p, content) })
 }
 
 // CreateFolder commits a new folder.
 func (m *Manager) CreateFolder(ctx context.Context, name, p string) error {
-	return m.change(ctx, name, func(s *Space) error {
-		if err := s.free(ctx, p); err != nil {
-			return err
-		}
-		return s.apply(ctx, parentOf(p), "Crée le dossier "+path.Base(p), gitrepo.Edit{Path: p + "/" + Keep})
-	})
+	return m.change(ctx, name, func(s *Space) error { return s.CreateFolder(ctx, p) })
 }
 
 // SaveFile commits a new version of a file. blob is the edited version.
 func (m *Manager) SaveFile(ctx context.Context, name, p, blob string, content []byte, message string) error {
-	return m.change(ctx, name, func(s *Space) error {
-		if err := manifest.ValidatePath(p); err != nil { // Among others, the manifest.
-			return ErrReadOnly
-		}
-		if _, err := s.File(ctx, p); err != nil {
-			return err
-		}
-		if blob == "" {
-			return gitrepo.ErrConflict
-		}
-		return s.apply(ctx, parentOf(p), cmp.Or(message, "Modifie "+path.Base(p)), gitrepo.Edit{Path: p, Blob: blob, Content: content})
-	})
+	return m.change(ctx, name, func(s *Space) error { return s.SaveFile(ctx, p, blob, content, message) })
 }
 
 // Delete commits the removal of a file, or of a folder with all its files. It
 // remains in the history. A folder holding a mount is refused.
 func (m *Manager) Delete(ctx context.Context, name, p string) error {
-	return m.change(ctx, name, func(s *Space) error {
-		if err := manifest.ValidatePath(p); err != nil {
-			return ErrReadOnly
-		}
-		if s.Problem != nil { // What the folder is used for is unknown.
-			return s.Problem
-		}
-		for _, r := range s.Roots() {
-			if manifest.Within(p, r.Path) {
-				return errors.New("ce dossier est partagé ou monté : le retirer d'abord du partage")
-			}
-		}
-		pl, err := s.place(ctx, p)
-		if err != nil {
-			return err
-		}
-		dir := parentOf(p)
-		var edits []gitrepo.Edit
-		alone := dir != ""
-		for _, f := range pl.tree.files {
-			if f.Path == pl.rel || strings.HasPrefix(f.Path, pl.rel+"/") {
-				edits = append(edits, gitrepo.Edit{Path: dir + "/" + path.Base(p) + strings.TrimPrefix(f.Path, pl.rel), Blob: f.Blob, Delete: true})
-			} else if parent := path.Dir(pl.rel); strings.HasPrefix(f.Path, parent+"/") || parent == "." {
-				alone = false
-			}
-		}
-		if len(edits) == 0 {
-			return ErrNotFound
-		}
-		if alone { // The parent folder must not vanish.
-			edits = append(edits, gitrepo.Edit{Path: dir + "/" + Keep})
-		}
-		return s.apply(ctx, dir, "Supprime "+path.Base(p), edits...)
+	return m.change(ctx, name, func(s *Space) error { return s.Delete(ctx, p) })
+}
+
+// Edit changes the files of a workspace as its approved policy describes it,
+// whatever the committed manifest says. author ends the commit messages.
+func (m *Manager) Edit(ctx context.Context, policy *manifest.Manifest, author string, do func(*Space) error) error {
+	return m.change(ctx, policy.Workspace, func(s *Space) error {
+		s.Manifest, s.Problem, s.author = policy, nil, author
+		return do(s)
 	})
 }
 
@@ -443,13 +406,80 @@ func (m *Manager) change(ctx context.Context, name string, do func(*Space) error
 	return do(s)
 }
 
+// CreateFile commits a new file. As the other changes of a Space, it must be
+// called from Edit.
+func (s *Space) CreateFile(ctx context.Context, p string, content []byte) error {
+	if err := s.free(ctx, p); err != nil {
+		return err
+	}
+	return s.apply(ctx, parentOf(p), "Crée "+path.Base(p), gitrepo.Edit{Path: p, Content: content})
+}
+
+// CreateFolder commits a new folder.
+func (s *Space) CreateFolder(ctx context.Context, p string) error {
+	if err := s.free(ctx, p); err != nil {
+		return err
+	}
+	return s.apply(ctx, parentOf(p), "Crée le dossier "+path.Base(p), gitrepo.Edit{Path: p + "/" + Keep})
+}
+
+// SaveFile commits a new version of a file. blob is the edited version.
+func (s *Space) SaveFile(ctx context.Context, p, blob string, content []byte, message string) error {
+	if err := manifest.ValidatePath(p); err != nil { // Among others, the manifest.
+		return ErrReadOnly
+	}
+	if _, err := s.File(ctx, p); err != nil {
+		return err
+	}
+	if blob == "" {
+		return gitrepo.ErrConflict
+	}
+	return s.apply(ctx, parentOf(p), cmp.Or(message, "Modifie "+path.Base(p)), gitrepo.Edit{Path: p, Blob: blob, Content: content})
+}
+
+// Delete commits the removal of a file or folder.
+func (s *Space) Delete(ctx context.Context, p string) error {
+	if err := manifest.ValidatePath(p); err != nil {
+		return ErrReadOnly
+	}
+	if s.Problem != nil { // What the folder is used for is unknown.
+		return s.Problem
+	}
+	for _, r := range s.Roots() {
+		if manifest.Within(p, r.Path) {
+			return errors.New("ce dossier est partagé ou monté : le retirer d'abord du partage")
+		}
+	}
+	pl, err := s.place(ctx, p)
+	if err != nil {
+		return err
+	}
+	dir := parentOf(p)
+	var edits []gitrepo.Edit
+	alone := dir != ""
+	for _, f := range pl.tree.files {
+		if f.Path == pl.rel || strings.HasPrefix(f.Path, pl.rel+"/") {
+			edits = append(edits, gitrepo.Edit{Path: dir + "/" + path.Base(p) + strings.TrimPrefix(f.Path, pl.rel), Blob: f.Blob, Delete: true})
+		} else if parent := path.Dir(pl.rel); strings.HasPrefix(f.Path, parent+"/") || parent == "." {
+			alone = false
+		}
+	}
+	if len(edits) == 0 {
+		return ErrNotFound
+	}
+	if alone { // The parent folder must not vanish.
+		edits = append(edits, gitrepo.Edit{Path: dir + "/" + Keep})
+	}
+	return s.apply(ctx, dir, "Supprime "+path.Base(p), edits...)
+}
+
 // Free checks that a mount can be created at a path.
 func (m *Manager) Free(ctx context.Context, name, p string) error {
 	s, err := m.Open(ctx, name)
 	if err != nil {
 		return err
 	}
-	if r, ok := s.Root(p); ok && r.Path != p {
+	if r, ok := s.Root(p); ok && !r.Space && r.Path != p {
 		return fmt.Errorf("%s est déjà partagé ou monté comme un tout : créer ce dossier ailleurs, ou retirer d'abord %s du partage", r.Path, r.Path)
 	}
 	return s.free(ctx, p)
