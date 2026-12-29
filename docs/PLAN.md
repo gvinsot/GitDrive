@@ -159,7 +159,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Un compte OneDrive connecté avant que l'identifiant de son drive soit enregistré ne peut plus être vérifié une fois son autorisation
   expirée : il faut le retirer avant de le reconnecter.
 - Un alias retiré n'a plus de compte d'origine : « Reconnecter » accepte alors n'importe quel compte. Les dossiers montés restent liés à
-  leur `drive_id` ou à leur `folder_id`. En ligne de commande, `account add` remplace toujours l'alias donné, sans comparer.
+  leur `drive_id` ou à leur `folder_id`.
 - L'aperçu avant montage s'arrête à 500 éléments et le signale.
 - La console ne chiffre pas ses échanges : y accéder depuis la machine, ou par un tunnel SSH ou un proxy HTTPS privé.
 - Les sessions sont en mémoire : un redémarrage déconnecte. Il n'y a qu'un propriétaire.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
@@ -31,13 +32,28 @@ func NewAccountID() string {
 	return "acc_" + hex.EncodeToString(b)
 }
 
-// SaveAccount adds an account or replaces the one having the same alias.
-func (s *Store) SaveAccount(ctx context.Context, a *Account) error {
+// ErrAccountChanged is returned when another account took an alias meanwhile.
+var ErrAccountChanged = errors.New("the account of this alias changed meanwhile")
+
+// SaveAccount adds an account, or replaces the one having the same alias if
+// previous is its ID. Otherwise, it returns ErrAccountChanged: what is mounted
+// from an account must not silently move to another one.
+func (s *Store) SaveAccount(ctx context.Context, a *Account, previous string) error {
 	if !manifest.ValidAlias(a.Alias) {
 		return fmt.Errorf("invalid account alias %q", a.Alias)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO accounts (alias, id, provider, identity, sealed, created)
-VALUES (?, ?, ?, ?, ?, ?)`, a.Alias, a.ID, a.Provider, a.Identity, a.Sealed, time.Now().Unix())
+	res, err := s.db.ExecContext(ctx, `INSERT INTO accounts (alias, id, provider, identity, sealed, created)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (alias) DO UPDATE SET id = excluded.id, provider = excluded.provider, identity = excluded.identity,
+  sealed = excluded.sealed, created = excluded.created
+WHERE accounts.id = ?`, a.Alias, a.ID, a.Provider, a.Identity, a.Sealed, time.Now().Unix(), previous)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		err = ErrAccountChanged
+	}
 	return err
 }
 

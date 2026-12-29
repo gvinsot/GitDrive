@@ -75,7 +75,8 @@ lien, car `form-action 'self'` bloque un formulaire redirigé vers un autre site
 
 **Identité d'un compte.** `accounts.identity` ne sert qu'à l'affichage : le propriétaire d'un OneDrive y est décrit par un nom que
 n'importe qui peut prendre. Deux comptes se comparent par `cloud.uniqueID`, l'adresse pour Google, l'identifiant du drive pour OneDrive,
-conservé avec les jetons dans `accounts.sealed`.
+conservé avec les jetons dans `accounts.sealed`. `Accounts.Finish` le vérifie pour la console comme pour la ligne de commande, et
+`Store.SaveAccount` ne remplace un compte que si l'appelant nomme celui qu'il a vérifié : ce sont deux processus.
 
 **Console.** « Vue des assistants » appelle les mêmes méthodes de `service` : elle montre exactement ce que voit un assistant.
 L'explorateur montre au contraire tout ce que voit le propriétaire : les fichiers commités (`workspace.Space`), et les drives montés,

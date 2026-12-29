@@ -136,7 +136,7 @@ func TestConsoleSignIn(t *testing.T) {
 		// Folders mounted from an account never move to another one.
 		q = start("/accounts/connect?provider=" + provider + "&alias=" + alias)
 		before := id(alias)
-		if err := e.store.SaveAccount(t.Context(), &control.Account{Alias: alias, ID: before, Provider: provider, Identity: "autre@example.org", Sealed: []byte("x")}); err != nil {
+		if err := e.store.SaveAccount(t.Context(), &control.Account{Alias: alias, ID: before, Provider: provider, Identity: "autre@example.org", Sealed: []byte("x")}, before); err != nil {
 			t.Fatal(err)
 		}
 		refusal := map[string]string{"google": "alors que autre@example.org est attendu", "microsoft": "Impossible de vérifier"}[name]
@@ -192,7 +192,8 @@ func TestConsoleReconnectLookalike(t *testing.T) {
 		}
 		contains(t, consent(400, "d2", name, again), "porte le même nom", "rien n'a changé", "Reconnecter")
 		contains(t, consent(400, "d2", "Autre", again), "compte choisi est Autre, alors que "+name)
-		consent(200, "d2", name, "") // Welcome under its own alias.
+		page := consent(200, "d2", name, "&space=atlas") // Welcome under its own alias.
+		contains(t, page, name+" (onedrive)", name+" (onedrive-2)")
 		if id("onedrive") != renewed || id("onedrive-2") == "" {
 			t.Errorf("%s: the alias moved to another account", name)
 		}
@@ -208,7 +209,7 @@ func TestConsoleReconnectLookalike(t *testing.T) {
 		a := &control.Account{Alias: "onedrive", ID: control.NewAccountID(), Provider: manifest.ProviderOneDrive, Identity: "Moi"}
 		raw, _ := json.Marshal(args{"ClientID": "id", "ClientSecret": "s", "Tenant": "common", "RefreshToken": refreshToken})
 		a.Sealed = box.Seal(raw, a.ID)
-		if err := e.store.SaveAccount(t.Context(), a); err != nil {
+		if err := e.store.SaveAccount(t.Context(), a, id("onedrive")); err != nil {
 			t.Fatal(err)
 		}
 		return a.ID

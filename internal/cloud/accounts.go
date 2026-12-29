@@ -122,10 +122,9 @@ func LoadAccounts(ctx context.Context, store *control.Store, keyFile string, cre
 // a remote machine, the browser cannot reach it: the owner gives back the
 // address of the page, starting with Redirect, on which the browser ends up.
 type Authorization struct {
-	// Alias is empty if Finish must choose it.
+	// Alias is empty if Finish must choose it. If it already designates an
+	// account, Finish refuses any other.
 	Provider, Alias, URL, Redirect string
-	// Renew refuses another account than the one Alias already designates.
-	Renew bool
 	// Reserved are aliases that a new account must not get, even if they are
 	// free: folders are still mounted from the accounts that had them.
 	Reserved []string
@@ -215,13 +214,19 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 	}
 	a.saving.Lock()
 	defer a.saving.Unlock()
-	alias, err := a.alias(ctx, z, owner, unique)
+	alias, previous, err := a.alias(ctx, z, owner, unique)
 	if err != nil {
 		return nil, err
 	}
 	acc := &control.Account{Alias: alias, ID: control.NewAccountID(), Provider: z.Provider, Identity: owner}
 	acc.Sealed = a.seal(acc.ID, credentials{z.app.ID, z.app.Secret, z.app.Tenant, tok.RefreshToken, z.Write, drive})
-	return acc, a.store.SaveAccount(ctx, acc)
+	if err := a.store.SaveAccount(ctx, acc, previous); errors.Is(err, control.ErrAccountChanged) {
+		// The console and the command line are different processes.
+		return nil, errors.New("un autre compte vient d'être connecté sous cet alias, recommencer")
+	} else if err != nil {
+		return nil, err
+	}
+	return acc, nil
 }
 
 // uniqueID returns what tells an account from any other one of its provider: the
@@ -263,14 +268,14 @@ func (a *Accounts) known(ctx context.Context, acc *control.Account) string {
 	return drive
 }
 
-// alias returns the alias of an account that was just authorized. If the owner
-// did not choose it, an account that is already connected keeps its own, which
-// renews its authorization. Others are named after their provider: aliases are
-// written in manifests and logs, where an address has no place.
-func (a *Accounts) alias(ctx context.Context, z *Authorization, owner, unique string) (string, error) {
+// alias returns the alias of an account that was just authorized, and the ID of
+// the account it renews, if any. If the owner did not choose it, an account that
+// is already connected keeps its own. Others are named after their provider:
+// aliases are written in manifests and logs, where an address has no place.
+func (a *Accounts) alias(ctx context.Context, z *Authorization, owner, unique string) (alias, previous string, err error) {
 	accounts, err := a.store.Accounts(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	taken := map[string]bool{}
 	for _, k := range accounts {
@@ -278,23 +283,21 @@ func (a *Accounts) alias(ctx context.Context, z *Authorization, owner, unique st
 		switch {
 		case z.Alias == "" && k.Provider == z.Provider:
 			if a.known(ctx, k) == unique {
-				return k.Alias, nil
+				return k.Alias, k.ID, nil
 			}
-		case z.Renew && k.Alias == z.Alias:
-			if err := a.checkSame(ctx, k, z.Provider, owner, unique); err != nil {
-				return "", err
-			}
+		case k.Alias == z.Alias:
+			return k.Alias, k.ID, a.checkSame(ctx, k, z.Provider, owner, unique)
 		}
 	}
 	if z.Alias != "" {
-		return z.Alias, nil
+		return z.Alias, "", nil
 	}
 	base := strings.ReplaceAll(z.Provider, "_", "-")
-	alias := base
+	alias = base
 	for n := 2; taken[alias] || slices.Contains(z.Reserved, alias); n++ {
 		alias = fmt.Sprintf("%s-%d", base, n)
 	}
-	return alias, nil
+	return alias, "", nil
 }
 
 // checkSame refuses to give the alias of an account to another one, or to one
@@ -309,7 +312,7 @@ func (a *Accounts) checkSame(ctx context.Context, old *control.Account, provider
 	switch {
 	case old.Provider == provider && expected == "":
 		return errors.New("impossible de vérifier qu'il s'agit du même compte, car il a été connecté par une version antérieure : rien n'a changé. " +
-			"Pour le remplacer, le retirer de la page « Comptes », puis le connecter de nouveau en ouvrant un de ses dossiers")
+			"Pour le remplacer, le retirer, puis le connecter de nouveau avec le même alias ou en ouvrant un de ses dossiers")
 	case old.Identity == owner:
 		return fmt.Errorf("le compte choisi porte le même nom que celui attendu ici, %s, mais c'est un autre compte : rien n'a changé", owner)
 	}

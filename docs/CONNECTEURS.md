@@ -55,6 +55,9 @@ docker compose exec gitdrive gitdrive account add onedrive travail
 La commande affiche une adresse à ouvrir dans un navigateur, sur n'importe quelle machine. Après l'accord, le
 navigateur arrive sur une page inaccessible : copier son adresse et la coller dans le terminal.
 
+Un alias déjà utilisé n'accepte que le même compte, ce qui renouvelle son autorisation. Pour y mettre un autre compte, retirer d'abord
+l'ancien avec `gitdrive account remove ALIAS`.
+
 La première connexion crée `secrets/gitdrive.key`, qui chiffre les autorisations. **La sauvegarder à part** : sans
 elle, il faut reconnecter les comptes.
 

@@ -634,3 +634,69 @@ func TestCloudWorkers(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// The command line does not give the alias of an account to another one either.
+func TestConnectKeepsAliases(t *testing.T) {
+	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, _ func(string) []string) {
+		accounts, err := e.srv.Accounts(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		add := func(provider string) error {
+			t.Helper()
+			in, answer := io.Pipe()
+			defer in.Close()
+			_, err := accounts.Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, false, in, writerFunc(func(p []byte) (int, error) {
+				u, err := url.Parse(regexp.MustCompile(`https://login\S+`).FindString(string(p)))
+				if err != nil {
+					return 0, err
+				}
+				go fmt.Fprintf(answer, "%s?code=code&state=%s\n", u.Query().Get("redirect_uri"), u.Query().Get("state"))
+				return len(p), nil
+			}))
+			return err
+		}
+		id := func() string {
+			t.Helper()
+			a, err := e.store.Account(t.Context(), "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return a.ID
+		}
+		refused := func(provider, message string) {
+			t.Helper()
+			before := id()
+			if err := add(provider); err == nil || !strings.Contains(err.Error(), message) {
+				t.Errorf("got %v, want %q", err, message)
+			}
+			if id() != before {
+				t.Error("the account was replaced")
+			}
+		}
+		before := id()
+		if err := add(provider); err != nil || id() == before {
+			t.Errorf("the same account was not renewed: %v", err)
+		}
+		if provider == manifest.ProviderOneDrive {
+			f.do(func() { f.drive = "d2" })
+			refused(provider, "porte le même nom")
+			refused(manifest.ProviderGoogleDrive, "rien n'a changé")
+			return
+		}
+		refused(manifest.ProviderOneDrive, "rien n'a changé")
+		a, err := e.store.Account(t.Context(), "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Identity = "autre@example.org"
+		if err := e.store.SaveAccount(t.Context(), a, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		refused(provider, "alors que autre@example.org est attendu")
+	})
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

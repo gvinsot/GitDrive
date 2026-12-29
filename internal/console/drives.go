@@ -111,9 +111,17 @@ type tab struct {
 }
 
 func tabs(to target, accounts []*control.Account, current string) []tab {
+	names := map[string]int{}
+	for _, a := range accounts {
+		names[a.Identity]++
+	}
 	var out []tab
 	for _, a := range accounts {
-		out = append(out, tab{a.Identity, a.Alias, pickLink(to, a.Alias), a.Alias == current})
+		name := a.Identity
+		if names[name] > 1 { // Different accounts may show the same name.
+			name += " (" + a.Alias + ")"
+		}
+		out = append(out, tab{name, a.Alias, pickLink(to, a.Alias), a.Alias == current})
 	}
 	return out
 }
@@ -166,7 +174,6 @@ func (c *console) connectAccount(r *request) (*result, error) {
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
-	z.Renew = alias != ""
 	if z.Reserved, err = c.mountedAliases(r.Context()); err != nil {
 		return nil, err
 	}
