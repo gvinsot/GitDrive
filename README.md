@@ -87,6 +87,8 @@ l'arrivée des lots n'a pas `jobs.run` : en créer un nouveau pour les utiliser.
 | `GITDRIVE_ADDR` | `127.0.0.1:8080` | Adresse d'écoute |
 | `GITDRIVE_CONSOLE_ADDR` | `127.0.0.1:8081` | Adresse de la console, ou `off` |
 | `GITDRIVE_CONSOLE_HOSTS` | vide | Noms d'hôte admis par la console en plus de la machine locale |
+| `GITDRIVE_PUBLIC_URL` | vide | Adresse `https://` de la console si elle est publiée, sans chemin |
+| `GITDRIVE_OWNER_EMAILS` | vide | Adresses admises par la connexion Google ou Microsoft |
 | `GITDRIVE_DB_DIR` | `data/db` | Jetons (empreintes), politiques et index : **données sensibles** |
 | `GITDRIVE_REPOS_DIR` | `data/repos` | Un dépôt Git par espace |
 | `GITDRIVE_SYNC_INTERVAL` | `5s` | Fréquence de détection des commits |
@@ -94,7 +96,7 @@ l'arrivée des lots n'a pas `jobs.run` : en créer un nouveau pour les utiliser.
 | `GITDRIVE_CLOUD_INTERVAL` | `2m` | Fréquence de détection des changements sur les drives |
 | `GITDRIVE_ACCESS_TTL` | `5m` | Durée pendant laquelle un accès vérifié reste valable |
 | `GITDRIVE_GOOGLE_CLIENT_ID`, `_SECRET` | vide | Client OAuth Google |
-| `GITDRIVE_MICROSOFT_CLIENT_ID`, `_TENANT` | vide, `common` | Application Microsoft Entra |
+| `GITDRIVE_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` | vide, vide, `common` | Application Microsoft Entra |
 | `GITDRIVE_ALLOWED_ORIGINS` | vide | Origines de navigateur admises sur `/mcp` |
 
 Une variable `GITDRIVE_*` vide est lue dans `/run/secrets/NOM` si ce fichier existe (secrets Docker).

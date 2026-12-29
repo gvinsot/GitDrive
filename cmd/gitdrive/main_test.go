@@ -73,3 +73,17 @@ func TestAdministration(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicURL(t *testing.T) {
+	if u, err := publicURL(""); u != nil || err != nil {
+		t.Error(u, err)
+	}
+	if u, err := publicURL("https://drive.example/"); err != nil || u.Host != "drive.example" {
+		t.Error(u, err)
+	}
+	for _, bad := range []string{"http://drive.example", "drive.example", "https://", "https://drive.example/console", "https://a@b"} {
+		if _, err := publicURL(bad); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}

@@ -1,7 +1,7 @@
 # Utiliser la console
 
-La console est l'interface privée du propriétaire. Elle écoute sur son propre port, <http://127.0.0.1:8081>, et
-n'est jamais publiée avec `/mcp`. **Ne pas l'exposer sur Internet.**
+La console est l'interface du propriétaire. Elle écoute sur son propre port, <http://127.0.0.1:8081>. Elle n'est publiée
+que par la stack de [PULSARCD.md](PULSARCD.md), ou par votre propre proxy selon la section suivante.
 
 ## Ouvrir
 
@@ -20,6 +20,18 @@ ssh -L 8081:127.0.0.1:8081 mon-serveur
 
 Derrière un proxy HTTPS privé, ajouter son nom d'hôte à `GITDRIVE_CONSOLE_HOSTS`. Le proxy doit transmettre l'en-tête
 `Host` d'origine.
+
+## Publier avec une connexion Google ou Microsoft
+
+1. Définir `GITDRIVE_PUBLIC_URL`, par exemple `https://drive.vinsot.fr`, et `GITDRIVE_OWNER_EMAILS`, la liste des adresses
+   admises. Toute adresse listée a **tous les droits** sur la console.
+2. Créer les applications OAuth de type web, voir [CONNECTEURS.md](CONNECTEURS.md).
+3. Relayer ce nom en HTTPS vers le port 8081, sauf `/mcp` qui va au port 8080. `compose.remote.yaml` ne le fait pas.
+
+La page d'accueil propose alors « Continuer avec Google » et « Continuer avec Microsoft ». Se connecter ne donne pas accès au
+drive : il se connecte ensuite, depuis l'accueil. Côté Microsoft, sont admis les comptes personnels (Hotmail, Outlook) et,
+si `GITDRIVE_MICROSOFT_TENANT` désigne une organisation, ceux de cette organisation. La clé d'accès reste valable en secours.
+En créer une nouvelle ferme toutes les sessions.
 
 ## Exposer un dossier
 

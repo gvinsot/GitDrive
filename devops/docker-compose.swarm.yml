@@ -9,13 +9,16 @@ services:
       args:
         VERSION: ${VERSION:-dev}
     environment:
-      # La console n'est jamais publiée, et le réseau proxy est partagé avec d'autres stacks.
-      - GITDRIVE_CONSOLE_ADDR=off
+      # Console publiée en HTTPS sur le même nom que /mcp, réservée aux adresses de GITDRIVE_OWNER_EMAILS.
+      - GITDRIVE_CONSOLE_ADDR=:8081
+      - GITDRIVE_PUBLIC_URL=https://${TRAEFIK_HOST}
+      - GITDRIVE_OWNER_EMAILS=${GITDRIVE_OWNER_EMAILS:-}
       - GITDRIVE_ALLOWED_ORIGINS=${GITDRIVE_ALLOWED_ORIGINS:-}
       - GITDRIVE_GOOGLE_CLIENT_ID=${GITDRIVE_GOOGLE_CLIENT_ID:-}
       # Suffixe _SECRET : PulsarCD en fait un secret Docker, lu dans /run/secrets.
       - GITDRIVE_GOOGLE_CLIENT_SECRET=${GITDRIVE_GOOGLE_CLIENT_SECRET:-}
       - GITDRIVE_MICROSOFT_CLIENT_ID=${GITDRIVE_MICROSOFT_CLIENT_ID:-}
+      - GITDRIVE_MICROSOFT_CLIENT_SECRET=${GITDRIVE_MICROSOFT_CLIENT_SECRET:-}
       - GITDRIVE_MICROSOFT_TENANT=${GITDRIVE_MICROSOFT_TENANT:-common}
     networks:
       - proxy
@@ -58,16 +61,24 @@ services:
       labels:
         - "traefik.enable=true"
         - "traefik.http.services.gitdrive.loadbalancer.server.port=8080"
+        - "traefik.http.services.gitdrive-console.loadbalancer.server.port=8081"
 
-        # HTTPS : seul /mcp est public, les sondes restent internes
+        # HTTPS : /mcp vers le serveur MCP, les sondes restent internes
         - "traefik.http.routers.gitdrive.rule=Host(`${TRAEFIK_HOST:?TRAEFIK_HOST doit contenir le nom public}`) && Path(`/mcp`)"
         - "traefik.http.routers.gitdrive.entrypoints=websecure"
         - "traefik.http.routers.gitdrive.tls.certresolver=letsencrypt"
         - "traefik.http.routers.gitdrive.middlewares=global@file"
         - "traefik.http.routers.gitdrive.service=gitdrive"
 
+        # HTTPS : tout le reste vers la console, qui exige une connexion
+        - "traefik.http.routers.gitdrive-console.rule=Host(`${TRAEFIK_HOST}`) && !Path(`/mcp`)"
+        - "traefik.http.routers.gitdrive-console.entrypoints=websecure"
+        - "traefik.http.routers.gitdrive-console.tls.certresolver=letsencrypt"
+        - "traefik.http.routers.gitdrive-console.middlewares=global@file"
+        - "traefik.http.routers.gitdrive-console.service=gitdrive-console"
+
         # HTTP : redirection vers HTTPS
-        - "traefik.http.routers.gitdrive-http.rule=Host(`${TRAEFIK_HOST}`) && Path(`/mcp`)"
+        - "traefik.http.routers.gitdrive-http.rule=Host(`${TRAEFIK_HOST}`)"
         - "traefik.http.routers.gitdrive-http.entrypoints=web"
         - "traefik.http.routers.gitdrive-http.middlewares=redirect-to-https@file"
         - "traefik.http.routers.gitdrive-http.service=noop@internal"

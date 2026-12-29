@@ -11,18 +11,24 @@ HTTPS et le pare-feu applicatif (`global@file`) : `compose.remote.yaml` et Caddy
    obligatoires, sinon la construction et le déploiement échouent :
    - `TRAEFIK_HOST` : le nom public ;
    - `GITDRIVE_NODE_HOSTNAME` : le nœud qui porte les volumes. En changer ne déplace pas les données.
-3. Construire puis déployer depuis PulsarCD.
+3. Pour se connecter à la console avec Google ou Microsoft, renseigner aussi :
+   - `GITDRIVE_OWNER_EMAILS` : vos adresses, séparées par des virgules ;
+   - `GITDRIVE_GOOGLE_CLIENT_ID` et `GITDRIVE_GOOGLE_CLIENT_SECRET`, ou `GITDRIVE_MICROSOFT_CLIENT_ID` et
+     `GITDRIVE_MICROSOFT_CLIENT_SECRET`. Les applications sont de type web, avec l'adresse de retour
+     `https://TRAEFIK_HOST/oauth/callback` : voir [CONNECTEURS.md](CONNECTEURS.md).
+4. Construire puis déployer depuis PulsarCD.
 
-`GITDRIVE_GOOGLE_CLIENT_SECRET` devient un secret Docker, que GitDrive lit dans `/run/secrets`. Un secret existant n'est
+Les variables `_CLIENT_SECRET` deviennent des secrets Docker, que GitDrive lit dans `/run/secrets`. Un secret existant n'est
 pas mis à jour : pour le remplacer, le supprimer du cluster depuis PulsarCD, puis redéployer.
 
 ## Administrer
 
-Seul `https://TRAEFIK_HOST/mcp` est publié. La console est désactivée dans cette stack : tout se fait en ligne de
-commande, sur le nœud choisi. `gitdrive` est ici le nom de la stack :
+`https://TRAEFIK_HOST` ouvre la [console](CONSOLE.md), `/mcp` sert les assistants. Tant que l'étape 3 n'est pas faite, la
+console s'ouvre avec la clé donnée par `gitdrive console key`. Tout peut aussi se faire en ligne de commande, sur le nœud choisi. `gitdrive` est ici le nom de la stack :
 
 ```sh
 c=$(docker ps -q -f label=com.docker.swarm.service.name=gitdrive_gitdrive)
+docker exec "$c" gitdrive console key
 docker exec "$c" gitdrive workspace init atlas
 docker exec -it "$c" gitdrive account add google perso
 docker exec -it -w /data/repos/atlas "$c" vi .gitdrive.yaml

@@ -143,7 +143,7 @@ Le serveur expose `/mcp` en **Streamable HTTP**. L’implémentation utilise un 
 
 **Risque produit** — Une personne qui ne dispose que d’une offre ChatGPT individuelle ne peut pas, à cette date, connecter un serveur MCP personnalisé. ChatGPT est donc reporté après la V1.
 
-Un connecteur distant ne peut pas utiliser directement le `localhost` du serveur personnel. Le mode distant est désactivé à l’installation. Lorsqu’il est activé, seuls le point d’accès MCP et les routes nécessaires à l’authentification sont publiés. La console d’administration reste privée. Les capacités des clients évoluent, voir les [références techniques](#12-références-techniques).
+Un connecteur distant ne peut pas utiliser directement le `localhost` du serveur personnel. Le mode distant est désactivé à l’installation. Lorsqu’il est activé, seuls le point d’accès MCP et les routes nécessaires à l’authentification sont publiés. La console d’administration reste privée, sauf publication décidée par le propriétaire (annexe B). Les capacités des clients évoluent, voir les [références techniques](#12-références-techniques).
 
 ### 5.2 Outils de la V1
 
@@ -497,6 +497,7 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 |---|---|---|
 | Sens du pont | Synchronisation attendue en V2 | V1 en lecture sur les clouds, exigences V2 posées en section 3 |
 | Assistants | Claude seulement pour le moment | Jeton fixe suffisant, OAuth et ChatGPT reportés |
-| Accès distant | Domaine dédié du propriétaire : `drive.vinsot.fr` (précisé le 29 décembre 2026) | HTTPS sur le port 443, seul `/mcp` publié, domaine modifiable par `GITDRIVE_DOMAIN` |
+| Accès distant | Domaine dédié du propriétaire : `drive.vinsot.fr` (précisé le 29 décembre 2026) | HTTPS sur le port 443, domaine modifiable par `GITDRIVE_DOMAIN` |
+| Console | Accessible sur `https://drive.vinsot.fr` après connexion Google ou Microsoft (29 décembre 2026) | Publiée par la stack Swarm, adresses autorisées seulement. Reste privée avec Compose |
 | Corpus | Aucune dominance | Pas de format prioritaire parmi PDF, DOCX et XLSX |
 | Licence | MIT | Fichier `LICENSE` |

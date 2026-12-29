@@ -1,5 +1,5 @@
 // Package console is the private web interface of the owner. It is rendered on
-// the server, without script, and must never be published on the Internet.
+// the server, without script. It may only be published over HTTPS.
 package console
 
 import (
@@ -60,7 +60,11 @@ type Config struct {
 	// OAuthClient returns the application registered for a provider.
 	OAuthClient func(provider string) (cloud.OAuthClient, error)
 	// Hosts are accepted in addition to the local machine.
-	Hosts  []string
+	Hosts []string
+	// PublicURL is the address the console is published at, nil if it is not.
+	PublicURL *url.URL
+	// Owners are the addresses allowed to sign in with Google or Microsoft.
+	Owners []string
 	Logger *slog.Logger
 }
 
@@ -106,6 +110,8 @@ func New(cfg Config) http.Handler {
 	})
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) { c.loginPage(w, r, http.StatusOK, "") })
 	mux.HandleFunc("POST /login", c.login)
+	mux.HandleFunc("GET /login/{provider}", c.startSignIn)
+	mux.HandleFunc("GET "+callbackPath, c.oauthCallback)
 	mux.HandleFunc("POST /logout", c.logout)
 	for pattern, h := range map[string]func(*request) (*result, error){
 		"GET /{$}":                           c.home,
@@ -141,7 +147,7 @@ func (c *console) protect(next http.Handler) http.Handler {
 		// Not "no-referrer", with which browsers post forms with a null origin.
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
-		if !c.allowedHost(r.Host) {
+		if !c.allowedHost(r.Host) && !c.public(r) {
 			http.Error(w, "nom d'hôte non admis, voir GITDRIVE_CONSOLE_HOSTS", http.StatusForbidden)
 			return
 		}
@@ -167,7 +173,8 @@ func (c *console) loginPage(w http.ResponseWriter, r *http.Request, status int, 
 		c.internal(w, "GET /login", err)
 		return
 	}
-	c.render(w, status, "login", view{Title: "Connexion", Error: message, Data: err == nil})
+	c.render(w, status, "login", view{Title: "Connexion", Error: message, Data: map[string]bool{
+		"Key": err == nil, "Public": c.public(r), "Google": c.canSignIn(r, "google"), "Microsoft": c.canSignIn(r, "microsoft")}})
 }
 
 func (c *console) login(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +188,11 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 		c.loginPage(w, r, http.StatusForbidden, "Clé refusée.")
 		return
 	}
+	c.open(w, r, hash)
+}
+
+// open starts a session, closed when the console key changes.
+func (c *console) open(w http.ResponseWriter, r *http.Request, hash string) {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	id := base64.RawURLEncoding.EncodeToString(b)
@@ -194,25 +206,24 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 	c.sessions[id] = &session{keyHash: hash, expires: now.Add(sessionTTL)}
 	c.mu.Unlock()
 	c.Logger.Info("console login")
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: id, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	c.setCookie(w, r, cookieName, id, sessionTTL)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (c *console) logout(w http.ResponseWriter, r *http.Request) {
-	if ck, err := r.Cookie(cookieName); err == nil {
+	if ck, err := r.Cookie(c.cookie(r, cookieName)); err == nil {
 		c.mu.Lock()
 		delete(c.sessions, ck.Value)
 		c.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	c.setCookie(w, r, cookieName, "", 0)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 // authenticate returns the session of a request, nil if there is none. A new
 // console key closes the sessions opened with the previous one.
 func (c *console) authenticate(r *http.Request) (*session, error) {
-	ck, err := r.Cookie(cookieName)
+	ck, err := r.Cookie(c.cookie(r, cookieName))
 	if err != nil {
 		return nil, nil
 	}
@@ -223,11 +234,11 @@ func (c *console) authenticate(r *http.Request) (*session, error) {
 		return nil, nil
 	}
 	hash, err := c.Store.ConsoleKeyHash(r.Context())
-	if err != nil || hash != s.keyHash {
-		if errors.Is(err, control.ErrNotFound) {
-			err = nil
-		}
+	if err != nil && !errors.Is(err, control.ErrNotFound) {
 		return nil, err
+	}
+	if hash != s.keyHash { // Both are empty if no key was ever created.
+		return nil, nil
 	}
 	return s, nil
 }

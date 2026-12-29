@@ -21,7 +21,8 @@ func oauthClient(provider string) (cloud.OAuthClient, error) {
 		}
 		return c, nil
 	}
-	c := cloud.OAuthClient{ID: os.Getenv("GITDRIVE_MICROSOFT_CLIENT_ID"), Tenant: env("GITDRIVE_MICROSOFT_TENANT", "common")}
+	c := cloud.OAuthClient{ID: os.Getenv("GITDRIVE_MICROSOFT_CLIENT_ID"), Secret: os.Getenv("GITDRIVE_MICROSOFT_CLIENT_SECRET"),
+		Tenant: env("GITDRIVE_MICROSOFT_TENANT", "common")}
 	if c.ID == "" {
 		return c, errors.New("définir GITDRIVE_MICROSOFT_CLIENT_ID (voir docs/CONNECTEURS.md)")
 	}

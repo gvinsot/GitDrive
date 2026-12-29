@@ -35,7 +35,8 @@ type node struct {
 
 // fakeCloud serves one drive through both the Google and the Graph API.
 type fakeCloud struct {
-	t *testing.T
+	idToken string // Returned with the tokens, for sign-in.
+	t       *testing.T
 	sync.Mutex
 	nodes            map[string]*node
 	log              []string // Changed identifiers. A cursor is a position in it.
@@ -136,7 +137,7 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.refresh++
 		// Expires at once: every request refreshes, and must use the new token.
-		reply(200, args{"access_token": "access", "token_type": "Bearer", "expires_in": 1, "refresh_token": "refresh-" + strconv.Itoa(f.refresh)})
+		reply(200, args{"access_token": "access", "token_type": "Bearer", "expires_in": 1, "refresh_token": "refresh-" + strconv.Itoa(f.refresh), "id_token": f.idToken})
 		return
 	}
 	if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer access" {

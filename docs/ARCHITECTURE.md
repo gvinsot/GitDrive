@@ -46,6 +46,10 @@ court : d'abord figer la sélection, puis traiter des documents. L'état d'un do
 transaction, ce qui permet de reprendre après un arrêt sans doublon. Avant chaque pas et chaque lecture, `Service.refresh`
 efface les contributions des documents devenus inaccessibles. Les noms affichés sont relus dans l'index courant.
 
+**Connexion à la console.** Si `GITDRIVE_PUBLIC_URL` est définie, `/login/google` et `/login/microsoft` envoient vers le
+fournisseur, puis `/oauth/callback` vérifie l'adresse (`cloud.SignIn`) et la compare à `GITDRIVE_OWNER_EMAILS`. La même
+adresse de retour termine la connexion d'un drive. La clé d'accès reste utilisable.
+
 **Console.** Elle appelle les mêmes méthodes de `service` : la simulation montre exactement ce que voit un assistant.
 
 ## Données

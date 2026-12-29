@@ -19,16 +19,22 @@
 {{define "error"}}{{template "top" .}}<p><a href="/">Retour aux espaces</a></p>{{template "bottom" .}}{{end}}
 
 {{define "login"}}{{template "top" .}}
-{{if .Data}}
+{{with .Data}}
+{{if or .Google .Microsoft}}<p>Se connecter avec un compte autorisé pour configurer GitDrive.</p>
+<div class="row">{{if .Google}}<a class="button" href="/login/google">Continuer avec Google</a>{{end}}
+{{if .Microsoft}}<a class="button" href="/login/microsoft">Continuer avec Microsoft (Hotmail, Outlook)</a>{{end}}</div>
+{{else if .Public}}<p class="notice">La connexion avec Google ou Microsoft n'est pas encore configurée sur ce serveur : voir <code>docs/PULSARCD.md</code>.</p>{{end}}
+{{if .Key}}
+{{if or .Google .Microsoft}}<h2>Ou avec la clé d'accès</h2>{{end}}
 <form method="post" action="/login" class="stack">
-<label>Clé d'accès <input type="password" name="key" required autofocus autocomplete="current-password"></label>
+<label>Clé d'accès <input type="password" name="key" required autocomplete="current-password"></label>
 <button>Ouvrir la console</button>
 </form>
 <p class="hint">Clé perdue : <code>gitdrive console key</code> en crée une nouvelle.</p>
-{{else}}
-<p>Aucune clé d'accès n'existe encore. La créer sur le serveur, puis recharger cette page :</p>
-<pre>docker compose exec gitdrive gitdrive console key</pre>
-{{end}}
+{{else if not (or .Google .Microsoft)}}
+<p>Aucune clé d'accès n'existe encore. La créer dans le conteneur du serveur, puis recharger cette page :</p>
+<pre>gitdrive console key</pre>
+{{end}}{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "modes"}}

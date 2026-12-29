@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -45,9 +46,11 @@ Variables : GITDRIVE_ADDR (127.0.0.1:8080), GITDRIVE_DB_DIR (data/db),
 GITDRIVE_REPOS_DIR (data/repos), GITDRIVE_SYNC_INTERVAL (5s),
 GITDRIVE_ALLOWED_ORIGINS (origines de navigateur, séparées par des virgules),
 GITDRIVE_CONSOLE_ADDR (127.0.0.1:8081, ou off), GITDRIVE_CONSOLE_HOSTS (noms admis, hors machine locale),
+GITDRIVE_PUBLIC_URL (adresse https publique de la console, vide si elle est privée),
+GITDRIVE_OWNER_EMAILS (adresses admises par la connexion Google ou Microsoft, séparées par des virgules),
 GITDRIVE_KEY_FILE (secrets/gitdrive.key), GITDRIVE_CLOUD_INTERVAL (2m), GITDRIVE_ACCESS_TTL (5m),
 GITDRIVE_GOOGLE_CLIENT_ID, GITDRIVE_GOOGLE_CLIENT_SECRET,
-GITDRIVE_MICROSOFT_CLIENT_ID, GITDRIVE_MICROSOFT_TENANT (common).
+GITDRIVE_MICROSOFT_CLIENT_ID, GITDRIVE_MICROSOFT_CLIENT_SECRET (console publique), GITDRIVE_MICROSOFT_TENANT (common).
 Une variable GITDRIVE_* vide est lue dans /run/secrets/NOM si ce fichier existe (secrets Docker).
 `
 
@@ -151,6 +154,10 @@ func (a *app) serve(ctx context.Context) error {
 	if err != nil || ttl <= poll {
 		return errors.New("GITDRIVE_ACCESS_TTL doit être une durée supérieure à GITDRIVE_CLOUD_INTERVAL")
 	}
+	public, err := publicURL(os.Getenv("GITDRIVE_PUBLIC_URL"))
+	if err != nil {
+		return err
+	}
 	if !extract.HasPDF() {
 		log.Warn("pdftotext is not installed: PDF files will have no text")
 	}
@@ -176,7 +183,8 @@ func (a *app) serve(ctx context.Context) error {
 		}
 		defer cln.Close()
 		h := console.New(console.Config{Store: a.store, Spaces: a.spaces, Service: srv.Service(), Accounts: srv.Accounts,
-			OAuthClient: oauthClient, Hosts: list("GITDRIVE_CONSOLE_HOSTS"), Logger: log})
+			OAuthClient: oauthClient, Hosts: list("GITDRIVE_CONSOLE_HOSTS"),
+			PublicURL: public, Owners: list("GITDRIVE_OWNER_EMAILS"), Logger: log})
 		servers[newHTTP(h)] = cln
 		log.Info("console listening", "address", cln.Addr().String())
 	}
@@ -202,6 +210,18 @@ func (a *app) serve(ctx context.Context) error {
 	cancel()
 	<-done
 	return err
+}
+
+// publicURL reads the address of the published console, nil if it is empty.
+func publicURL(address string) (*url.URL, error) {
+	if address == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("GITDRIVE_PUBLIC_URL doit être de la forme https://nom, sans chemin")
+	}
+	return u, nil
 }
 
 func (a *app) consoleKey(ctx context.Context) error {

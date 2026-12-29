@@ -1,10 +1,11 @@
 {{define "authorize"}}{{template "top" .}}
 {{with .Data}}{{with .Existing}}<p class="problem">L'alias « {{.Alias}} » désigne déjà {{.Identity}} ({{label .Provider}}). Continuer remplacera ce compte.</p>{{end}}
 <p>{{label .Request.Provider}} accorde la lecture de <strong>tout le drive</strong>. C'est GitDrive qui se limite ensuite aux dossiers montés.</p>
-<ol><li><a href="{{.Request.URL}}" target="_blank" rel="noopener noreferrer">Autoriser l'accès en lecture</a>, dans un nouvel onglet.</li>
+{{if .Automatic}}<p><a class="button" href="{{.Request.URL}}">Autoriser l'accès en lecture</a></p>
+{{else}}<ol><li><a href="{{.Request.URL}}" target="_blank" rel="noopener noreferrer">Autoriser l'accès en lecture</a>, dans un nouvel onglet.</li>
 <li>Le navigateur arrive sur une page inaccessible, dont l'adresse commence par <code>{{.Request.Redirect}}</code> : c'est normal.</li>
 <li>Copier cette adresse complète et la coller ici.</li></ol>
-<form method="post" action="/accounts/finish" class="stack"><label>Adresse de la page <input name="address" required autocomplete="off"></label><button>Connecter « {{.Request.Alias}} »</button></form>
+<form method="post" action="/accounts/finish" class="stack"><label>Adresse de la page <input name="address" required autocomplete="off"></label><button>Connecter « {{.Request.Alias}} »</button></form>{{end}}
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "browse"}}{{template "top" .}}

@@ -106,13 +106,21 @@ type Authorization struct {
 	state, verifier string
 }
 
-// Authorize prepares the connection of an account.
-func Authorize(provider, alias string, app OAuthClient) (*Authorization, error) {
+// Authorize prepares the connection of an account. callback is the address of
+// the console that receives the answer. If empty, the owner copies the address
+// of an unreachable local page.
+func Authorize(provider, alias string, app OAuthClient, callback string) (*Authorization, error) {
 	if !manifest.ValidAlias(alias) {
 		return nil, fmt.Errorf("alias de compte invalide %q (minuscules, chiffres, - et _)", alias)
 	}
+	if callback == "" && provider == manifest.ProviderOneDrive {
+		app.Secret = "" // Microsoft refuses it for the address of a desktop application.
+	}
 	z := &Authorization{Provider: provider, Alias: alias, app: app, cfg: config(provider, app),
 		state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier()}
+	if callback != "" {
+		z.cfg.RedirectURL = callback
+	}
 	prompt := "select_account"
 	if provider == manifest.ProviderGoogleDrive {
 		prompt = "consent"
@@ -162,7 +170,7 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 
 // Connect asks the owner to authorize an account from a terminal.
 func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAuthClient, in io.Reader, out io.Writer) (*control.Account, error) {
-	z, err := Authorize(provider, alias, app)
+	z, err := Authorize(provider, alias, app, "")
 	if err != nil {
 		return nil, err
 	}

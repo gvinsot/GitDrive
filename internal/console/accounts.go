@@ -29,7 +29,11 @@ func (c *console) connectAccount(r *request) (*result, error) {
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
-	z, err := cloud.Authorize(provider, strings.TrimSpace(r.PostFormValue("alias")), app)
+	callback := ""
+	if c.public(r.Request) && app.Secret != "" {
+		callback = c.callback()
+	}
+	z, err := cloud.Authorize(provider, strings.TrimSpace(r.PostFormValue("alias")), app, callback)
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
@@ -40,10 +44,15 @@ func (c *console) connectAccount(r *request) (*result, error) {
 	c.mu.Lock()
 	r.session.pending = z
 	c.mu.Unlock()
-	return &result{page: "authorize", title: "Connecter un compte", data: map[string]any{"Request": z, "Existing": existing}}, nil
+	return &result{page: "authorize", title: "Connecter un compte", data: map[string]any{"Request": z, "Existing": existing, "Automatic": callback != ""}}, nil
 }
 
 func (c *console) finishAccount(r *request) (*result, error) {
+	return c.finish(r, r.PostFormValue("address"))
+}
+
+// finish connects the pending account. address holds the answer of the provider.
+func (c *console) finish(r *request, address string) (*result, error) {
 	c.mu.Lock()
 	z := r.session.pending
 	c.mu.Unlock()
@@ -54,7 +63,7 @@ func (c *console) finishAccount(r *request) (*result, error) {
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
-	acc, err := accounts.Finish(r.Context(), z, r.PostFormValue("address"))
+	acc, err := accounts.Finish(r.Context(), z, address)
 	if err != nil {
 		return nil, userError{err.Error()}
 	}

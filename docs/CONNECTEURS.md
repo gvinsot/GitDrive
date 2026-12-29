@@ -18,7 +18,10 @@ Dans la [console Google Cloud](https://console.cloud.google.com/) :
    - Compte personnel : choisir **External**, puis publier l'application (**In production**). En statut
      « Testing », l'autorisation expire après 7 jours. L'application n'étant pas validée par Google, un
      avertissement s'affiche lors de la connexion.
-3. Créer un identifiant OAuth de type **Desktop app**.
+3. Créer un identifiant OAuth :
+   - console privée : type **Desktop app** ;
+   - console publiée : type **Web application**, avec l'URI de redirection `https://drive.vinsot.fr/oauth/callback`
+     (votre nom public). Y ajouter `http://127.0.0.1:53682/` pour garder la commande `account add`.
 4. Reporter l'identifiant et le secret dans `.env` : `GITDRIVE_GOOGLE_CLIENT_ID` et `GITDRIVE_GOOGLE_CLIENT_SECRET`.
 
 ### Microsoft
@@ -28,7 +31,9 @@ Dans le [centre d'administration Entra](https://entra.microsoft.com/), **App reg
 1. Types de comptes : organisations et comptes personnels, selon vos besoins.
 2. Ajouter la plateforme **Mobile and desktop applications** avec l'adresse de redirection `http://localhost`.
 3. Dans **API permissions**, ajouter les permissions déléguées Microsoft Graph `Files.Read` et `offline_access`.
-4. Reporter l'identifiant de l'application dans `GITDRIVE_MICROSOFT_CLIENT_ID`. Aucun secret n'est nécessaire.
+4. Reporter l'identifiant de l'application dans `GITDRIVE_MICROSOFT_CLIENT_ID`. Aucun secret n'est nécessaire pour une console privée.
+   Si la console est publiée, ajouter la plateforme **Web** avec `https://drive.vinsot.fr/oauth/callback`, créer un secret dans
+   **Certificates & secrets** et le reporter dans `GITDRIVE_MICROSOFT_CLIENT_SECRET`.
    Si l'application est réservée à une organisation, indiquer son identifiant dans `GITDRIVE_MICROSOFT_TENANT`.
 
 Relancer ensuite `docker compose up -d`.
