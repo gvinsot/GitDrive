@@ -35,7 +35,7 @@ de sortie sont vérifiés. État au 27 décembre 2026.
 
 - [x] Configuration HTTPS (Caddy) ne publiant que `/mcp`, `compose.remote.yaml`
 - [x] Relais vérifié en local avec un certificat interne
-- [ ] Déploiement sur le domaine public, DNS et certificat réel
+- [ ] Déploiement sur le domaine public `drive.vinsot.fr`, DNS et certificat réel
 - [ ] Essai documenté depuis un connecteur distant Claude et depuis Claude Code
 
 *Sortie : A02 sur le dépôt local.*

@@ -497,6 +497,6 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 |---|---|---|
 | Sens du pont | Synchronisation attendue en V2 | V1 en lecture sur les clouds, exigences V2 posées en section 3 |
 | Assistants | Claude seulement pour le moment | Jeton fixe suffisant, OAuth et ChatGPT reportés |
-| Accès distant | Domaine dédié du propriétaire | HTTPS sur le port 443, seul `/mcp` publié, domaine configuré hors du dépôt |
+| Accès distant | Domaine dédié du propriétaire : `drive.vinsot.fr` (précisé le 29 décembre 2026) | HTTPS sur le port 443, seul `/mcp` publié, domaine modifiable par `GITDRIVE_DOMAIN` |
 | Corpus | Aucune dominance | Pas de format prioritaire parmi PDF, DOCX et XLSX |
 | Licence | MIT | Fichier `LICENSE` |

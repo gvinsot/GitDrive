@@ -22,7 +22,7 @@ Ne pas utiliser `docker compose up` pour un essai : il monte `data/` et `secrets
 
 ```sh
 docker compose config -q
-GITDRIVE_DOMAIN=drive.example.org docker compose -f compose.yaml -f compose.remote.yaml config -q
+GITDRIVE_DOMAIN=drive.vinsot.fr docker compose -f compose.yaml -f compose.remote.yaml config -q
 ```
 
 - `.dockerignore` exclut tout sauf `go.mod`, `go.sum`, `cmd` et `internal` : y ajouter tout nouveau dossier nécessaire.

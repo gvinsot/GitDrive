@@ -49,10 +49,10 @@ claude mcp add --transport http gitdrive http://127.0.0.1:8080/mcp --header "Aut
 
 ### Depuis Claude, à distance
 
-Le domaine doit pointer vers la machine, avec les ports 80 et 443 ouverts.
+Le domaine, `drive.vinsot.fr` par défaut (variable `GITDRIVE_DOMAIN`), doit pointer vers la machine, avec les ports 80 et 443 ouverts.
 
 ```sh
-cp .env.example .env     # renseigner GITDRIVE_DOMAIN, GITDRIVE_UID et GITDRIVE_GID
+cp .env.example .env     # vérifier GITDRIVE_DOMAIN, GITDRIVE_UID et GITDRIVE_GID
 docker compose -f compose.yaml -f compose.remote.yaml up -d --build
 ```
 
@@ -61,7 +61,7 @@ et lui faire relayer `/mcp` vers `127.0.0.1:8080`.
 Si GitDrive tourne hors conteneur derrière un proxy de la même machine, le proxy doit envoyer `Host: 127.0.0.1` :
 sinon la protection contre le DNS rebinding répond `403`.
 
-Dans Claude : **Connectors → + Add → Add custom connector**, URL `https://VOTRE-DOMAINE/mcp`, puis
+Dans Claude : **Connectors → + Add → Add custom connector**, URL `https://drive.vinsot.fr/mcp`, puis
 **Sign-in method : API key**, **Send as : Authorization: Bearer**, et coller le jeton `gd_…`. Sur une offre Team ou
 Enterprise, tous les membres partagent ce jeton : lui donner des droits en conséquence.
 
