@@ -8,7 +8,7 @@
 {{if not .Whole}}<p>Les assistants doivent voir <strong>tout l'espace de la même façon</strong> : ses fichiers, ses sous-dépôts et ses drives, y compris les dossiers invisibles aujourd'hui et ceux qui seront ajoutés. Les exclusions sont conservées. Le droit de modifier les fichiers se règle à part, sous « Tout l'espace ».</p>
 <p>Pour garder un dossier privé, le choisir ci-dessous ou dans <a href="/spaces/{{$ws}}">les fichiers</a>, et le rendre invisible avant d'approuver.</p>{{end}}
 {{if .Changes}}<table><thead><tr><th>Dossier</th><th>Aujourd'hui</th><th>Après approbation</th></tr></thead><tbody>
-{{range .Changes}}<tr><td><strong>{{if and .After (ne .Path "/")}}<a href="/spaces/{{$ws}}/root?path={{.Path}}">{{.Path}}</a>{{else}}{{.Path}}{{end}}</strong></td><td>{{or .Before "absent"}}</td><td>{{or .After "retiré"}}</td></tr>{{end}}
+{{range .Changes}}<tr><td><strong>{{if and .After (ne .Path "/")}}<a href="/spaces/{{$ws}}/root?path={{.Path}}">{{.Path}}</a>{{else}}{{.Path}}{{end}}</strong>{{with .From}}<br><small>renommé, anciennement {{.}}</small>{{end}}</td><td>{{or .Before "absent"}}</td><td>{{or .After "retiré"}}</td></tr>{{end}}
 </tbody></table>{{else}}<p>Aucun droit ne change : seuls la présentation, les commentaires ou les formats de sortie diffèrent.</p>{{end}}
 <p class="hint">Tout nom ou texte rendu visible peut être transmis au fournisseur de l'assistant. Une révocation ne rappelle pas ce qui a déjà été transmis.</p>
 <form method="post" action="/spaces/{{$ws}}/approve"><input type="hidden" name="hash" value="{{.Hash}}"><button>{{icon "shield"}}Approuver ces droits</button></form>

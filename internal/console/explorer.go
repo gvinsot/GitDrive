@@ -69,6 +69,9 @@ func sharingOf(active *manifest.Manifest, sp *workspace.Space, p string) sharing
 	}
 	if r, ok := sp.Root(p); ok {
 		after = describeRoot(r)
+		if from, ok := renamed(active, sp.Roots())[r.Path]; ok { // Assistants still see it there.
+			s.Mode, before = from.MCP, ""
+		}
 	}
 	s.Pending = before != after
 	return s
@@ -133,7 +136,9 @@ type folderData struct {
 	Remove            *removal
 	Original          string
 	Readme            *preview
-	Drives            []driveLink // Set if a source can be mounted here.
+	Drives            []driveLink      // Set if a source can be mounted here.
+	Name              string           // Of the drive in the workspace, if any.
+	Account           *control.Account // Of the drive, if any.
 }
 
 // fileData is what the page of a file shows.
@@ -408,7 +413,7 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	if err != nil {
 		return nil, err
 	}
-	data := &folderData{Space: ws, Path: root.Path, Crumbs: trailCrumbs, Sharing: s, Root: &root, IsRoot: len(trail) == 0, ReadOnly: !writable, Item: it.ID, Original: original}
+	data := &folderData{Space: ws, Path: root.Path, Crumbs: trailCrumbs, Sharing: s, Root: &root, Name: path.Base(root.Path), Account: acc, IsRoot: len(trail) == 0, ReadOnly: !writable, Item: it.ID, Original: original}
 	if data.Delete = trashable(it, ""); data.IsRoot { // The mounted folder itself only leaves the space.
 		data.Delete, data.Remove = nil, &removal{Space: ws, Path: root.Path, Mount: m}
 	}

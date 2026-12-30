@@ -25,11 +25,13 @@
 <div popover id="pop-folder" class="dialog"><h2>Nouveau dossier</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Item" .Item "Kind" "local" "Name" "")}}</div>
 {{if .Drives}}<div popover id="pop-repository" class="dialog"><h2>Nouveau sous-dépôt Git</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Item" "" "Kind" "git_repository" "Name" "" "URL" "")}}</div>{{end}}
 <div popover id="pop-file" class="dialog"><h2>Nouveau fichier</h2>{{template "file-form" (dict "Space" $ws "In" .Path "Item" .Item "Name" "" "Type" "md" "Types" fileTypes)}}</div>{{end}}
+{{if and .IsRoot .Root.Remote}}<button class="quiet" popovertarget="pop-rename">{{icon "edit"}}Renommer</button>
+<div popover id="pop-rename" class="dialog"><h2>Renommer dans l'espace</h2>{{template "rename-form" (dict "Space" $ws "Path" .Path "Name" .Name)}}</div>{{end}}
 {{with .Remove}}{{template "remove" .}}{{end}}
 {{with .Delete}}{{template "delete" .}}{{end}}
 </div></div>
 <div class="facts">
-{{if .Root}}{{if ne .Root.Provider "git"}}<span class="chip source">{{icon .Root.Provider}}{{label .Root.Provider}}</span>{{end}}{{if .Root.Output}}<span class="chip">Livrables</span>{{end}}{{end}}
+{{if .Root}}{{if ne .Root.Provider "git"}}<span class="chip source">{{icon .Root.Provider}}{{label .Root.Provider}}{{with .Account}} · {{.Identity}}{{end}}</span>{{end}}{{if .Root.Output}}<span class="chip">Livrables</span>{{end}}{{end}}
 {{if or .Path .Root}}{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}{{end}}
 {{if .Root}}{{if .Root.Remote}}{{$n := len .Root.Mount.ExcludeFolders}}{{if or $n .IsRoot}}<a class="chip" href="/spaces/{{$ws}}/root/except?path={{.Path}}" title="Choisir les dossiers exclus">{{if $n}}Sauf {{plural $n "dossier" "dossiers"}}{{else}}Exclure des dossiers{{end}}</a>{{end}}{{end}}{{end}}
 {{if .ReadOnly}}<span class="chip">Lecture seule</span>{{end}}

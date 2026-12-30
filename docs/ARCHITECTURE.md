@@ -46,6 +46,11 @@ niveau, avec `crawlers` requêtes simultanées.
 d'un élément jusqu'au dossier monté, donc explorateur et `cloud.Volume`), listes de la console et aperçu. Tout nouvel accès à un drive
 doit passer par `Trail` avec le montage.
 
+**Drive renommé.** Le nom d'un drive est la fin du `path` de son montage, qui sert de clé à l'index et entre dans les identifiants MCP.
+Quand une politique donne un autre chemin à un montage par ailleurs identique (`spec`), `Index.pruneSources` déplace son contenu
+(`relocate`) au lieu de l'effacer : rien n'est relu, seuls les identifiants changent. La console reconnaît un renommage entre la
+politique active et le manifeste à approuver par `renamed` (`Mount.SameFolder`), pour ne pas le montrer comme un retrait et un ajout.
+
 **Sous-dépôts.** Un montage `git_repository` désigne un dépôt rangé hors de l'arbre de l'espace (`Repo.Sub`). `Index.Sync` l'indexe
 avec le reste. S'il a une `url`, `Server.runMirrors` en actualise la copie à chaque `GITDRIVE_CLOUD_INTERVAL`, en HTTPS seulement.
 

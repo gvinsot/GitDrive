@@ -94,8 +94,8 @@ Tout se passe dans une fenêtre, au-dessus du dossier où l'ajout est fait. Les 
    - **Tout sauf certains dossiers…**, voir [Exclure des dossiers](#exclure-des-dossiers) ;
    - **Ajouter**, sur la ligne d'un dossier. Cliquer sur un nom ouvre le dossier pour chercher plus loin.
 
-Le dossier prend le nom qu'il a dans le drive (« Google Drive » ou « OneDrive » pour un drive entier) et suit les droits de tout
-l'espace. La fenêtre permet un autre choix. « Nom, exclusions, aperçu… » règle le reste et liste ce qui sera inclus, sans rien enregistrer.
+Le dossier prend le nom qu'il a dans le drive, un drive entier celui que vous donnez, voir [Nommer un drive](#nommer-un-drive). Il suit les
+droits de tout l'espace. La fenêtre permet un autre choix. « Nom, exclusions, aperçu… » règle le reste et liste ce qui sera inclus, sans rien enregistrer.
 
 Le compte est connecté en lecture et en écriture. S'il l'a été en lecture seule par une version antérieure, « Autoriser l'écriture »,
 dans la fenêtre ou sur la page « Comptes », demande un nouvel accord au fournisseur.
@@ -104,6 +104,15 @@ dans la fenêtre ou sur la page « Comptes », demande un nouvel accord au fourn
 `google-drive-2`…). Si une autorisation expire, « Reconnecter » apparaît à l'ouverture du dossier et sur la page « Comptes », et
 refuse un autre compte que celui d'origine, même s'il porte le même nom. Pour en changer, retirer d'abord le compte. C'est aussi ce qu'il
 faut faire si GitDrive répond qu'un compte OneDrive connecté par une version antérieure ne peut pas être vérifié.
+
+### Nommer un drive
+
+Plusieurs drives du même fournisseur se distinguent par leur nom, dans la console comme pour les assistants. Il se choisit dans « Tout le
+drive », au moment de l'ajout. Un nom libre est proposé : « OneDrive », puis « OneDrive 2 »…
+
+Pour le changer, ouvrir le drive, puis **Renommer**. Cela vaut aussi pour un seul dossier d'un drive. Rien n'est renommé chez Google ou
+Microsoft, et les textes ne sont pas relus. Les assistants voient l'ancien nom jusqu'à votre approbation dans « Partage et droits ». Le compte
+utilisé est rappelé sous le nom : « OneDrive · Moi ».
 
 ### Exclure des dossiers
 

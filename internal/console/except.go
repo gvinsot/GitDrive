@@ -129,9 +129,10 @@ func (c *console) newDriveExcept(r *request) (*result, error) {
 		return c.unreadable(r, p, err)
 	}
 	ch.Space, ch.Action = p.to.Space, link([]string{"spaces", p.to.Space, "new-drive", "except"})
-	ch.Back = pickLink(p.to, p.account.Alias, "folder", p.here.ID, "mcp", r.FormValue("mcp"))
-	ch.Fields = []field{{"account", p.account.Alias}, {"in", p.to.In}, {"folder", p.here.ID}}
-	for _, name := range []string{"name", "index", "mcp", "write", "exclude"} { // Chosen in the other pages.
+	name := cmp.Or(r.FormValue("name"), p.name)
+	ch.Back = p.back(name, r.FormValue("mcp"))
+	ch.Fields = []field{{"account", p.account.Alias}, {"in", p.to.In}, {"folder", p.here.ID}, {"name", name}}
+	for _, name := range []string{"index", "mcp", "write", "exclude"} { // Chosen in the other pages.
 		if v := r.FormValue(name); v != "" {
 			ch.Fields = append(ch.Fields, field{name, v})
 		}

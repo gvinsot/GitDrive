@@ -111,7 +111,7 @@ mounts:
 ```
 
 Pour un drive entier, `folder_id` est l'identifiant de sa racine. `root` convient aussi. La console évite de recopier ces identifiants, voir
-[CONSOLE.md](CONSOLE.md#ajouter-un-dossier-dun-drive).
+[CONSOLE.md](CONSOLE.md#ajouter-un-dossier-dun-drive). Changer seulement `path` renomme le dossier dans l'espace, sans relire ses fichiers.
 
 Si le manifeste contient `share`, `index`, `mcp` et `write` peuvent être omis : le montage suit les droits de tout l'espace.
 

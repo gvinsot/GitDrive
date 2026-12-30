@@ -4,14 +4,17 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/index"
 	"github.com/gvinsot/GitDrive/internal/manifest"
+	"github.com/gvinsot/GitDrive/internal/workspace"
 )
 
 // A drive is added in a modal, above the folder it is added to:
@@ -297,6 +300,7 @@ type picked struct {
 	tabs    []tab
 	conn    cloud.Connector
 	here    cloud.Item
+	name    string          // Proposed for here in the workspace.
 	share   *manifest.Share // Rights on the whole workspace, if readable.
 	write   bool            // The account may change files.
 }
@@ -328,7 +332,31 @@ func (c *console) pick(r *request) (*picked, *result, error) {
 		res, err := c.unreadable(r, p, err)
 		return nil, res, err
 	}
+	if p.name = cleanName(p.here.Name); p.whole() {
+		p.name = cmp.Or(strings.TrimSpace(r.FormValue("whole")), c.wholeName(ctx, p))
+	}
 	return p, nil, nil
+}
+
+// whole reports whether the folder is the root of its drive.
+func (p *picked) whole() bool { return p.here.ParentID == "" }
+
+// wholeName proposes a name for a whole drive, whose own name means nothing in
+// the workspace. Several drives of a provider get different ones.
+func (c *console) wholeName(ctx context.Context, p *picked) string {
+	name := label(p.account.Provider)
+	sp, err := c.Spaces.Open(ctx, p.to.Space)
+	if err != nil {
+		return name
+	}
+	taken, err := sp.List(ctx, p.to.In)
+	if err != nil { // Adding the drive will tell why.
+		return name
+	}
+	for n := 2; slices.ContainsFunc(taken, func(e workspace.Entry) bool { return strings.EqualFold(e.Name, name) }); n++ {
+		name = fmt.Sprintf("%s %d", label(p.account.Provider), n)
+	}
+	return name
 }
 
 // unreadable explains in the modal why a drive cannot be read.
@@ -371,24 +399,24 @@ func (c *console) newDrive(r *request) (*result, error) {
 	}
 	return c.over(r, p.to, &modal{View: "pick", Title: addTitle(p.account.Provider), Icon: p.account.Provider, Data: map[string]any{
 		"Space": p.to.Space, "In": p.to.In, "Account": p.account, "Tabs": p.tabs, "Connect": connectLink(p.to, p.account.Provider, ""),
-		"Here": p.here, "Name": hereName(p), "Items": items, "Full": full, "MCP": m.MCP, "MCPModes": mcpModes, "Allow": allow}})
-}
-
-// driveName proposes the name of a mounted folder.
-func driveName(p *picked) string {
-	if p.here.ParentID == "" { // The whole drive, whose own name means nothing here.
-		return label(p.account.Provider)
-	}
-	return cleanName(p.here.Name)
+		"Here": p.here, "HereName": hereName(p), "Name": p.name, "Whole": p.whole(), "Items": items, "Full": full, "MCP": m.MCP, "MCPModes": mcpModes, "Allow": allow}})
 }
 
 // hereName is the name shown for the folder of a drive. The one that OneDrive
 // gives to its root is technical.
 func hereName(p *picked) string {
-	if p.here.ParentID == "" && p.here.Name == "root" {
+	if p.whole() && p.here.Name == "root" {
 		return label(p.account.Provider)
 	}
 	return p.here.Name
+}
+
+// back leads to the folder in the picker, with what was already chosen.
+func (p *picked) back(name, mcp string) string {
+	if !p.whole() {
+		name = "" // The picker only asks for the name of a whole drive.
+	}
+	return pickLink(p.to, p.account.Alias, "folder", p.here.ID, "mcp", mcp, "whole", name)
 }
 
 // rights reads what assistants may do in a mount. By default, it has the rights
@@ -409,7 +437,7 @@ func (p *picked) rights(r *request) manifest.Mount {
 
 // mount reads the settings of a mount.
 func (p *picked) mount(ctx context.Context, r *request) (m manifest.Mount, name string, err error) {
-	name = cmp.Or(strings.TrimSpace(r.FormValue("name")), driveName(p))
+	name = cmp.Or(strings.TrimSpace(r.FormValue("name")), p.name)
 	m = p.rights(r)
 	m.Path, m.Provider, m.Account = p.to.In+"/"+name, p.account.Provider, p.account.Alias
 	m.FolderID, m.Exclude, m.ExcludeFolders = p.here.ID, patterns(r.FormValue("exclude")), excepted(r)
@@ -448,7 +476,7 @@ func (c *console) optionsOf(r *request, p *picked, problem string) (*result, err
 		Items                          []index.PreviewItem
 		Included, Excluded             int
 	}{Space: p.to.Space, In: p.to.In, Name: name, HereName: hereName(p), Exclude: strings.Join(m.Exclude, "\n"), Account: p.account, Here: p.here, Mount: m, Write: *m.Write,
-		Back: pickLink(p.to, p.account.Alias, "folder", p.here.ID, "mcp", m.MCP), IndexModes: indexModes, MCPModes: mcpModes}
+		Back: p.back(name, m.MCP), IndexModes: indexModes, MCPModes: mcpModes}
 	for _, f := range m.ExcludeFolders {
 		data.Except = append(data.Except, tickedBox(f))
 	}

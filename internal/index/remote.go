@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -86,11 +87,13 @@ func spec(r manifest.Root) string {
 }
 
 // pruneSources erases the roots that the policy no longer defines identically.
-func pruneSources(ctx context.Context, tx *sql.Tx, policy *manifest.Manifest) error {
-	current := map[string]string{}
+// Those that were only renamed keep their content: reading a whole drive again
+// may take hours.
+func (x *Index) pruneSources(ctx context.Context, tx *sql.Tx, policy *manifest.Manifest) error {
+	current := map[string]manifest.Root{} // Those without content, in the end.
 	for _, r := range policy.Roots() {
 		if r.Remote() && r.NamesVisible() {
-			current[r.Path] = spec(r)
+			current[r.Path] = r
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT root, spec FROM sources`)
@@ -98,25 +101,112 @@ func pruneSources(ctx context.Context, tx *sql.Tx, policy *manifest.Manifest) er
 		return err
 	}
 	defer rows.Close()
-	var gone []string
+	gone := map[string]string{}
 	for rows.Next() {
 		var root, sp string
 		if err := rows.Scan(&root, &sp); err != nil {
 			return err
 		}
-		if current[root] != sp {
-			gone = append(gone, root)
+		if r, ok := current[root]; ok && spec(r) == sp {
+			delete(current, root)
+		} else {
+			gone[root] = sp
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, root := range gone {
-		if err := purge(ctx, tx, root); err != nil {
+	type move struct {
+		from string
+		to   manifest.Root
+	}
+	var moves []move
+	for _, root := range slices.Sorted(maps.Keys(gone)) {
+		renamed := false
+		for _, p := range slices.Sorted(maps.Keys(current)) {
+			// Some names hide all that is below them.
+			if r := current[p]; spec(r) == gone[root] && sensitive(p) == sensitive(root) {
+				moves, renamed = append(moves, move{root, r}), true
+				delete(current, p)
+				break
+			}
+		}
+		if !renamed {
+			if err := purge(ctx, tx, root); err != nil {
+				return err
+			}
+		}
+	}
+	for n := 0; len(moves) > 0; n++ {
+		m, to := moves[0], moves[0].to.Path
+		moves = moves[1:]
+		if slices.ContainsFunc(moves, func(o move) bool { return o.from == to }) {
+			// Names were exchanged. No root has such a path.
+			to = fmt.Sprintf("//%d", n)
+			moves = append(moves, move{to, m.to})
+		}
+		if err := x.relocate(ctx, tx, m.to.Mount(), m.from, to); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// relocate gives another path, which must be free, to all that is derived from
+// a cloud root, hence other identifiers.
+func (x *Index) relocate(ctx context.Context, tx *sql.Tx, m *manifest.Mount, from, to string) error {
+	// Fragments refer to documents, whose identifiers change first.
+	if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON`); err != nil {
+		return err
+	}
+	for _, kind := range []struct{ prefix, list, update string }{
+		{"doc_", `SELECT remote_id FROM documents WHERE root = ? AND remote_id <> ''`, `UPDATE documents SET id = ? WHERE id = ?`},
+		{"doc_", `SELECT remote_id FROM documents WHERE root = ? AND remote_id <> ''`, `UPDATE fragments SET doc_id = ? WHERE doc_id = ?`},
+		{"fld_", `SELECT id FROM remote_items WHERE root = ?`, `UPDATE folders SET id = ? WHERE id = ?`}, // Files change nothing.
+	} {
+		remotes, err := column(ctx, tx, kind.list, from)
+		if err != nil {
+			return err
+		}
+		update, err := tx.PrepareContext(ctx, kind.update)
+		if err != nil {
+			return err
+		}
+		defer update.Close()
+		for _, id := range remotes {
+			if _, err := update.ExecContext(ctx, x.remoteID(kind.prefix, m, to, id), x.remoteID(kind.prefix, m, from, id)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, q := range []string{
+		`UPDATE documents SET root = ?1, path = ?1 || substr(path, length(?2) + 1), parent = ?1 || substr(parent, length(?2) + 1)
+WHERE root = ?2 AND remote_id <> ''`,
+		`UPDATE folders SET root = ?1, path = ?1 || substr(path, length(?2) + 1), parent = ?1 || substr(parent, length(?2) + 1)
+WHERE root = ?2 AND path <> root`,
+		`UPDATE remote_items SET root = ?1 WHERE root = ?2`, `UPDATE sources SET root = ?1 WHERE root = ?2`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, to, from); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func column(ctx context.Context, tx *sql.Tx, query string, arguments ...any) (out []string, err error) {
+	rows, err := tx.QueryContext(ctx, query, arguments...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // purge erases everything derived from a cloud root.
@@ -357,8 +447,12 @@ func (r *Remote) storeItems(ctx context.Context, tx *sql.Tx, t *tree) (changed b
 
 // id identifies a cloud object in this root, whatever its name and location.
 func (r *Remote) id(prefix, remote string) string {
-	m := r.Root.Mount()
-	return r.Index.id(prefix, "cloud\x00"+m.Path+"\x00"+m.Account+"\x00"+m.DriveID+"\x00"+remote)
+	return r.Index.remoteID(prefix, r.Root.Mount(), r.Root.Path, remote)
+}
+
+// remoteID identifies an object of a drive mounted at a path.
+func (x *Index) remoteID(prefix string, m *manifest.Mount, at, remote string) string {
+	return x.id(prefix, "cloud\x00"+at+"\x00"+m.Account+"\x00"+m.DriveID+"\x00"+remote)
 }
 
 func (r *Remote) storeDocuments(ctx context.Context, tx *sql.Tx, list []placed) error {

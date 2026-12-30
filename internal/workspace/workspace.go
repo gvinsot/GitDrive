@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"go.yaml.in/yaml/v4"
@@ -218,6 +219,28 @@ func (m *Manager) ExcludeFolders(ctx context.Context, name, path string, folders
 			return err
 		}
 		setField(list.Content[i], "exclude_folders", &n)
+		return nil
+	})
+}
+
+// RenameMount commits another path for the mount of a drive, whose content does
+// not change. The new manifest is not approved.
+func (m *Manager) RenameMount(ctx context.Context, name, from, to string) error {
+	if !strings.EqualFold(from, to) { // Else only this mount may have this name.
+		if err := m.Free(ctx, name, to); err != nil {
+			return err
+		}
+	}
+	return m.edit(ctx, name, "Renomme "+from+" en "+to, func(doc *yaml.Node) error {
+		key, list, i := find(doc, from)
+		if key != "mounts" {
+			return fmt.Errorf("dossier %q absent du manifeste commité", from)
+		}
+		var n yaml.Node
+		if err := n.Encode(to); err != nil {
+			return err
+		}
+		setField(list.Content[i], "path", &n)
 		return nil
 	})
 }

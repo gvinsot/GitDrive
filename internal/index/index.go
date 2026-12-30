@@ -259,7 +259,7 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 	}
 	// A cloud root whose definition changed is read again from scratch: a new
 	// exclusion must hide what was indexed before it.
-	if err := pruneSources(ctx, tx, policy); err != nil {
+	if err := x.pruneSources(ctx, tx, policy); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM folders WHERE root NOT IN (SELECT root FROM sources)`); err != nil {

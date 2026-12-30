@@ -70,6 +70,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
 - [x] Connexion d'un compte et ajout d'un dossier de drive dans une seule fenêtre, sans quitter le dossier ouvert
 - [x] Drive monté en entier, ou en entier sauf des dossiers choisis (`exclude_folders`), et retrait d'un drive, même inaccessible
+- [x] Nom choisi à l'ajout d'un drive entier, distinct des autres par défaut, et renommage sans relecture des textes
 - [ ] Essai par le propriétaire avec de vrais comptes
 
 *Sortie : A01, A03, A04, A05, A08 (lecture), A10. Nécessite des identifiants OAuth et quatre comptes de test.*
@@ -183,6 +184,8 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Les motifs `exclude` distinguent majuscules et minuscules, y compris sur OneDrive.
 - Un drive entier est relu toutes les six heures. Si cette relecture dure plus de cinq minutes (`GITDRIVE_ACCESS_TTL`), ce qui suppose des milliers
   de dossiers, le drive est indisponible pour les assistants jusqu'à la fin. Non mesuré sur un vrai drive.
+- Renommer un drive change les identifiants de ses fichiers et dossiers pour les assistants, comme un renommage dans Git. Ses documents sont
+  retirés des lots déjà lancés.
 - Drives partagés Google, raccourcis, dossiers partagés ajoutés à OneDrive et OCR ne sont pas pris en charge.
 
 ## Limites connues du lot 1a

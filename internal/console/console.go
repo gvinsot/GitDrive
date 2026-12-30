@@ -170,6 +170,7 @@ func New(cfg Config) http.Handler {
 		"GET /spaces/{ws}/root":              c.root,
 		"POST /spaces/{ws}/root":             c.updateRoot,
 		"POST /spaces/{ws}/root/remove":      c.removeRoot,
+		"POST /spaces/{ws}/root/rename":      c.renameRoot,
 		"GET /spaces/{ws}/root/except":       c.except,
 		"POST /spaces/{ws}/root/except":      c.saveExcept,
 		"POST /spaces/{ws}/connections":      c.createConnection,

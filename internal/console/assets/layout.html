@@ -48,7 +48,7 @@
 {{template "messages" $}}
 {{if eq .View "pick"}}{{template "pick" .Data}}{{else if eq .View "options"}}{{template "options" .Data}}
 {{else if eq .View "connect"}}{{template "connect" .Data}}{{else if eq .View "address"}}{{template "address" .Data}}
-{{else if eq .View "unreadable"}}{{template "unreadable" .Data}}{{else if eq .View "folder"}}{{template "folder-form" .Data}}{{else if eq .View "except"}}{{template "except" .Data}}{{end}}
+{{else if eq .View "unreadable"}}{{template "unreadable" .Data}}{{else if eq .View "folder"}}{{template "folder-form" .Data}}{{else if eq .View "except"}}{{template "except" .Data}}{{else if eq .View "rename"}}{{template "rename-form" .Data}}{{end}}
 </dialog></div>{{end}}</body></html>{{end}}
 
 {{define "crumbs"}}<nav class="crumbs" aria-label="Emplacement"><ol>{{range .}}<li><a href="{{.URL}}">{{.Name}}</a></li>{{end}}</ol></nav>{{end}}

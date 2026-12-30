@@ -298,6 +298,12 @@ func (mt *Mount) Skips(id string) bool {
 	return slices.ContainsFunc(mt.ExcludeFolders, func(f Folder) bool { return strings.EqualFold(f.ID, id) })
 }
 
+// SameFolder reports whether both mounts show the same folder of a drive,
+// whatever their paths and their rights.
+func (mt *Mount) SameFolder(o *Mount) bool {
+	return mt.FolderID != "" && mt.Provider == o.Provider && mt.Account == o.Account && mt.DriveID == o.DriveID && mt.FolderID == o.FolderID
+}
+
 func (o *Output) validate(share *Share) error {
 	if err := validatePath(o.Path); err != nil {
 		return err

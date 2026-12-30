@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -142,14 +143,47 @@ func describeRoot(r manifest.Root) string {
 	return strings.Join(parts, " · ")
 }
 
-type change struct{ Path, Before, After string }
+// renamed gives, for the new path of each drive that only got another name in
+// roots, what the active policy says of it.
+func renamed(active *manifest.Manifest, roots []manifest.Root) map[string]manifest.Root {
+	has := func(roots []manifest.Root, p string) bool {
+		return slices.ContainsFunc(roots, func(r manifest.Root) bool { return r.Path == p })
+	}
+	var gone []manifest.Root
+	for _, r := range active.Roots() {
+		if r.Remote() && !has(roots, r.Path) {
+			gone = append(gone, r)
+		}
+	}
+	out := map[string]manifest.Root{}
+	for _, r := range roots {
+		if !r.Remote() || has(active.Roots(), r.Path) {
+			continue
+		}
+		if i := slices.IndexFunc(gone, func(o manifest.Root) bool { return o.Mount().SameFolder(r.Mount()) }); i >= 0 {
+			out[r.Path] = gone[i]
+			gone = slices.Delete(gone, i, i+1)
+		}
+	}
+	return out
+}
+
+// change is a root whose rights or name change. From is its former path, if it
+// has another one.
+type change struct{ Path, From, Before, After string }
 
 func compare(active, head *manifest.Manifest) []change {
-	before, after := map[string]string{}, map[string]string{}
+	before, after, from := map[string]string{}, map[string]string{}, map[string]string{}
 	var paths []string
+	moved := renamed(active, head.Roots())
+	for p, r := range moved {
+		from[p] = r.Path
+	}
 	for _, r := range active.Roots() {
 		before[r.Path] = describeRoot(r)
-		paths = append(paths, r.Path)
+		if !slices.Contains(slices.Collect(maps.Values(from)), r.Path) {
+			paths = append(paths, r.Path)
+		}
 	}
 	for _, r := range head.Roots() {
 		after[r.Path] = describeRoot(r)
@@ -159,8 +193,9 @@ func compare(active, head *manifest.Manifest) []change {
 	}
 	var out []change
 	for _, p := range paths {
-		if before[p] != after[p] {
-			out = append(out, change{p, before[p], after[p]})
+		old := before[cmp.Or(from[p], p)]
+		if from[p] != "" || old != after[p] {
+			out = append(out, change{p, from[p], old, after[p]})
 		}
 	}
 	return out
@@ -413,7 +448,7 @@ func (c *console) removeRoot(r *request) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	active, err := c.Store.Policy(r.Context(), ws)
+	active, target, err := c.policies(r.Context(), ws)
 	if err != nil {
 		return nil, err
 	}
@@ -423,8 +458,8 @@ func (c *console) removeRoot(r *request) (*result, error) {
 	notice := toApprove + " Aucun fichier n'est supprimé."
 	if rt.Provider != manifest.ProviderGit {
 		notice = "« " + path.Base(p) + " » est retiré de l'espace. Aucun de ses fichiers n'est supprimé."
-		before, ok := manifest.Find(active.Roots(), p)
-		if !ok || before.Path != p { // Assistants never had it: there is nothing to review.
+		before, ok := activeRoot(active, target.Roots(), p)
+		if !ok { // Assistants never had it: there is nothing to review.
 			return &result{redirect: filesLink(ws, parent(p)), notice: notice}, nil
 		}
 		if before.MCP != manifest.MCPOff {
@@ -432,6 +467,66 @@ func (c *console) removeRoot(r *request) (*result, error) {
 		}
 	}
 	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: notice}, nil
+}
+
+// policies returns the active manifest and the one that edits apply to.
+func (c *console) policies(ctx context.Context, ws string) (active, target *manifest.Manifest, err error) {
+	if active, err = c.Store.Policy(ctx, ws); err != nil {
+		return nil, nil, err
+	}
+	if target, err = c.Spaces.Target(ctx, ws); err != nil {
+		return nil, nil, userError{err.Error()}
+	}
+	return active, target, nil
+}
+
+// activeRoot returns what the active policy says of the root that has a path in
+// the manifest to approve, false if it does not know it.
+func activeRoot(active *manifest.Manifest, roots []manifest.Root, p string) (manifest.Root, bool) {
+	if r, ok := renamed(active, roots)[p]; ok {
+		return r, true
+	}
+	r, ok := manifest.Find(active.Roots(), p)
+	return r, ok && r.Path == p
+}
+
+// renameRoot gives another name to a drive. Only GitDrive uses it: the drive
+// itself does not change.
+func (c *console) renameRoot(r *request) (*result, error) {
+	ctx, ws, name := r.Context(), r.PathValue("ws"), strings.TrimSpace(r.PostFormValue("name"))
+	rt, err := c.driveRoot(ctx, ws, r.PostFormValue("path"))
+	if err != nil {
+		return nil, err
+	}
+	p, err := newPath(parent(rt.Path), name)
+	if p == rt.Path {
+		return &result{redirect: filesLink(ws, p), notice: "Aucun changement."}, nil
+	}
+	if err == nil {
+		err = c.Spaces.RenameMount(ctx, ws, rt.Path, p)
+	}
+	if err != nil {
+		problem, err := refused(err)
+		if err != nil {
+			return nil, err
+		}
+		res, err := c.over(r, target{Space: ws, In: parent(rt.Path)}, &modal{View: "rename", Title: "Renommer « " + path.Base(rt.Path) + " »", Icon: rt.Provider,
+			Data: map[string]any{"Space": ws, "Path": rt.Path, "Name": name}})
+		if err != nil {
+			return nil, err
+		}
+		res.problem = problem
+		return res, nil
+	}
+	notice := "« " + path.Base(rt.Path) + " » s'appelle maintenant « " + name + " »."
+	active, target, err := c.policies(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	if before, ok := activeRoot(active, target.Roots(), p); ok && before.Path != p && before.MCP != manifest.MCPOff {
+		notice += " Les assistants voient encore « " + path.Base(before.Path) + " », jusqu'à votre approbation."
+	}
+	return &result{redirect: filesLink(ws, p), notice: notice}, nil
 }
 
 func (c *console) createConnection(r *request) (*result, error) {
