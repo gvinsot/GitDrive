@@ -33,7 +33,7 @@ func TestExplorerFolderTree(t *testing.T) {
 	b.login(e)
 	const at = "/spaces/atlas/files/"
 	left, right := explorerColumns(t, b.get(at+"Contrats", 200))
-	contains(t, left, `href="`+at+`Contrats" aria-current="page"`, at+"Contrats/RH", "Exclu du partage")
+	contains(t, left, `href="`+at+`Contrats#here" aria-current="page"`, at+"Contrats/RH", "Exclu du partage")
 	lacks(t, left, "atlas.md", "Supprimer", "Retirer")
 	contains(t, right, "atlas.md")
 	lacks(t, right, "Contrats/RH", "Supprimer RH", "Contrats/sub", "Contrats/lot")
@@ -44,9 +44,38 @@ func TestExplorerFolderTree(t *testing.T) {
 	b.post("/spaces/atlas/new-folder", 200, "in", "/Code", "kind", "local", "name", "Notes")
 	b.post("/spaces/atlas/new-folder", 200, "in", "/Code/Notes", "kind", "local", "name", "Suite")
 	left, right = explorerColumns(t, b.get(at+"Code/Notes", 200))
-	contains(t, left, "i-git_repository", `href="`+at+`Code/Notes" aria-current="page"`, at+"Code/Notes/Suite")
+	contains(t, left, "i-git_repository", `href="`+at+`Code/Notes#here" aria-current="page"`, at+"Code/Notes/Suite")
 	contains(t, right, "Aucun fichier à ce niveau")
 	lacks(t, right, "Suite", "Ce dossier est vide")
+}
+
+// On a small screen the menu is above the page: opening one of its folders must
+// leave it open on that folder, which #here designates in the next page.
+func TestExplorerMenuStaysOpen(t *testing.T) {
+	e := setup(t)
+	b := openConsole(e)
+	b.login(e)
+	const veil = `<a class="veil" href="#" aria-label="Fermer le menu"></a>`
+	for at, open := range map[string]string{
+		"/spaces/atlas":                   `<div class="tree" id="here"><a href="/spaces/atlas#here" aria-current="page"`,
+		"/spaces/atlas/files/Contrats":    `<div class="branch" id="here"><a href="/spaces/atlas/files/Contrats#here" aria-current="page"`,
+		"/spaces/atlas/files/Contrats/RH": `<div class="branch" id="here"><a href="/spaces/atlas/files/Contrats/RH#here" aria-current="page"`,
+	} {
+		page := b.get(at, 200)
+		left, _ := explorerColumns(t, page)
+		contains(t, left, open)
+		contains(t, page, veil)
+		if n := strings.Count(page, `id="here"`); n != 1 {
+			t.Errorf("%s: %d open folders, want 1", at, n)
+		}
+	}
+	// Any other entry shows its page, so the menu closes.
+	page := b.get("/spaces/atlas/connections", 200)
+	contains(t, page, `href="/spaces/atlas/connections" aria-current="page"`)
+	lacks(t, page, `id="here"`, `/connections#here"`)
+
+	css := b.get("/style.css", 200)
+	contains(t, css, ".side:has(#here:target) { display: block;", ".side:has(#here:target) + .veil { display: block;")
 }
 
 func TestExplorerDriveTree(t *testing.T) {
@@ -64,15 +93,15 @@ func TestExplorerDriveTree(t *testing.T) {
 
 		f.takeReads()
 		left, right = explorerColumns(t, b.get(at+"?item=sub", 200))
-		contains(t, left, `href="`+at+`?item=sub" aria-current="page"`, at+"?item=deep", "Archives")
-		lacks(t, left, "bail.md", `href="`+at+`" aria-current="page"`)
+		contains(t, left, `href="`+at+`?item=sub#here" aria-current="page"`, at+"?item=deep", "Archives")
+		lacks(t, left, "bail.md", `href="`+at+`#here" aria-current="page"`)
 		contains(t, right, "bail.md")
 		lacks(t, right, "Archives", "?item=deep")
 		if reads := f.takeReads(); !slices.Equal(reads, []string{"sub"}) {
 			t.Errorf("unexpected drive listings: %v", reads)
 		}
 		left, right = explorerColumns(t, b.get(at+"?item=deep", 200))
-		contains(t, left, at+"?item=sub", `href="`+at+`?item=deep" aria-current="page"`)
+		contains(t, left, at+"?item=sub", `href="`+at+`?item=deep#here" aria-current="page"`)
 		contains(t, right, "Ce dossier est vide")
 		left, _ = explorerColumns(t, b.get(at+"?item=bail", 200))
 		contains(t, left, at+"?item=sub")
@@ -96,7 +125,7 @@ func TestExplorerFolderPaging(t *testing.T) {
 	b.login(e)
 	const at = "/spaces/atlas/files/Grand"
 	left, right := explorerColumns(t, b.get(at, 200))
-	contains(t, left, at+"/d499", at+"?folders=500", "Dossiers suivants")
+	contains(t, left, at+"/d499", at+"?folders=500#here", "Dossiers suivants")
 	lacks(t, left, at+"/d500")
 	contains(t, right, "note.md")
 	lacks(t, right, "d499", "Dossiers suivants", "Fichiers suivants")
@@ -104,7 +133,7 @@ func TestExplorerFolderPaging(t *testing.T) {
 	contains(t, left, at+"/d500")
 	contains(t, right, "note.md")
 	left, _ = explorerColumns(t, b.get(at+"/d500", 200))
-	contains(t, left, `href="`+at+`/d500" aria-current="page"`, "Voir tous les dossiers")
+	contains(t, left, `href="`+at+`/d500#here" aria-current="page"`, "Voir tous les dossiers")
 }
 
 func TestExplorerFiles(t *testing.T) {

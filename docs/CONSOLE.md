@@ -40,7 +40,8 @@ La console s'ouvre sur le choix d'un **espace**, puis sur son explorateur. La ra
 création, modification ou suppression y est un commit, donc rien n'est perdu.
 
 Dans la **colonne de gauche**, cliquer sur un dossier pour déplier son chemin et voir ses sous-dossiers. Sur petit écran, ouvrir
-le menu en haut à gauche. Cette navigation fonctionne dans le dépôt de l'espace, les sous-dépôts Git, Google Drive et OneDrive.
+le menu en haut à gauche : il reste ouvert sur le dossier choisi, pour continuer à descendre. Toucher la page à côté du menu le ferme et
+montre les fichiers. Cette navigation fonctionne dans le dépôt de l'espace, les sous-dépôts Git, Google Drive et OneDrive.
 La colonne de droite liste uniquement les fichiers du dossier ouvert. Si le dossier ne contient que des sous-dossiers, elle indique
 « Aucun fichier à ce niveau ».
 

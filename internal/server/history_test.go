@@ -214,7 +214,7 @@ func TestHistoryPage(t *testing.T) {
 	// From the root there is no folder to filter on.
 	address := activityAddress(t, b.get("/spaces/atlas", 200))
 	left, right := explorerColumns(t, b.get(address, 200))
-	contains(t, left, `href="`+address+`" aria-current="page"`, `href="/spaces/atlas/files/Projets"`)
+	contains(t, left, `href="`+address+`" aria-current="page"`, `href="/spaces/atlas/files/Projets#here"`)
 	contains(t, right, "<h1>Historique</h1>", "Propriétaire <small>clé d'accès</small>", "Connexion", "test <small>assistant</small>", "Approbation du partage",
 		`<a href="/spaces/atlas">Tout l'espace</a>`, `<a href="/spaces/atlas/files/Noms/ailleurs.txt">/Noms/ailleurs.txt</a>`, "Suppression d'un fichier", "Conservé 30 jours", "l'ouvrir à gauche")
 	lacks(t, right, "Seulement «", "Plus ancien", `href="/spaces/atlas/files/Projets/plan.md"`) // It is deleted.
@@ -228,7 +228,7 @@ func TestHistoryPage(t *testing.T) {
 		left, right = explorerColumns(t, b.get(extractOne(t, right, `href="(/spaces/atlas/activity[^"]*)">[^«]*Seulement « Noms »`), 200))
 		contains(t, right, "Actions sur <strong>/Noms</strong>", "/Noms/ailleurs.txt", "Voir tout l'espace")
 		lacks(t, right, "/Projets", "Connexion", "Approbation")
-		contains(t, left, `href="/spaces/atlas/files/Noms"`)
+		contains(t, left, `href="/spaces/atlas/files/Noms#here"`)
 		_, right = explorerColumns(t, b.get(extractOne(t, right, `href="(/spaces/atlas/activity[^"]*)">[^«]*Voir tout l'espace`), 200))
 		contains(t, right, "Seulement « Noms »", "/Projets/plan.md")
 	}
@@ -330,11 +330,11 @@ func TestHistoryOfDrives(t *testing.T) {
 
 		address := activityAddress(t, b.get(at+"?item=sub", 200))
 		left, right := explorerColumns(t, b.get(address, 200))
-		contains(t, left, `href="`+at+`?item=sub"`, `href="`+address+`" aria-current="page"`)
+		contains(t, left, `href="`+at+`?item=sub#here"`, `href="`+address+`" aria-current="page"`)
 		contains(t, right, "Non confirmé, à vérifier", `<a href="`+at+`">/Cloud</a>`)
 		filtered := extractOne(t, right, `href="(/spaces/atlas/activity[^"]*)">[^«]*Seulement « Été_2025 »`)
 		left, right = explorerColumns(t, b.get(filtered, 200))
-		contains(t, left, `href="`+at+`?item=sub"`)
+		contains(t, left, `href="`+at+`?item=sub#here"`)
 		contains(t, right, "/Cloud/Été_2025/Notes/plan.md", "/Cloud/Été_2025/bail.md", "Lecture d'un fichier")
 		lacks(t, right, "Non confirmé", "Changement de nom")
 		// A drive that does not answer does not hide the history.
