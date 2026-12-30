@@ -64,6 +64,10 @@ par les portées → `addTool`, qui journalise et met en forme les erreurs → `
 - `INDEX_INCOMPLETE` tant que l'index n'a pas appliqué la politique active ;
 - le blocage des drives dont l'accès n'est plus vérifié depuis `GITDRIVE_ACCESS_TTL`.
 
+Les portées d'une connexion peuvent changer (`Store.SetScopes`) : elles sont relues à chaque requête et à chaque pas d'un lot, et tout ce qui en
+dépend doit les inclure, comme les curseurs (`fingerprint`) et le contrôle des lots (`checked`). `Service.Describe` avertit une connexion en lecture
+seule quand la politique permet d'écrire.
+
 **Écriture par MCP.** Les mêmes outils servent tous les stockages : `service/write.go` vérifie la politique approuvée et la portée, puis
 choisit :
 

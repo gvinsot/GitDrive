@@ -207,6 +207,12 @@ func everything(ws string) *control.Connection {
 	return &control.Connection{ID: "console", Name: "tous les droits", Workspace: ws, Scopes: control.Scopes}
 }
 
+// writable reports whether a policy lets assistants change something. Each of
+// them also needs the right to do so.
+func writable(m *manifest.Manifest) bool {
+	return slices.ContainsFunc(m.Roots(), manifest.Root.Writable)
+}
+
 // sharing shows what assistants may see, and the changes to approve.
 func (c *console) sharing(r *request) (*result, error) {
 	ws := r.PathValue("ws")
@@ -226,6 +232,7 @@ func (c *console) sharing(r *request) (*result, error) {
 		Changes                       []change
 		Share                         *manifest.Share // Approved or not, nil if unreadable.
 		Whole                         bool            // Assistants see the whole workspace.
+		ReadOnly                      []string        // Connections that may not write, although the workspace may be changed.
 		IndexModes, MCPModes          []option
 	}{Name: ws, Whole: active.Share != nil, IndexModes: indexModes, MCPModes: mcpModes[1:3]}
 
@@ -249,6 +256,17 @@ func (c *console) sharing(r *request) (*result, error) {
 		data.Problem = err.Error()
 	} else if data.Share = target.Share; target.Hash() != active.Hash() {
 		data.Pending, data.Hash, data.Changes = true, target.Hash(), compare(active, target)
+	}
+	if writable(active) {
+		conns, err := c.Store.Connections(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		for _, cn := range conns {
+			if cn.Workspace == ws && cn.Usable() && !cn.Has(control.ScopeWrite) {
+				data.ReadOnly = append(data.ReadOnly, cn.Name)
+			}
+		}
 	}
 	return &result{page: "sharing", title: "Partage et droits", space: ws, section: "sharing", data: data}, nil
 }
@@ -293,7 +311,8 @@ func (c *console) connections(r *request) (*result, error) {
 		Connections []connection
 		Scopes      []option
 		Whole       bool
-	}{Name: ws, Whole: active.Share != nil}
+		Writable    bool
+	}{Name: ws, Whole: active.Share != nil, Writable: writable(active)}
 	for _, s := range control.Scopes {
 		o := option{Value: s}
 		if slices.Contains(control.DefaultScopes, s) {
@@ -554,6 +573,31 @@ func (c *console) createConnection(r *request) (*result, error) {
 	}
 	c.done(r, control.Event{Action: control.ActionCreateConnection, Detail: conn.Name})
 	return &result{page: "token", title: "Nouvelle connexion", space: ws, section: "connections", data: map[string]any{"Space": ws, "Connection": conn, "Token": token}}, nil
+}
+
+// setScopes changes the rights of a connection, which keeps its token.
+func (c *console) setScopes(r *request) (*result, error) {
+	ws := r.PathValue("ws")
+	conn, err := c.Store.Connection(r.Context(), ws, r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	scopes := r.PostForm["scope"]
+	if len(scopes) == 0 {
+		return nil, userError{"Garder au moins un droit, ou révoquer la connexion."}
+	}
+	if conn, err = c.Store.SetScopes(r.Context(), conn.ID, scopes); errors.Is(err, control.ErrNotFound) {
+		return nil, err
+	} else if err != nil {
+		return nil, userError{err.Error()}
+	}
+	rights := make([]string, len(conn.Scopes))
+	for i, s := range conn.Scopes {
+		rights[i] = label(s)
+	}
+	c.done(r, control.Event{Action: control.ActionSetScopes, Detail: conn.Name + " : " + strings.Join(rights, ", ")})
+	return &result{redirect: link([]string{"spaces", ws, "connections"}),
+		notice: "Droits de « " + conn.Name + " » modifiés, avec le même jeton. Pour que l'assistant voie ses nouveaux outils, ouvrir une nouvelle conversation."}, nil
 }
 
 func (c *console) revokeConnection(r *request) (*result, error) {

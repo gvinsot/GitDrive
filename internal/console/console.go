@@ -181,6 +181,7 @@ func New(cfg Config) http.Handler {
 		"POST /spaces/{ws}/root/except":      c.saveExcept,
 		"POST /spaces/{ws}/connections":      c.createConnection,
 		"POST /spaces/{ws}/connections/{id}": c.revokeConnection,
+		"POST /spaces/{ws}/scopes/{id}":      c.setScopes,
 		"GET /spaces/{ws}/explore":           c.explore,
 		"GET /spaces/{ws}/read":              c.read,
 		"GET /accounts":                      c.accounts,

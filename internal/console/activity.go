@@ -91,6 +91,7 @@ var actions = map[string]string{
 	control.ActionRefreshMount:      "Actualisation d'un sous-dépôt",
 	control.ActionCreateConnection:  "Création d'une connexion MCP",
 	control.ActionRevokeConnection:  "Révocation d'une connexion MCP",
+	control.ActionSetScopes:         "Droits d'une connexion MCP",
 	control.ActionConnectAccount:    "Connexion d'un compte",
 	control.ActionRemoveAccount:     "Retrait d'un compte",
 	control.ActionReplaceConsoleKey: "Nouvelle clé d'accès à la console",

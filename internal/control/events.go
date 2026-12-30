@@ -51,6 +51,7 @@ const (
 	ActionRefreshMount      = "refresh_mount"
 	ActionCreateConnection  = "create_connection"
 	ActionRevokeConnection  = "revoke_connection"
+	ActionSetScopes         = "set_scopes"
 	ActionConnectAccount    = "connect_account"
 	ActionRemoveAccount     = "remove_account"
 	ActionReplaceConsoleKey = "replace_console_key"

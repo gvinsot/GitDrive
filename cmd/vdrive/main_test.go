@@ -55,6 +55,12 @@ func TestAdministration(t *testing.T) {
 		t.Error(out)
 	}
 	id := strings.Fields(must("token", "list"))[0]
+	if out := must("token", "scopes", id, "catalog.read,content.write"); !strings.Contains(out, "catalog.read, content.write") {
+		t.Error(out)
+	}
+	if out := must("token", "list"); !strings.Contains(out, "catalog.read,content.write") {
+		t.Error(out)
+	}
 	must("token", "revoke", id)
 	if out := must("token", "list"); !strings.Contains(out, "révoquée") {
 		t.Error(out)
@@ -82,13 +88,15 @@ func TestAdministration(t *testing.T) {
 		}
 		return out
 	}
-	done := []string{control.ActionCreateSpace, control.ActionApprove, control.ActionCreateConnection + " test", control.ActionRevokeConnection + " test",
+	done := []string{control.ActionCreateSpace, control.ActionApprove, control.ActionCreateConnection + " test",
+		control.ActionSetScopes + " test : catalog.read, content.write", control.ActionRevokeConnection + " test",
 		control.ActionReplaceConsoleKey, control.ActionReplaceConsoleKey}
 	if got := history(); !slices.Equal(got, done) {
 		t.Errorf("history %q", got)
 	}
 	for _, args := range [][]string{
 		{"workspace", "init", "atlas"}, {"workspace", "init", "../x"}, {"token", "revoke", "conn_x"},
+		{"token", "scopes", "conn_x", "catalog.read"}, {"token", "scopes", id, "catalog.read"}, {"token", "scopes", id, "admin"},
 		{"account", "add", "google", "perso"}, {"account", "add", "dropbox", "perso"},
 		{"account", "folders", "perso"}, {"account", "remove", "perso"},
 		{"token", "create", "-workspace", "autre", "-name", "x"},

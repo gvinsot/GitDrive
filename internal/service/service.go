@@ -398,10 +398,12 @@ func (s *Service) Describe(ctx context.Context, conn *control.Connection) (*Work
 		Limits:      Limits{DefaultItems, MaxItems, MaxChars, MaxResponseBytes, MaxWriteBytes, MaxJobFiles, MaxActiveJobs},
 		Warnings:    []Warning{},
 	}
+	readOnly := false // Although the workspace may be changed.
 	for _, r := range ss.policy.Roots() {
 		if r.MCP == manifest.MCPOff {
 			continue
 		}
+		readOnly = readOnly || r.Writable() && !conn.Has(control.ScopeWrite)
 		info := RootInfo{Path: r.Path, Provider: r.Provider, Index: r.Index, MCP: r.MCP, Output: r.Output, Status: "ready",
 			Writable: r.Writable() && conn.Has(control.ScopeWrite)}
 		if err := ss.tx.QueryRowContext(ctx, `SELECT id FROM folders WHERE path = ?`, r.Path).Scan(&info.ID); err != nil {
@@ -430,6 +432,10 @@ count(*) FILTER (WHERE status = 'unavailable') FROM documents WHERE root = ?`, r
 	}
 	if out.Warnings, err = ss.gaps(ctx, nil); err != nil {
 		return nil, err
+	}
+	if readOnly {
+		out.Warnings = append(out.Warnings, Warning{CodePolicyDenied, "cette connexion est en lecture seule, donc sans outil d’écriture, alors que l’espace permet d’écrire. " +
+			"Le propriétaire peut l’autoriser, sans changer de jeton : console, page « Connexions MCP », « Modifier », « modifier les fichiers »"})
 	}
 	if !fits(out) {
 		return nil, fail(CodeInternal, "description de l’espace trop volumineuse")

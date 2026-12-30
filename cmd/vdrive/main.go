@@ -39,6 +39,7 @@ const usage = `Usage :
   vdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read,jobs.run] [-ttl 2160h]
                                     ajouter content.write aux portées pour laisser modifier les fichiers
   vdrive token list
+  vdrive token scopes ID PORTÉES    remplace les portées d'une connexion, sans changer son jeton
   vdrive token revoke ID
   vdrive console key                crée ou remplace la clé d'accès à la console
   vdrive version
@@ -126,6 +127,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return a.tokenCreate(ctx, args[2:])
 	case command == "token list" && len(args) == 2:
 		return a.tokenList(ctx)
+	case command == "token scopes" && len(args) == 4:
+		return a.tokenScopes(ctx, args[2], args[3])
 	case command == "token revoke" && len(args) == 3:
 		return a.tokenRevoke(ctx, args[2])
 	case args[0] == "workspace" && len(args) == 3:
@@ -359,6 +362,17 @@ func (a *app) tokenCreate(ctx context.Context, args []string) error {
 	a.done(ctx, control.Event{Workspace: c.Workspace, Action: control.ActionCreateConnection, Detail: c.Name})
 	fmt.Fprintf(a.out, "Connexion %s, valable jusqu'au %s.\nJeton, affiché une seule fois :\n%s\n",
 		c.ID, c.Expires.Format(time.RFC3339), token)
+	return nil
+}
+
+// tokenScopes replaces the scopes of a connection, separated by commas.
+func (a *app) tokenScopes(ctx context.Context, id, scopes string) error {
+	c, err := a.store.SetScopes(ctx, id, strings.Split(scopes, ","))
+	if err != nil {
+		return err
+	}
+	a.done(ctx, control.Event{Workspace: c.Workspace, Action: control.ActionSetScopes, Detail: c.Name + " : " + strings.Join(c.Scopes, ", ")})
+	fmt.Fprintf(a.out, "Portées de %s : %s\n", c.Name, strings.Join(c.Scopes, ", "))
 	return nil
 }
 

@@ -64,6 +64,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Montage avec aperçu des fichiers inclus et exclus, modification des droits, commit du manifeste
 - [x] Revue des droits, puis approbation liée à l'empreinte affichée
 - [x] Connexions : création, révocation, simulation par les mêmes fonctions que les outils MCP
+- [x] Droits d'une connexion modifiables sans changer son jeton, et signalement d'une connexion restée en lecture seule
 - [x] Explorateur, recherche et lecture, [mode d'emploi](CONSOLE.md)
 - [x] Publication en HTTPS avec connexion Google ou Microsoft, limitée aux adresses du propriétaire
 - [x] Interface d'explorateur : choix de l'espace, arborescence, création, édition et suppression de fichiers et dossiers

@@ -145,6 +145,19 @@ Une connexion voit un espace entier : fichiers, sous-dépôts et drives, y compr
 création d'une connexion, dont les droits cochés (voir, lire, lancer des lots, modifier) valent pour tout l'espace. Seul un dossier à qui
 vous donnez ses propres droits fait exception.
 
+### Laisser un assistant modifier des fichiers
+
+Il faut **deux accords**, l'un pour l'espace, l'autre pour l'assistant :
+
+1. **Partage et droits** : cocher « Les assistants peuvent créer, modifier et supprimer des fichiers », appliquer, puis approuver.
+2. **Connexions MCP** : cocher « modifier les fichiers » à la création de la connexion ou, si elle existe déjà, par **Modifier**.
+
+S'il manque le second, les deux pages le signalent, et l'assistant n'a que des outils de lecture. **Modifier** garde le même jeton, donc rien n'est à
+changer dans l'assistant. L'effet est immédiat, mais il faut ouvrir une nouvelle conversation pour que l'assistant relise la liste de ses outils. S'il
+ne les voit toujours pas, déconnecter puis reconnecter VDrive dans ses réglages.
+
+### Ouvrir un ancien espace
+
 Un espace plus ancien était partagé dossier par dossier. Son ouverture est déjà préparée : « Les assistants ne voient pas encore tout
 l'espace » s'affiche sur ses pages jusqu'à votre accord. **Relire et approuver** liste ce qui change, puis un bouton l'active :
 

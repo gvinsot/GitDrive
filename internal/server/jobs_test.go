@@ -386,6 +386,35 @@ func TestJobFollowsAccessChanges(t *testing.T) {
 	}
 }
 
+// The rights of a connection may change while it has jobs.
+func TestJobFollowsConnectionRights(t *testing.T) {
+	e := setup(t)
+	cs, conn := e.connect(control.Scopes...)
+	sel := args{"folder_ids": []string{roots(t, cs)["/Contrats"].ID}}
+	done, _ := start(t, cs, "done", sel, findTerms)
+	e.finish()
+	if res := e.result(cs, args{"job_id": done.JobID}); res.Matches.Matched == 0 {
+		t.Fatalf("%+v", res)
+	}
+	set := func(scopes ...string) {
+		t.Helper()
+		if _, err := e.store.SetScopes(t.Context(), conn.ID, scopes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(control.ScopeCatalog, control.ScopeJobs)
+	if res := e.result(cs, args{"job_id": done.JobID}); res.Complete || res.Matches.Matched != 0 || len(res.Documents) != 0 {
+		t.Errorf("results on texts that may no longer be read: %+v", res)
+	}
+	running, _ := start(t, cs, "running", sel, inventory)
+	set(control.ScopeCatalog)
+	e.finish()
+	j, err := e.srv.jobStore("atlas").Get(t.Context(), conn.ID, running.JobID)
+	if err != nil || j.State != jobs.Cancelled || j.Reason != service.CodePolicyDenied {
+		t.Errorf("%v %+v", err, j)
+	}
+}
+
 func TestJobVersionChangeAndCancel(t *testing.T) {
 	e := setup(t)
 	e.many(150)

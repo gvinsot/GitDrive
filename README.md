@@ -135,14 +135,20 @@ Une connexion est en lecture seule par défaut. Pour qu'elle modifie des fichier
 
 1. `write: true` dans `share` ou sur un montage, dans le manifeste ou depuis « Partage » dans la console, puis l'approbation. C'est le
    cas d'un nouvel espace ;
-2. un jeton qui a la portée `content.write` : `vdrive token create … -scopes catalog.read,content.read,jobs.run,content.write` ;
+2. une connexion qui a le droit « modifier les fichiers » (portée `content.write`), à cocher à sa création. Pour une connexion existante, dont le
+   jeton ne change pas : console, « Connexions MCP », « Modifier », ou
+   `vdrive token scopes ID catalog.read,content.read,jobs.run,content.write` ;
 3. pour un drive, un compte connecté en écriture. C'est le cas de tout nouveau compte, voir [CONNECTEURS.md](docs/CONNECTEURS.md#écriture).
+
+Sans le point 2, l'assistant ne reçoit aucun outil d'écriture : 10 outils au lieu de 16. `describe_workspace` lui en donne alors la raison, et la
+console signale les connexions restées en lecture seule. Après un changement de droits, ouvrir une nouvelle conversation, car un assistant ne relit
+pas toujours la liste des outils en cours de route.
 
 Les changements d'un assistant s'appliquent aussitôt, sans relecture de votre part. Dans Git, chacun est un commit qui porte
 l'identifiant de la connexion. Les sorties (`outputs`), qui exigent une approbation, ne sont pas modifiables par ces outils.
 
 Un lot lancé par `start_job` n'est visible que de la connexion qui l'a créé, et ses résultats sont effacés après sept jours. Un jeton créé avant
-l'arrivée des lots n'a pas `jobs.run` : en créer un nouveau pour les utiliser.
+l'arrivée des lots n'a pas `jobs.run` : l'ajouter aux droits de sa connexion pour les utiliser.
 
 ### Déplacer des fichiers et des dossiers par lot
 

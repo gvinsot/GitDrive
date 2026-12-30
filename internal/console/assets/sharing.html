@@ -18,7 +18,8 @@
 {{if .Share}}<form method="post" action="/spaces/{{$ws}}/share-space" class="stack">
 {{template "modes" (dict "Index" .Share.Index "MCP" .Share.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}{{template "write" .Share.Write}}
 <p class="hint">Les droits propres à un dossier sont remplacés, ses exclusions sont conservées. Les changements sont à relire et à approuver.</p>
-<div class="row"><button>Appliquer à tout l'espace</button></div></form>{{end}}</section>
+<div class="row"><button>Appliquer à tout l'espace</button></div></form>{{end}}
+{{if .ReadOnly}}<p class="notice"><span>L'espace permet aux assistants d'écrire, mais {{range $i, $n := .ReadOnly}}{{if $i}}, {{end}}<strong>{{$n}}</strong>{{end}} n'en {{if eq (len .ReadOnly) 1}}a{{else}}ont{{end}} pas le droit : chaque connexion a le sien.</span> <a class="button small" href="/spaces/{{$ws}}/connections">Voir les connexions</a></p>{{end}}</section>
 <section class="panel"><h2>Dossiers actifs</h2>
 {{if .Roots}}<table><thead><tr><th>Dossier</th><th>Assistants</th><th>État</th><th></th></tr></thead><tbody>
 {{range .Roots}}<tr><td><a href="{{files $ws .Path}}">{{if eq .Provider "git"}}{{icon "folder"}}{{else}}{{icon .Provider}}{{end}}</a> <a href="{{files $ws .Path}}">{{.Path}}</a>{{if .Output}} <small>livrables</small>{{end}}<br><small>{{.Rights}}</small></td>
@@ -29,12 +30,17 @@
 <p class="hint">Pour donner ses propres droits à un dossier, l'ouvrir dans <a href="/spaces/{{$ws}}">les fichiers</a> et cliquer sur son étiquette de partage.</p></section>
 {{end}}{{template "bottom" .}}{{end}}
 
-{{define "connections"}}{{template "top" .}}{{with .Data}}{{$ws := .Name}}
+{{define "connections"}}{{template "top" .}}{{with .Data}}{{$ws := .Name}}{{$scopes := .Scopes}}{{$writable := .Writable}}
 <h1>Connexions MCP</h1><p class="hint">Chaque assistant se connecte avec son propre jeton, révocable à tout moment.</p>
-{{if .Whole}}<p class="notice">Une connexion donne accès à tout l'espace, selon les droits cochés à sa création.</p>{{end}}
+{{if .Whole}}<p class="notice">Une connexion donne accès à tout l'espace, selon ses propres droits.</p>{{end}}
 <section class="panel">{{if .Connections}}<table><thead><tr><th>Nom</th><th>Droits</th><th>Expire le</th><th>État</th><th></th></tr></thead><tbody>
-{{range .Connections}}<tr><td><strong>{{.Name}}</strong><br><small class="tight">{{.ID}}</small></td><td>{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{label $s}}{{end}}</td><td class="tight">{{date .Expires}}</td><td class="tight">{{.State}}</td>
-<td>{{if eq .State "active"}}<div class="row tight"><a class="button quiet small" href="/spaces/{{$ws}}/explore?as={{.ID}}">Simuler</a>
+{{range .Connections}}<tr><td><strong>{{.Name}}</strong><br><small class="tight">{{.ID}}</small></td><td>{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{label $s}}{{end}}{{if eq .State "active"}}{{if and $writable (not (.Has "content.write"))}}<br><small>Lecture seule : droit de modifier non coché.</small>{{else if and (not $writable) (.Has "content.write")}}<br><small>Lecture seule tant que <a href="/spaces/{{$ws}}/sharing">l'espace</a> ne permet pas d'écrire.</small>{{end}}{{end}}</td><td class="tight">{{date .Expires}}</td><td class="tight">{{.State}}</td>
+<td>{{if eq .State "active"}}{{$conn := .Connection}}<div class="row tight"><button class="quiet small" popovertarget="rights-{{.ID}}">Modifier</button>
+<div popover id="rights-{{.ID}}" class="dialog"><h2>Droits de « {{.Name}} »</h2>
+<form method="post" action="/spaces/{{$ws}}/scopes/{{.ID}}" class="stack"><fieldset>{{range $scopes}}<label class="check"><input type="checkbox" name="scope" value="{{.Value}}"{{if $conn.Has .Value}} checked{{end}}> {{label .Value}}</label>{{end}}</fieldset>
+{{if not $writable}}<p class="hint">« modifier les fichiers » n'a d'effet que si l'espace permet d'écrire, dans « Partage et droits ».</p>{{end}}
+<p class="hint">Le jeton ne change pas. Effet dès la prochaine demande de l'assistant.</p><button>Enregistrer</button></form></div>
+<a class="button quiet small" href="/spaces/{{$ws}}/explore?as={{.ID}}">Simuler</a>
 <form method="post" action="/spaces/{{$ws}}/connections/{{.ID}}"><button class="danger small">Révoquer</button></form></div>{{end}}</td></tr>{{end}}
 </tbody></table>{{else}}<p>Aucune connexion.</p>{{end}}</section>
 <section class="panel"><h2>Nouvelle connexion</h2>

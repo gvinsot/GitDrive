@@ -279,10 +279,10 @@ FROM documents d WHERE `+cond, args...).Scan(&e.Candidates, &e.KnownBytes, &e.Un
 // Wake receives a value when a job was created.
 func (s *Service) Wake() <-chan struct{} { return s.wake }
 
-// checked identifies the state of the index and of the policy for which the
-// accesses of a job were verified.
+// checked identifies the state of the index, of the policy and of the
+// connection for which the accesses of a job were verified.
 func (ss *session) checked() string {
-	b, _ := json.Marshal([]any{ss.state.Generation, ss.state.Commit, ss.policy.Hash()})
+	b, _ := json.Marshal([]any{ss.state.Generation, ss.state.Commit, ss.policy.Hash(), ss.conn.Scopes})
 	return string(b)
 }
 
@@ -379,6 +379,9 @@ func (s *Service) stepJob(ctx context.Context, store *jobs.Store, workspace stri
 	}
 	if err != nil {
 		return false, err
+	}
+	if !conn.Has(control.ScopeJobs) {
+		return false, store.Stop(ctx, job.ID, jobs.Cancelled, CodePolicyDenied)
 	}
 	var req StartRequest
 	if err := json.Unmarshal(job.Request, &req); err != nil {

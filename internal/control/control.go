@@ -53,6 +53,9 @@ type Connection struct {
 // Has reports whether the connection was granted a scope.
 func (c *Connection) Has(scope string) bool { return slices.Contains(c.Scopes, scope) }
 
+// Usable reports whether the connection is neither revoked nor expired.
+func (c *Connection) Usable() bool { return !c.Revoked && time.Now().Before(c.Expires) }
+
 // OpenSQLite opens a database with the settings shared by all VDrive files.
 func OpenSQLite(file string) (*sql.DB, error) {
 	// In a file: URI, a relative path would be read as a host name.
@@ -138,6 +141,18 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func checkScopes(scopes []string) error {
+	if len(scopes) == 0 {
+		return errors.New("at least one scope is required")
+	}
+	for _, sc := range scopes {
+		if !slices.Contains(Scopes, sc) {
+			return fmt.Errorf("unknown scope %q", sc)
+		}
+	}
+	return nil
+}
+
 // CreateConnection returns a new connection and its token. The token is
 // random, shown once, and only its hash is stored.
 func (s *Store) CreateConnection(ctx context.Context, workspace, name string, scopes []string, ttl time.Duration) (*Connection, string, error) {
@@ -150,13 +165,8 @@ func (s *Store) CreateConnection(ctx context.Context, workspace, name string, sc
 	if ttl < time.Minute {
 		return nil, "", errors.New("the lifetime must be at least one minute")
 	}
-	if len(scopes) == 0 {
-		return nil, "", errors.New("at least one scope is required")
-	}
-	for _, sc := range scopes {
-		if !slices.Contains(Scopes, sc) {
-			return nil, "", fmt.Errorf("unknown scope %q", sc)
-		}
+	if err := checkScopes(scopes); err != nil {
+		return nil, "", err
 	}
 	secret := make([]byte, 38)
 	_, _ = rand.Read(secret) // Never fails since Go 1.24.
@@ -172,7 +182,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, c.ID, name, workspace, strings.Join(scopes, " "),
 	return c, token, nil
 }
 
-const connColumns = `SELECT id, name, workspace, scopes, created, expires, revoked FROM connections `
+const (
+	connFields  = `id, name, workspace, scopes, created, expires, revoked`
+	connColumns = `SELECT ` + connFields + ` FROM connections `
+)
 
 func scanConnection(scan func(...any) error) (*Connection, error) {
 	var c Connection
@@ -225,6 +238,21 @@ func (s *Store) Connections(ctx context.Context) ([]*Connection, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// SetScopes replaces the scopes of a usable connection, whose token does not
+// change. They apply to its next request.
+func (s *Store) SetScopes(ctx context.Context, id string, scopes []string) (*Connection, error) {
+	if err := checkScopes(scopes); err != nil {
+		return nil, err
+	}
+	row := s.db.QueryRowContext(ctx, `UPDATE connections SET scopes = ? WHERE id = ? AND revoked = 0 AND expires > ? RETURNING `+connFields,
+		strings.Join(scopes, " "), id, time.Now().Unix())
+	c, err := scanConnection(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("connection %q: %w", id, ErrNotFound)
+	}
+	return c, err
 }
 
 // Revoke permanently disables a connection.
