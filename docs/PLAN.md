@@ -66,6 +66,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Explorateur, recherche et lecture, [mode d'emploi](CONSOLE.md)
 - [x] Publication en HTTPS avec connexion Google ou Microsoft, limitée aux adresses du propriétaire
 - [x] Interface d'explorateur : choix de l'espace, arborescence, création, édition et suppression de fichiers et dossiers
+- [x] Navigation dans les sous-dossiers à gauche et liste des fichiers à droite pour Git, les sous-dépôts, Google Drive et OneDrive
 - [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX, images
 - [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
 - [x] Connexion d'un compte et ajout d'un dossier de drive dans une seule fenêtre, sans quitter le dossier ouvert

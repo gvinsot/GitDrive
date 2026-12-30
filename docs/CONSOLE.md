@@ -39,13 +39,19 @@ La clé d'accès reste valable en secours. En créer une nouvelle ferme toutes l
 La console s'ouvre sur le choix d'un **espace**, puis sur son explorateur. La racine de l'espace est un dépôt Git local : chaque
 création, modification ou suppression y est un commit, donc rien n'est perdu.
 
+Dans la **colonne de gauche**, cliquer sur un dossier pour déplier son chemin et voir ses sous-dossiers. Sur petit écran, ouvrir
+le menu en haut à gauche. Cette navigation fonctionne dans le dépôt de l'espace, les sous-dépôts Git, Google Drive et OneDrive.
+La colonne de droite liste uniquement les fichiers du dossier ouvert. Si le dossier ne contient que des sous-dossiers, elle indique
+« Aucun fichier à ce niveau ».
+
 - **Nouveau → Fichier** : Markdown, YAML, JSON, CSV, texte, ou toute autre extension donnée dans le nom.
 - **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des PDF, DOCX et XLSX,
   images. L'onglet « Source » montre le texte brut.
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
-- **Supprimer** : l'icône de corbeille, dans la liste ou dans la page ouverte, supprime après confirmation un fichier, ou un dossier avec tout
-  son contenu. Il reste dans l'historique Git ou la corbeille du drive. Les drives et sous-dépôts ajoutés dans ce dossier sont seulement
-  retirés de l'espace, sans perdre de fichiers : la confirmation les nomme. Sur un drive ou un sous-dépôt, la même icône propose de le retirer.
+- **Supprimer** : l'icône de corbeille dans l'arborescence, dans la liste des fichiers ou sur la page ouverte supprime après
+  confirmation un fichier ou un dossier avec tout son contenu. Il reste dans l'historique Git ou la corbeille du drive.
+  Les drives et sous-dépôts ajoutés dans ce dossier sont seulement retirés de l'espace, sans perdre de fichiers.
+  La confirmation les nomme. Sur un drive ou un sous-dépôt, la même icône propose de le retirer.
   Dans un drive, un dossier qui contient un [dossier exclu](#exclure-des-dossiers) n'est pas supprimé : il l'emporterait sans
   que la console le montre.
 - **Nouveau → Dossier, Google Drive, OneDrive ou Sous-dépôt Git** ajoute un dossier à celui qui est ouvert, sans le quitter :

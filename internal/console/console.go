@@ -120,7 +120,8 @@ type result struct {
 	// The page belongs to a workspace: section is the open entry of the menu,
 	// path the open folder.
 	space, section, path string
-	modal                *modal // Drawn above the page.
+	trail                []crumb // Verified folders below the mount of a drive.
+	modal                *modal  // Drawn above the page.
 }
 
 // New returns the handler of the console.

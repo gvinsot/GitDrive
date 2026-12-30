@@ -37,15 +37,11 @@
 {{if .ReadOnly}}<span class="chip">Lecture seule</span>{{end}}
 {{if .Root}}{{with .Root.Mount}}{{with .URL}}<small>Copie de {{.}}</small>{{end}}{{end}}{{end}}</div>
 
-{{if .Folders}}<h2 class="group">Dossiers</h2><div class="cards folders">
-{{range .Folders}}<div class="card{{if .Hidden}} muted{{end}}"><a href="{{.URL}}">{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}
-<span class="card-text"><strong>{{.Name}}</strong><small>{{if .Hidden}}Exclu du partage{{else if and .Provider (ne .Provider "git")}}{{label .Provider}}{{else if ge .Items 0}}{{plural .Items "élément" "éléments"}}{{end}}</small></span>
-{{with .Sharing}}{{if .Pending}}<span class="dot" title="Partage à approuver"></span>{{else if ne .Mode "off"}}<span class="seen" title="Assistants : {{mode .Mode}}">{{icon "eye"}}</span>{{end}}{{end}}</a>{{with .Delete}}{{template "delete" .}}{{end}}{{with .Remove}}{{template "remove" .}}{{end}}</div>{{end}}</div>{{end}}
 {{if .Files}}<h2 class="group">Fichiers</h2><table class="listing"><thead><tr><th>Nom</th><th>Modifié</th><th>Taille</th>{{if not .ReadOnly}}<th></th>{{end}}</tr></thead><tbody>
 {{range .Files}}<tr{{if .Hidden}} class="muted"{{end}}><td><a href="{{.URL}}"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span><span>{{.Name}}</span>{{if .Hidden}}<small>exclu du partage</small>{{end}}</a></td><td>{{day .Modified}}</td><td>{{size .Size}}</td>{{if not $.Data.ReadOnly}}<td>{{with .Delete}}{{template "delete" .}}{{end}}</td>{{end}}</tr>{{end}}
 </tbody></table>{{end}}
-{{if not (or .Files .Folders)}}<div class="empty">{{icon "folder"}}<p>Ce dossier est vide.</p>{{if not .ReadOnly}}<p><button popovertarget="pop-file">{{icon "plus"}}Créer un fichier</button></p>{{end}}</div>{{end}}
-{{with .Next}}<p><a class="button quiet" href="{{.}}">Éléments suivants</a></p>{{end}}
+{{if not .Files}}<div class="empty">{{icon "files"}}<p>{{if .Folders}}Aucun fichier à ce niveau.{{else}}Ce dossier est vide.{{end}}</p>{{if not .ReadOnly}}<p><button popovertarget="pop-file">{{icon "plus"}}Créer un fichier</button></p>{{end}}</div>{{end}}
+{{with .Next}}<p><a class="button quiet" href="{{.}}">Fichiers suivants</a></p>{{end}}
 {{with .Readme}}<section class="panel readme markdown">{{.HTML}}</section>{{end}}
 {{end}}{{template "bottom" .}}{{end}}
 

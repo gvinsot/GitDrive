@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +18,92 @@ import (
 	"github.com/gvinsot/GitDrive/internal/manifest"
 	"github.com/gvinsot/GitDrive/internal/service"
 )
+
+// explorerColumns keeps assertions about a folder link independent of the
+// breadcrumbs, file listing and dialogs in the main panel.
+func explorerColumns(t *testing.T, page string) (string, string) {
+	t.Helper()
+	return extractOne(t, page, `(?s)<nav popover id="nav"[^>]*>(.*?)</nav>`),
+		extractOne(t, page, `(?s)<main>(.*?)</main>`)
+}
+
+func TestExplorerFolderTree(t *testing.T) {
+	e := setup(t)
+	b := openConsole(e)
+	b.login(e)
+	const at = "/spaces/atlas/files/"
+	left, right := explorerColumns(t, b.get(at+"Contrats", 200))
+	contains(t, left, `href="`+at+`Contrats" aria-current="page"`, at+"Contrats/RH", "Exclu du partage", "Supprimer RH")
+	lacks(t, left, "atlas.md")
+	contains(t, right, "atlas.md")
+	lacks(t, right, "Contrats/RH", "Supprimer RH", "Contrats/sub", "Contrats/lot")
+
+	b.post("/spaces/atlas/new-folder", 200, "in", "", "kind", "git_repository", "name", "Code")
+	b.post("/spaces/atlas/new-folder", 200, "in", "/Code", "kind", "local", "name", "Notes")
+	b.post("/spaces/atlas/new-folder", 200, "in", "/Code/Notes", "kind", "local", "name", "Suite")
+	left, right = explorerColumns(t, b.get(at+"Code/Notes", 200))
+	contains(t, left, "i-git_repository", `href="`+at+`Code/Notes" aria-current="page"`, at+"Code/Notes/Suite")
+	contains(t, right, "Aucun fichier à ce niveau")
+	lacks(t, right, "Suite", "Ce dossier est vide")
+}
+
+func TestExplorerDriveTree(t *testing.T) {
+	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, _ func(string) []string) {
+		e.commit(manifest.FileName, cloudManifest(provider, "'/RH/**'"))
+		f.set("deep", func(n *node) { n.parent, n.name, n.folder = "sub", "Archives", true })
+		b := openConsole(e)
+		b.login(e)
+		const at = "/spaces/atlas/files/Cloud"
+		left, right := explorerColumns(t, b.get(at, 200))
+		contains(t, left, "i-"+provider, at+"?item=sub", "Supprimer 2025", "Exclu du partage")
+		lacks(t, left, "note.txt", "Archives", "Personnel")
+		contains(t, right, "note.txt")
+		lacks(t, right, "?item=sub", "Supprimer 2025", "?item=rh")
+
+		f.takeReads()
+		left, right = explorerColumns(t, b.get(at+"?item=sub", 200))
+		contains(t, left, `href="`+at+`?item=sub" aria-current="page"`, at+"?item=deep", "Archives")
+		lacks(t, left, "bail.md", `href="`+at+`" aria-current="page"`)
+		contains(t, right, "bail.md")
+		lacks(t, right, "Archives", "?item=deep")
+		if reads := f.takeReads(); !slices.Equal(reads, []string{"sub"}) {
+			t.Errorf("unexpected drive listings: %v", reads)
+		}
+		left, right = explorerColumns(t, b.get(at+"?item=deep", 200))
+		contains(t, left, at+"?item=sub", `href="`+at+`?item=deep" aria-current="page"`)
+		contains(t, right, "Ce dossier est vide")
+		left, _ = explorerColumns(t, b.get(at+"?item=bail", 200))
+		contains(t, left, at+"?item=sub")
+		lacks(t, left, "?item=bail")
+	})
+}
+
+func TestExplorerFolderPaging(t *testing.T) {
+	e := setup(t)
+	for i := range 501 {
+		dir := filepath.Join(e.repo.Dir, "Grand", fmt.Sprintf("d%03d", i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".gitkeep"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.commit("Grand/note.md", "texte")
+	b := openConsole(e)
+	b.login(e)
+	const at = "/spaces/atlas/files/Grand"
+	left, right := explorerColumns(t, b.get(at, 200))
+	contains(t, left, at+"/d499", at+"?folders=500", "Dossiers suivants")
+	lacks(t, left, at+"/d500")
+	contains(t, right, "note.md")
+	lacks(t, right, "d499", "Dossiers suivants", "Fichiers suivants")
+	left, right = explorerColumns(t, b.get(at+"?folders=500", 200))
+	contains(t, left, at+"/d500")
+	contains(t, right, "note.md")
+	left, _ = explorerColumns(t, b.get(at+"/d500", 200))
+	contains(t, left, `href="`+at+`/d500" aria-current="page"`, "Voir tous les dossiers")
+}
 
 func TestExplorerFiles(t *testing.T) {
 	e := setup(t)

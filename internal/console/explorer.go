@@ -91,16 +91,13 @@ func crumbs(ws, p string) []crumb {
 	return out
 }
 
-// item is a line, or a card, of the explorer.
+// item is a file or a search result.
 type item struct {
-	Name, URL, Provider string
-	Folder, Hidden      bool
-	Size                int64
-	Modified            time.Time
-	Items               int
-	Sharing             *sharing
-	Delete              *deletion // Nil if it cannot be deleted here.
-	Remove              *removal  // Set for a drive or a separate repository.
+	Name, URL      string
+	Folder, Hidden bool
+	Size           int64
+	Modified       time.Time
+	Delete         *deletion
 }
 
 // removal is what the form that takes a mount out of the space needs.
@@ -127,7 +124,9 @@ type folderData struct {
 	Space, Path, Next string
 	Item              string // Folder of a drive, if any.
 	Crumbs            []crumb
-	Folders, Files    []item
+	Folders           []*navNode
+	NextFolders       string
+	Files             []item
 	Sharing           sharing
 	Root              *manifest.Root // The mount or output holding the folder.
 	IsRoot            bool
@@ -189,7 +188,8 @@ func (c *console) files(r *request) (*result, error) {
 		}
 	}
 	from, _ := strconv.Atoi(r.FormValue("from"))
-	return c.folder(ctx, active, sp, p, from)
+	folders, _ := strconv.Atoi(r.FormValue("folders"))
+	return c.folder(ctx, active, sp, p, from, folders)
 }
 
 // folderAt shows a folder that is not the one of the request.
@@ -206,7 +206,7 @@ func (c *console) folderAt(r *request, to target, p string) (*result, error) {
 	if root, ok := sp.Root(p); ok && root.Remote() && to.Item != "" {
 		return c.drive(r, root, sharingOf(active, sp, p)) // It reads the same item.
 	}
-	return c.folder(ctx, active, sp, p, 0)
+	return c.folder(ctx, active, sp, p, 0, 0)
 }
 
 // deletable describes how to delete an item of the repositories, or returns nil
@@ -234,8 +234,8 @@ func deletable(sp *workspace.Space, p string, folder bool, key string) *deletion
 	return d
 }
 
-// folder shows a folder of the repositories, starting from an entry.
-func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *workspace.Space, p string, from int) (*result, error) {
+// folder shows a folder of the repositories, paging folders and files independently.
+func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *workspace.Space, p string, from, folders int) (*result, error) {
 	ws := sp.Name
 	root, inRoot := sp.Root(p)
 	entries, err := sp.List(ctx, p)
@@ -256,12 +256,46 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 		}
 	}
 	data.Delete = deletable(sp, p, true, "")
-	from = min(max(from, 0), len(entries))
-	if len(entries) > from+pageSize {
-		data.Next = filesLink(ws, p, "from", strconv.Itoa(from+pageSize))
+	// List sorts folders first. A large tree must never push files off the page.
+	n := 0
+	for n < len(entries) && entries[n].Folder {
+		n++
 	}
-	for i, e := range entries {
-		if from == 0 && !e.Folder && strings.EqualFold(e.Name, "readme.md") && e.Size <= maxShown {
+	if folders < 0 || folders >= n {
+		folders = 0
+	}
+	if from < 0 || from >= len(entries)-n {
+		from = 0
+	}
+	offset := func(i int) string {
+		if i == 0 {
+			return ""
+		}
+		return strconv.Itoa(i)
+	}
+	if n > folders+pageSize {
+		data.NextFolders = filesLink(ws, p, "from", offset(from), "folders", offset(folders+pageSize))
+	}
+	for i, e := range entries[folders:min(n, folders+pageSize)] {
+		key := "folder" + strconv.Itoa(i)
+		node := &navNode{Name: e.Name, URL: filesLink(ws, e.Path), Items: e.Items,
+			Hidden: inRoot && index.Hidden(root, e.Path, true), Delete: deletable(sp, e.Path, true, key)}
+		if e.Mount != nil {
+			node.Provider = e.Mount.Provider
+			s := sharingOf(active, sp, e.Path)
+			node.Sharing = &s
+			if e.Mount.Provider != manifest.ProviderGit {
+				node.Remove = &removal{Space: ws, Path: e.Path, Key: key, Mount: e.Mount.Mount()}
+			}
+		}
+		data.Folders = append(data.Folders, node)
+	}
+	files := entries[n:]
+	if len(files) > from+pageSize {
+		data.Next = filesLink(ws, p, "from", offset(from+pageSize), "folders", offset(folders))
+	}
+	for i, e := range files {
+		if from == 0 && strings.EqualFold(e.Name, "readme.md") && e.Size <= maxShown {
 			raw, err := sp.Read(ctx, &e)
 			if err != nil {
 				return nil, err
@@ -277,23 +311,8 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 		if i < from || i >= from+pageSize {
 			continue
 		}
-		it := item{Name: e.Name, URL: filesLink(ws, e.Path), Folder: e.Folder, Size: e.Size, Modified: e.Modified, Items: e.Items,
-			Delete: deletable(sp, e.Path, e.Folder, strconv.Itoa(i))}
-		if e.Folder {
-			if e.Mount != nil {
-				it.Provider = e.Mount.Provider
-				s := sharingOf(active, sp, e.Path)
-				it.Sharing = &s
-				if e.Mount.Provider != manifest.ProviderGit {
-					it.Remove = &removal{Space: ws, Path: e.Path, Key: strconv.Itoa(i), Mount: e.Mount.Mount()}
-				}
-			}
-			it.Hidden = inRoot && index.Hidden(root, e.Path, true)
-			data.Folders = append(data.Folders, it)
-			continue
-		}
-		it.Hidden = inRoot && index.Hidden(root, e.Path, false)
-		data.Files = append(data.Files, it)
+		data.Files = append(data.Files, item{Name: e.Name, URL: filesLink(ws, e.Path), Size: e.Size, Modified: e.Modified,
+			Hidden: inRoot && index.Hidden(root, e.Path, false), Delete: deletable(sp, e.Path, false, strconv.Itoa(i))})
 	}
 	return &result{page: "folder", title: cmp.Or(path.Base(p), ws), space: ws, section: "files", path: p, data: data}, nil
 }
@@ -355,10 +374,15 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		it = trail[len(trail)-1]
 	}
 	writable := c.canWrite(ctx, acc.Provider, acc.Alias)
+	res := &result{space: ws, section: "files", path: root.Path}
 	trailCrumbs, p := crumbs(ws, root.Path), root.Path
 	for _, t := range trail {
 		p += "/" + t.Name
-		trailCrumbs = append(trailCrumbs, crumb{t.Name, filesLink(ws, root.Path, "item", t.ID)})
+		link := crumb{t.Name, filesLink(ws, root.Path, "item", t.ID)}
+		trailCrumbs = append(trailCrumbs, link)
+		if t.Folder {
+			res.trail = append(res.trail, link)
+		}
 	}
 	trashable := func(it cloud.Item, key string) *deletion {
 		if !writable {
@@ -374,7 +398,7 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	if strings.HasPrefix(it.URL, "https://") {
 		original = it.URL
 	}
-	res := &result{title: path.Base(p), space: ws, section: "files", path: root.Path}
+	res.title = path.Base(p)
 	if !it.Folder {
 		data := &fileData{Space: ws, Path: root.Path, Name: it.Name, Crumbs: trailCrumbs, Sharing: s, Size: it.Size, Modified: it.Modified,
 			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), Delete: trashable(it, "")}
@@ -424,12 +448,13 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		if m.Skips(ch.ID) {
 			continue // The page tells how many folders are left out.
 		}
-		e := item{Name: ch.Name, URL: filesLink(ws, root.Path, "item", ch.ID), Folder: ch.Folder, Size: ch.Size, Modified: ch.Modified,
-			Items: -1, Hidden: index.Hidden(root, p+"/"+ch.Name, ch.Folder), Delete: trashable(ch, strconv.Itoa(i))}
+		url := filesLink(ws, root.Path, "item", ch.ID)
+		hidden := index.Hidden(root, p+"/"+ch.Name, ch.Folder)
+		del := trashable(ch, strconv.Itoa(i))
 		if ch.Folder {
-			data.Folders = append(data.Folders, e)
+			data.Folders = append(data.Folders, &navNode{Name: ch.Name, URL: url, Hidden: hidden, Delete: del})
 		} else {
-			data.Files = append(data.Files, e)
+			data.Files = append(data.Files, item{Name: ch.Name, URL: url, Size: ch.Size, Modified: ch.Modified, Hidden: hidden, Delete: del})
 		}
 	}
 	res.page, res.data = "folder", data
@@ -877,25 +902,29 @@ func (c *console) search(r *request) (*result, error) {
 
 // nav is the frame of the pages of a workspace.
 type nav struct {
-	Space, Section, Path, Query string
-	Spaces                      []string
-	Tree                        []*navNode
-	Pending                     bool
-	Opening                     bool // Assistants do not see the whole workspace yet.
-	Problem                     bool
+	Space, Section, Query string
+	Spaces                []string
+	Tree                  navNode
+	Pending               bool
+	Opening               bool // Assistants do not see the whole workspace yet.
+	Problem               bool
 }
 
 type navNode struct {
 	Name, URL, Provider string
-	Open, Current       bool
+	Current, Hidden     bool
 	Children            []*navNode
-	More                bool
+	More                string
+	Items               int
+	Sharing             *sharing
+	Delete              *deletion
+	Remove              *removal
 }
 
 const maxNav = 100
 
 func (c *console) nav(ctx context.Context, res *result) (*nav, error) {
-	n := &nav{Space: res.space, Section: res.section, Path: res.path}
+	n := &nav{Space: res.space, Section: res.section}
 	var err error
 	if n.Spaces, err = c.Store.Workspaces(ctx); err != nil {
 		return nil, err
@@ -912,38 +941,54 @@ func (c *console) nav(ctx context.Context, res *result) (*nav, error) {
 	n.Problem = sp.Problem != nil
 	n.Pending = sp.Problem == nil && sp.Manifest.Hash() != active.Hash()
 	n.Opening = active.Share == nil
-	n.Tree, _, err = c.navLevel(ctx, sp, "", res.path)
-	return n, err
+	n.Tree.URL = filesLink(sp.Name, "")
+	return n, n.Tree.expand(ctx, sp, "", res)
 }
 
-// navLevel lists the folders of dir, opening those that lead to current.
-func (c *console) navLevel(ctx context.Context, sp *workspace.Space, dir, current string) (out []*navNode, more bool, err error) {
+// expand lists Git siblings on the way to the open folder. At the destination
+// reuse the page's listing and verified drive trail, without more provider calls.
+func (node *navNode) expand(ctx context.Context, sp *workspace.Space, dir string, res *result) error {
+	if dir == res.path {
+		for _, folder := range res.trail {
+			child := &navNode{Name: folder.Name, URL: folder.URL}
+			node.Children = []*navNode{child}
+			node = child
+		}
+		if data, ok := res.data.(*folderData); ok {
+			node.Current = true
+			node.Children, node.More = data.Folders, data.NextFolders
+			return nil
+		}
+		if len(res.trail) != 0 || isDrive(node.Provider) {
+			return nil
+		}
+	}
 	entries, err := sp.List(ctx, dir)
 	if errors.Is(err, workspace.ErrNotFound) {
-		return nil, false, nil
+		return nil
 	}
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	for _, e := range entries {
 		if !e.Folder {
 			break
 		}
-		open := manifest.Within(e.Path, current)
-		if len(out) >= maxNav && !open {
-			more = true
+		open := manifest.Within(e.Path, res.path)
+		if len(node.Children) >= maxNav && !open {
+			node.More = node.URL
 			continue
 		}
-		node := &navNode{Name: e.Name, URL: filesLink(sp.Name, e.Path), Open: open, Current: e.Path == current}
+		child := &navNode{Name: e.Name, URL: filesLink(sp.Name, e.Path)}
 		if e.Mount != nil {
-			node.Provider = e.Mount.Provider
+			child.Provider = e.Mount.Provider
 		}
-		if open && (e.Mount == nil || !e.Mount.Remote()) {
-			if node.Children, node.More, err = c.navLevel(ctx, sp, e.Path, current); err != nil {
-				return nil, false, err
+		if open {
+			if err := child.expand(ctx, sp, e.Path, res); err != nil {
+				return err
 			}
 		}
-		out = append(out, node)
+		node.Children = append(node.Children, child)
 	}
-	return out, more, nil
+	return nil
 }

@@ -263,7 +263,7 @@ func TestConsoleAccounts(t *testing.T) {
 			b.get("/accounts/connect?provider=dropbox", 400)
 			b.get("/accounts/connect?provider="+provider+"&alias=Mauvais+alias", 400)
 			page := b.get("/accounts/connect?provider="+provider+"&space=atlas&in=/", 200)
-			contains(t, page, "<dialog open", "<main inert", ">Contrats</strong>") // The folder stays behind.
+			contains(t, page, "<dialog open", "<main inert", `href="/spaces/atlas/files/Contrats"`, "ailleurs.md") // The folder stays behind.
 			u, _ := url.Parse(extractOne(t, page, `(https://login[^"]+)`))
 			back := u.Query().Get("redirect_uri") + "?code=code&state="
 			contains(t, b.post("/accounts/finish", 400, "address", back+"faux"), "ne correspond pas", "/accounts/finish", "<main inert")

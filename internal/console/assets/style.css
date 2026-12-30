@@ -38,6 +38,9 @@ main { max-width: 74rem; margin: 0 auto; padding: 1.5rem 1.5rem 4rem; min-width:
 .side a:not(.button) { display: flex; align-items: center; gap: .55rem; padding: .38rem .6rem; border-radius: 7px; color: inherit; text-decoration: none; } .side a:not(.button) > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side a:not(.button):hover { background: var(--hover); } .side a[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .side ul { list-style: none; margin: 0; padding: 0 0 0 .9rem; } .side ul ul { border-left: 1px solid var(--line); margin-left: 1.1rem; padding-left: .3rem; }
+.branch { display: flex; align-items: center; min-width: 10rem; } .branch > a { flex: 1; min-width: 0; } .branch > button { padding: .38rem; } .branch .seen { color: var(--ok); font-size: .85em; }
+:is(.branch, .listing) .ghost { color: var(--muted); } :is(.branch, .listing) .ghost:hover { color: var(--bad); }
+.side a.more:not(.button) { color: var(--accent); font-size: .87rem; }
 .links { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; } .links .dot { margin-left: auto; }
 @media (min-width: 60rem) {
   body.with-nav { display: grid; grid-template: "bar bar" 3.5rem "side main" 1fr / 17rem minmax(0, 1fr); } .with-nav .bar { grid-area: bar; }
@@ -91,8 +94,7 @@ p.notice.warn { background: var(--warn-soft); color: var(--warn); } .notice.ok {
 .mode-excerpts, .mode-metadata, .mode-aggregates { background: var(--ok-soft); color: var(--ok); } .chip.pending { background: var(--warn-soft); color: var(--warn); } .chip.bad { background: var(--bad-soft); color: var(--bad); }
 .hero { text-align: center; margin: 3rem 0 2rem; } .hero h1 { font-size: 2rem; } .hero p { color: var(--muted); margin: 0; }
 .cards { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); } .cards.spaces { gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); color: inherit; text-decoration: none; min-width: 0; } a.card:hover, .folders .card:hover { border-color: var(--accent); background: var(--hover); }
-.folders .card { display: flex; align-items: center; } .folders .card > a { flex: 1; min-width: 0; display: flex; align-items: center; gap: .75rem; padding: .75rem .9rem; color: inherit; text-decoration: none; } .folders .card > a > .i { width: 1.9rem; height: 1.9rem; } .folders .card > button { margin-right: .4rem; } :is(.folders, .listing) .ghost { color: var(--muted); } :is(.folders, .listing) .ghost:hover { color: var(--bad); } .card-text { min-width: 0; flex: 1; } .card-text strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .card-text small { display: block; } .seen { color: var(--ok); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); color: inherit; text-decoration: none; min-width: 0; } a.card:hover { border-color: var(--accent); background: var(--hover); }
 .spaces .card { display: flex; flex-direction: column; align-items: start; gap: .35rem; padding: 1.25rem; min-height: 11rem; margin: 0; } .spaces strong { font-size: 1.1rem; overflow-wrap: anywhere; }
 .tile { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 1.2rem; margin-bottom: .35rem; } .card-end { margin-top: auto; display: flex; gap: .5rem; align-items: center; }
 .create { border-style: dashed; box-shadow: none; } .inline { display: flex; gap: .5rem; width: 100%; } .inline input { flex: 1; min-width: 0; }

@@ -22,7 +22,7 @@
 <form method="post" action="/logout"><button class="ghost" title="Se déconnecter">{{icon "out"}}<span class="wide">Se déconnecter</span></button></form></div>{{end}}
 </header>
 {{with .Nav}}<nav popover id="nav" class="side" aria-label="Espace {{.Space}}"{{if $.Modal}} inert{{end}}>
-<div class="tree"><a href="/spaces/{{.Space}}"{{if and (eq .Section "files") (eq .Path "")}} aria-current="page"{{end}}>{{icon "home"}}<span>{{.Space}}</span></a>
+<div class="tree"><a href="/spaces/{{.Space}}"{{if .Tree.Current}} aria-current="page"{{end}}>{{icon "home"}}<span>{{.Space}}</span></a>
 {{template "tree" .Tree}}</div>
 <div class="links">
 <a href="/spaces/{{.Space}}/sharing"{{if eq .Section "sharing"}} aria-current="page"{{end}}>{{icon "shield"}}<span>Partage et droits</span>{{if .Pending}}<span class="dot" title="Changements à approuver"></span>{{end}}</a>
@@ -39,8 +39,13 @@
 {{define "messages"}}{{with .Notice}}<p class="notice ok" role="status">{{.}}</p>{{end}}
 {{with .Error}}<p class="problem" role="alert">{{icon "warning"}}<span>{{.}}</span></p>{{end}}{{end}}
 
-{{define "tree"}}{{if .}}<ul>{{range .}}<li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}<span>{{.Name}}</span></a>
-{{template "tree" .Children}}{{if .More}}<p class="hint">Autres dossiers dans la liste.</p>{{end}}</li>{{end}}</ul>{{end}}{{end}}
+{{define "tree"}}{{if .Children}}<ul>{{range .Children}}<li>
+<div class="branch"><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}{{if .Hidden}} class="muted"{{end}} title="{{.Name}}{{if .Hidden}} · Exclu du partage{{else if and .Provider (ne .Provider "git")}} · {{label .Provider}}{{else if .Items}} · {{plural .Items "élément" "éléments"}}{{end}}">
+{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}<span>{{.Name}}</span>
+{{with .Sharing}}{{if .Pending}}<span class="dot" title="Partage à approuver"></span>{{else if ne .Mode "off"}}<span class="seen" title="Assistants · {{mode .Mode}}">{{icon "eye"}}</span>{{end}}{{end}}</a>
+{{with .Delete}}{{template "delete" .}}{{end}}{{with .Remove}}{{template "remove" .}}{{end}}</div>
+{{template "tree" .}}</li>{{end}}
+{{if .More}}<li><a class="more" href="{{.More}}">{{if .Current}}Dossiers suivants{{else}}Voir tous les dossiers{{end}}</a></li>{{end}}</ul>{{end}}{{end}}
 
 {{define "bottom"}}</main>{{with .Modal}}
 <div class="overlay"><dialog open class="dialog modal" aria-modal="true" aria-labelledby="modal-title">
