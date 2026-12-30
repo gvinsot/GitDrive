@@ -37,6 +37,8 @@ func TestExplorerFolderTree(t *testing.T) {
 	lacks(t, left, "atlas.md", "Supprimer", "Retirer")
 	contains(t, right, "atlas.md")
 	lacks(t, right, "Contrats/RH", "Supprimer RH", "Contrats/sub", "Contrats/lot")
+	contains(t, b.get("/spaces/atlas", 200), "<title>atlas · VDrive</title>")
+	contains(t, b.get(at+"Contrats/RH", 200), "<title>RH · VDrive</title>")
 
 	b.post("/spaces/atlas/new-folder", 200, "in", "", "kind", "git_repository", "name", "Code")
 	b.post("/spaces/atlas/new-folder", 200, "in", "/Code", "kind", "local", "name", "Notes")

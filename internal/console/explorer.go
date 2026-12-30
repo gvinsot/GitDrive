@@ -311,7 +311,7 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 		data.Files = append(data.Files, item{Name: e.Name, URL: filesLink(ws, e.Path), Size: e.Size, Modified: e.Modified,
 			Hidden: inRoot && index.Hidden(root, e.Path, false), Delete: deletable(sp, e.Path, false, strconv.Itoa(i))})
 	}
-	return &result{page: "folder", title: cmp.Or(path.Base(p), ws), space: ws, section: "files", path: p, data: data}, nil
+	return &result{page: "folder", title: cmp.Or(p[strings.LastIndex(p, "/")+1:], ws), space: ws, section: "files", path: p, data: data}, nil
 }
 
 // editable reports whether a text can be edited in a form.
