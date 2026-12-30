@@ -106,6 +106,8 @@ transfert n'a pas de durée maximale, mais s'arrête après une minute sans prog
 (`modal`). Sans script, chaque étape est une page qui redessine le dossier d'origine, rendu inerte (`console.over`). L'accord ne peut
 pas être affiché dans un cadre : le navigateur part chez le fournisseur, et `session.target` retient où revenir. Ce départ est un
 lien, car `form-action 'self'` bloque un formulaire redirigé vers un autre site. `Accounts.Finish` choisit l'alias du compte.
+Les comptes valent pour tous les espaces, mais leur page garde la colonne de gauche du dossier d'où elle est ouverte : `accountsLink` porte
+ce dossier dans l'adresse, et `target.Accounts` distingue ce cas d'un ajout. Elle s'affiche même si le drive ne répond pas (`trailTo`).
 `except.go` fait cocher les dossiers exclus, avant l'ajout ou après : ouvrir un dossier envoie le formulaire, dont les cases cochées
 ailleurs font partie. `console.unavailable` propose de reconnecter, de réessayer ou de retirer un drive monté qui ne s'ouvre plus.
 

@@ -44,6 +44,9 @@ le menu en haut à gauche. Cette navigation fonctionne dans le dépôt de l'espa
 La colonne de droite liste uniquement les fichiers du dossier ouvert. Si le dossier ne contient que des sous-dossiers, elle indique
 « Aucun fichier à ce niveau ».
 
+La page « Comptes », ouverte depuis un espace, garde cette colonne dépliée sur le dossier que vous consultiez, y compris pendant la connexion
+ou le retrait d'un compte. Cliquer sur un dossier ramène aux fichiers.
+
 - **Nouveau → Fichier** : Markdown, YAML, JSON, CSV, texte, ou toute autre extension donnée dans le nom.
 - **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des DOCX et XLSX.
   L'onglet « Source » montre le texte brut.

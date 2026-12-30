@@ -4,6 +4,7 @@ package console
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -121,6 +122,7 @@ type result struct {
 	// path the open folder.
 	space, section, path string
 	trail                []crumb // Verified folders below the mount of a drive.
+	item                 string  // The last of them.
 	modal                *modal  // Drawn above the page.
 }
 
@@ -378,7 +380,7 @@ func (c *console) page(pattern string, h func(*request) (*result, error)) http.H
 func (c *console) fail(w http.ResponseWriter, r *request, pattern string, err error) {
 	status, message := c.explain(pattern, err)
 	back := "/"
-	if ws := r.PathValue("ws"); ws != "" {
+	if ws := cmp.Or(r.PathValue("ws"), r.FormValue("space")); ws != "" {
 		if _, err := c.Store.Policy(r.Context(), ws); err == nil {
 			back = link([]string{"spaces", ws})
 		}

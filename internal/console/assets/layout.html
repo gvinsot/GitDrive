@@ -28,7 +28,7 @@
 <a href="/spaces/{{.Space}}/sharing"{{if eq .Section "sharing"}} aria-current="page"{{end}}>{{icon "shield"}}<span>Partage et droits</span>{{if .Pending}}<span class="dot" title="Changements à approuver"></span>{{end}}</a>
 <a href="/spaces/{{.Space}}/connections"{{if eq .Section "connections"}} aria-current="page"{{end}}>{{icon "plug"}}<span>Connexions MCP</span></a>
 <a href="/spaces/{{.Space}}/explore"{{if eq .Section "explore"}} aria-current="page"{{end}}>{{icon "eye"}}<span>Vue des assistants</span></a>
-<a href="/accounts">{{icon "user"}}<span>Comptes</span></a>
+<a href="{{.Accounts}}"{{if eq .Section "accounts"}} aria-current="page"{{end}}>{{icon "user"}}<span>Comptes</span></a>
 </div></nav>{{end}}
 <main{{if .Modal}} inert{{end}}>
 {{with .Nav}}{{if and .Pending (ne .Section "sharing")}}<p class="notice warn">{{icon "warning"}}<span>{{if .Opening}}Les assistants ne voient pas encore tout l'espace : il manque votre accord.{{else}}Des changements de partage attendent votre accord.{{end}}</span> <a class="button small" href="/spaces/{{.Space}}/sharing">Relire et approuver</a></p>{{end}}

@@ -371,14 +371,13 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		it = trail[len(trail)-1]
 	}
 	writable := c.canWrite(ctx, acc.Provider, acc.Alias)
-	res := &result{space: ws, section: "files", path: root.Path}
+	res := &result{space: ws, section: "files", path: root.Path, trail: openFolders(ws, root.Path, trail)}
 	trailCrumbs, p := crumbs(ws, root.Path), root.Path
 	for _, t := range trail {
 		p += "/" + t.Name
-		link := crumb{t.Name, filesLink(ws, root.Path, "item", t.ID)}
-		trailCrumbs = append(trailCrumbs, link)
+		trailCrumbs = append(trailCrumbs, crumb{t.Name, filesLink(ws, root.Path, "item", t.ID)})
 		if t.Folder {
-			res.trail = append(res.trail, link)
+			res.item = t.ID
 		}
 	}
 	trashable := func(it cloud.Item, key string) *deletion {
@@ -877,9 +876,21 @@ func (c *console) search(r *request) (*result, error) {
 	return &result{page: "search", title: "Recherche", space: ws, section: "search", data: data}, nil
 }
 
+// openFolders are the folders of a trail, as the left column shows them below
+// the mount of a drive.
+func openFolders(ws, mount string, trail []cloud.Item) (out []crumb) {
+	for _, it := range trail {
+		if it.Folder {
+			out = append(out, crumb{it.Name, filesLink(ws, mount, "item", it.ID)})
+		}
+	}
+	return out
+}
+
 // nav is the frame of the pages of a workspace.
 type nav struct {
 	Space, Section, Query string
+	Accounts              string // Address of the accounts, beside the open folder.
 	Spaces                []string
 	Tree                  navNode
 	Pending               bool
@@ -900,7 +911,7 @@ type navNode struct {
 const maxNav = 100
 
 func (c *console) nav(ctx context.Context, res *result) (*nav, error) {
-	n := &nav{Space: res.space, Section: res.section}
+	n := &nav{Space: res.space, Section: res.section, Accounts: accountsLink(target{Space: res.space, In: res.path, Item: res.item})}
 	var err error
 	if n.Spaces, err = c.Store.Workspaces(ctx); err != nil {
 		return nil, err

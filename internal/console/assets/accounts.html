@@ -1,12 +1,12 @@
 {{define "accounts"}}{{template "top" .}}
-<h1>Comptes</h1><p class="hint">Comptes Google Drive et OneDrive, utilisables dans tous les espaces. Pour ajouter un de leurs dossiers, ouvrir un <a href="/">espace</a> puis « Nouveau ».</p>
+<h1>Comptes</h1><p class="hint">Comptes Google Drive et OneDrive, utilisables dans tous les espaces. Pour ajouter un de leurs dossiers, {{with .Data.Space}}ouvrir les <a href="/spaces/{{.}}">fichiers</a>{{else}}ouvrir un <a href="/">espace</a>{{end}} puis « Nouveau ».</p>
 <section class="panel">{{with .Data.Accounts}}<table>
 <thead><tr><th>Compte</th><th>Alias</th><th>Accès</th><th>Connecté le</th><th></th></tr></thead><tbody>
 {{range .}}<tr><td>{{icon .Provider}} {{.Identity}}<br><small>{{label .Provider}}</small></td><td>{{.Alias}}</td><td>{{if .Write}}lecture et écriture{{else}}lecture seule<br><a href="{{.Connect}}">Autoriser l'écriture</a>{{end}}</td><td>{{date .Created}}</td>
 <td><div class="row tight"><a class="button quiet small" href="{{.Connect}}">Reconnecter</a>
-<form method="post" action="/accounts/{{.Alias}}/remove"><button class="danger small">Retirer</button></form></div></td></tr>{{end}}
+<form method="post" action="{{.Remove}}"><button class="danger small">Retirer</button></form></div></td></tr>{{end}}
 </tbody></table>
 <p class="hint">Sauvegarder à part la clé de chiffrement du serveur : sans elle, il faut reconnecter les comptes.</p>{{else}}<p>Aucun compte connecté.</p>{{end}}</section>
-<div class="row"><a class="button" href="/accounts/connect?provider=google_drive">{{icon "google_drive"}}Connecter Google Drive</a>
-<a class="button" href="/accounts/connect?provider=onedrive">{{icon "onedrive"}}Connecter OneDrive</a></div>
+<div class="row">{{range .Data.Connect}}<a class="button" href="{{.URL}}">{{icon .Provider}}Connecter {{label .Provider}}</a>
+{{end}}</div>
 {{template "bottom" .}}{{end}}

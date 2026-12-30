@@ -34,15 +34,20 @@ type modal struct {
 	Data              any
 }
 
-// target is what an account is being connected for. It is empty when the owner
-// only administers the accounts.
+// target is what an account is being connected for.
 type target struct {
 	Space, In string // Folder a drive is being added to.
 	Open      string // Mounted folder to come back to instead.
 	Item      string // Folder of the drive mounted at In, for other modals.
+	// The owner only administers the accounts. The folder, if any, is the one
+	// that the left column stays open on.
+	Accounts bool
 }
 
 func targetOf(r *request) target {
+	if r.FormValue("from") == "accounts" || r.FormValue("space") == "" {
+		return accountsOf(r)
+	}
 	return target{Space: r.FormValue("space"), In: r.FormValue("in"), Open: r.FormValue("open")}
 }
 
@@ -50,9 +55,9 @@ func targetOf(r *request) target {
 func (c *console) over(r *request, to target, m *modal) (*result, error) {
 	var res *result
 	var err error
-	if to.Space == "" {
-		m.Close = "/accounts"
-		res, err = c.accounts(r)
+	if to.Accounts {
+		m.Close = accountsLink(to)
+		res, err = c.accountsPage(r.Context(), to)
 	} else {
 		in := strings.TrimSuffix("/"+strings.Trim(to.In, "/"), "/")
 		m.Close = filesLink(to.Space, in, "item", to.Item)
@@ -72,7 +77,11 @@ func isDrive(provider string) bool {
 // connectLink leads to the consent of a provider. It must be the address of a
 // link: the content security policy forbids forms to end up on another site.
 func connectLink(to target, provider, alias string) string {
-	return link([]string{"accounts", "connect"}, "provider", provider, "alias", alias, "space", to.Space, "in", to.In, "open", to.Open)
+	query := []string{"provider", provider, "alias", alias, "open", to.Open}
+	if to.Accounts {
+		query = append(query, "from", "accounts")
+	}
+	return link([]string{"accounts", "connect"}, append(query, to.query()...)...)
 }
 
 func pickLink(to target, alias string, query ...string) string {
@@ -261,8 +270,8 @@ func (c *console) finish(r *request, address string) (*result, error) {
 	c.mu.Unlock()
 	c.Logger.Info("console account connected", "provider", z.Provider)
 	switch {
-	case to.Space == "":
-		return &result{redirect: "/accounts", notice: "Compte connecté. Aucun fichier n'est exposé tant qu'un dossier n'est pas ajouté à un espace."}, nil
+	case to.Accounts:
+		return &result{redirect: accountsLink(to), notice: "Compte connecté. Aucun fichier n'est exposé tant qu'un dossier n'est pas ajouté à un espace."}, nil
 	case to.Open != "":
 		return &result{redirect: filesLink(to.Space, to.Open), notice: "Compte reconnecté."}, nil
 	}
