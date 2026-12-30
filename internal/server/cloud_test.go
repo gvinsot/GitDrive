@@ -51,6 +51,7 @@ type fakeCloud struct {
 	limited          int      // Number of requests to reject with 429.
 	down             bool
 	changes          []string // Requests that changed the drive.
+	afterDownload    func()   // Under the lock, after the next file is sent.
 	afterChanges     func()   // Runs once, before the next list of changes is received.
 	refuse           int      // Status of the next change, instead of doing it.
 	lost             bool     // The next change is done, but its answer lost.
@@ -82,7 +83,7 @@ func newFakeCloud(t *testing.T) *fakeCloud {
 		}
 		f.Lock()
 		defer f.Unlock()
-		_, _ = io.WriteString(w, f.nodes[r.URL.Path[1:]].content)
+		f.download(w, r.URL.Path[1:])
 	}))
 	f.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.serve(w, r)
@@ -208,6 +209,14 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (f *fakeCloud) download(w http.ResponseWriter, id string) {
+	_, _ = io.WriteString(w, f.nodes[id].content)
+	if f.afterDownload != nil {
+		f.afterDownload()
+		f.afterDownload = nil
+	}
+}
+
 func (f *fakeCloud) children(id string) []*node {
 	f.reads = append(f.reads, id)
 	var out []*node
@@ -275,7 +284,7 @@ func (f *fakeCloud) google(w http.ResponseWriter, r *http.Request, p string, rep
 		reply(404, nil)
 	case export || q.Get("alt") == "media":
 		f.reads = append(f.reads, id)
-		_, _ = io.WriteString(w, f.nodes[id].content)
+		f.download(w, id)
 	default:
 		reply(200, f.googleFile(f.nodes[id]))
 	}
@@ -388,6 +397,11 @@ func (e *env) readOnly() {
 // connectAccount goes through the consent as the owner would.
 func connectAccount(t *testing.T, e *env, provider string) {
 	t.Helper()
+	connectAccountAs(t, e, provider, "a")
+}
+
+func connectAccountAs(t *testing.T, e *env, provider, alias string) {
+	t.Helper()
 	key := e.srv.cfg.KeyFile
 	if err := secret.Create(key); err != nil && !os.IsExist(err) {
 		t.Fatal(err)
@@ -419,7 +433,7 @@ func connectAccount(t *testing.T, e *env, provider string) {
 		}
 		fmt.Fprintf(inW, "%s?code=code&state=%s\n", q.Get("redirect_uri"), q.Get("state"))
 	}()
-	acc, err := cloud.NewAccounts(e.store, box).Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, inR, outW)
+	acc, err := cloud.NewAccounts(e.store, box).Connect(t.Context(), provider, alias, cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, inR, outW)
 	if err != nil {
 		t.Fatal(err)
 	}

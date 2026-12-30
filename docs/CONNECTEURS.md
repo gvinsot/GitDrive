@@ -79,6 +79,9 @@ montage, avec une connexion qui a la portée `content.write`.
 - Un fichier modifié entre-temps n'est jamais remplacé. Google n'offre pas de contrôle atomique : la version y est vérifiée juste
   avant l'écriture, et l'ancienne reste dans l'historique des versions du fichier.
 - Une suppression met le fichier, ou le dossier avec tout son contenu, à la corbeille du drive.
+- `move_items` déplace un lot dans le même montage sans télécharger les fichiers. Entre stockages, l'outil copie les
+  fichiers ordinaires, vérifie les sources et met les originaux du drive à la corbeille. Les documents Google natifs
+  restent dans leur montage. Voir les [limites et les résultats possibles](SPECIFICATIONS.md#déplacements-par-lot).
 
 ## 3. Choisir un dossier
 

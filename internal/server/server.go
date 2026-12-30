@@ -357,6 +357,14 @@ func (s *Server) mcpServer(r *http.Request) *mcp.Server {
 			func(ctx context.Context, in service.CreateFolderRequest) (*service.WriteResult, error) {
 				return s.service.CreateFolder(ctx, conn, in)
 			}, creates)
+		addTool(s, srv, conn, "move_items", "Déplacer des fichiers et dossiers par lot",
+			"Déplace 1 à 100 éléments avec leur contenu vers un même dossier, y compris entre Git, Google Drive et OneDrive. Lire les identifiants et versions par list_files. Les noms sont conservés sans écrasement. Vérifier chaque résultat dans l’ordre et relire les deux dossiers avant de reprendre un lot interrompu.",
+			func(ctx context.Context, in service.MoveRequest) (*service.MoveResult, error) {
+				return s.service.MoveItems(ctx, conn, in)
+			}, func(a *mcp.ToolAnnotations) {
+				replaces(a)
+				a.IdempotentHint = false
+			})
 		addTool(s, srv, conn, "delete_file", "Supprimer un fichier",
 			"Supprime un fichier Git, Google Drive ou OneDrive, dans la version indiquée. Le propriétaire peut le retrouver dans l'historique Git ou la corbeille du drive. Pour un dossier, utiliser delete_folder.",
 			func(ctx context.Context, in service.DeleteFileRequest) (*service.WriteResult, error) {

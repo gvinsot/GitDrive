@@ -16,10 +16,11 @@ import (
 
 // Errors of the edits, shown to the owner.
 var (
-	ErrConflict    = errors.New("le fichier a changé depuis son ouverture")
-	ErrExists      = errors.New("un élément porte déjà ce nom")
-	ErrUncommitted = errors.New("cet élément contient des modifications non commitées sur le serveur : les commiter ou les annuler d'abord")
-	ErrUnreachable = errors.New("dépôt distant inaccessible : vérifier l'adresse, et que le dépôt est public et non vide")
+	ErrUnsupportedMove = errors.New("déplacement impossible pour un lien, un sous-module ou un exécutable")
+	ErrConflict        = errors.New("le fichier a changé depuis son ouverture")
+	ErrExists          = errors.New("un élément porte déjà ce nom")
+	ErrUncommitted     = errors.New("cet élément contient des modifications non commitées sur le serveur : les commiter ou les annuler d'abord")
+	ErrUnreachable     = errors.New("dépôt distant inaccessible : vérifier l'adresse, et que le dépôt est public et non vide")
 )
 
 // Sub returns a separate repository of the same workspace, stored outside of
@@ -35,6 +36,7 @@ type Edit struct {
 	Blob    string
 	Content []byte
 	Delete  bool
+	Exact   bool // Require an unchanged copy even in the presence of Git filters.
 	// Manifest allows the edit of the manifest, else refused as any reserved path.
 	Manifest bool
 }
@@ -111,11 +113,15 @@ func (r Repo) Apply(ctx context.Context, message string, edits ...Edit) (err err
 		return nil
 	}
 
+	exact := map[string][]byte{}
 	var all, added, existing []string
 	for _, e := range changed {
 		all = append(all, e.Path)
 		if e.Blob == "" {
 			added = append(added, e.Path)
+			if e.Exact {
+				exact[e.Path] = e.Content
+			}
 		} else {
 			existing = append(existing, e.Path)
 		}
@@ -158,6 +164,11 @@ func (r Repo) Apply(ctx context.Context, message string, edits ...Edit) (err err
 	if len(added) > 0 {
 		// Forced: the owner asked for this file, even if it is ignored.
 		if err := r.onPaths(ctx, added, "add", "-f"); err != nil {
+			return err
+		}
+	}
+	if len(exact) > 0 {
+		if err := r.verifyStaged(ctx, blobs, exact); err != nil {
 			return err
 		}
 	}

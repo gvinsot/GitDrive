@@ -166,6 +166,7 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 | `create_file` | `folder_id, name, content` | Identifiant, chemin et version du fichier créé |
 | `update_file` | `id, version, content` | Nouvelle version. Échoue si `version` n’est plus la version courante |
 | `create_folder` | `folder_id, name` | Identifiant et chemin du dossier |
+| `move_items` | `folder_id, items: [{id, version?}]` | Déplacement par lot vers un dossier commun. Résultats ordonnés et avertissements |
 | `delete_file` | `id, version` | Fichier mis à la corbeille du drive, ou retiré par un commit |
 | `delete_folder` | `folder_id, recursive?` | Dossier mis à la corbeille du drive, ou retiré par un commit. Sans `recursive`, un dossier non vide est refusé. Une racine, ou un dossier qui contient un élément invisible pour la connexion, l’est toujours |
 | `propose_change` | `path, base_commit, content, source_refs, idempotency_key` | Identifiant du brouillon, aperçu du diff et état de validation |
@@ -181,6 +182,36 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 - Le curseur opaque est lié à la requête, à l’identité, aux permissions et à la génération d’index. Il expire après 15 minutes. Un changement incompatible renvoie `CURSOR_EXPIRED` et demande une nouvelle lecture.
 - Les résultats sont fournis sous forme structurée et dans une représentation textuelle JSON équivalente pour les clients qui en ont besoin. Le plafond s’applique à l’ensemble. Seuls les outils sans effet de bord sont déclarés en lecture seule.
 - Un client limité à la recherche et à la lecture peut utiliser `search` et `fetch`. Les opérations par lot exigent un client capable d’appeler les outils correspondants. La console peut aussi lancer un lot et en afficher les résultats.
+
+#### Déplacements par lot
+
+`move_items` est une écriture synchrone. Prendre les identifiants opaques dans `list_files` et fournir la version des fichiers
+uniquement. Un dossier emporte tous ses descendants, y compris les dossiers vides. Les sources peuvent provenir de plusieurs
+stockages de l'espace. Pour plusieurs destinations, envoyer un lot par dossier cible.
+
+- Vérifier `content.write`, la politique approuvée et chaque compte en écriture. Entre racines, exiger aussi `content.read`
+  et le mode `excerpts` à la source pour empêcher de rendre lisible un contenu limité aux métadonnées.
+- Refuser les racines, les sous-arbres contenant une autre racine ou un élément invisible, les doublons, les sélections
+  imbriquées et les cycles. Conserver les noms sans fusion ni écrasement. Une version ou une destination invalide détectée
+  lors du contrôle préalable interrompt le lot entier sans écriture.
+- Accepter de 1 à 100 sélections et jusqu'à 1 000 entrées au total, marqueurs Git compris. Limiter le parcours de chaque
+  arbre distant à 100 dossiers et le volume des copies à 32 Mio par appel. Un déplacement natif dans un montage de drive
+  ne consomme aucun octet de ce quota. Réduire le lot en cas de `LIMIT_EXCEEDED`.
+- Sur un même dépôt, regrouper ajouts et retraits dans un commit. Entre stockages, attendre la confirmation des copies
+  avant de retirer les originaux par commit ou mise à la corbeille. Vérifier de nouveau les sources. Un export de document
+  natif, qui peut perdre des informations, ne remplace jamais l'original.
+
+Un échec sans écriture confirmée suit le §5.4. Après une première écriture confirmée, une interruption ajoute son code à
+`warnings`. La réponse contient un tableau `items` dans l'ordre initial, avec l'identifiant `id` à destination quand il
+est connu. Il n'y a pas de transaction distribuée. Relire les deux emplacements avant toute reprise.
+
+| `status` | État de la demande |
+|---|---|
+| `moved` | Déplacement confirmé |
+| `copied` | Copie confirmée, original conservé |
+| `partial` | Copie commencée et incomplète, original conservé |
+| `unconfirmed` | Réponse du fournisseur absente ou insuffisante, vérifier le résultat |
+| `skipped` | Aucun changement confirmé pour cet élément |
 
 ### 5.3 Exemple de résultat de lecture
 

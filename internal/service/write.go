@@ -96,6 +96,13 @@ func (s *Service) writable(ctx context.Context, conn *control.Connection, id str
 		return nil, err
 	}
 	defer ss.close()
+	return s.writeTarget(ctx, ss, id, folder, nil)
+}
+
+// writeTarget shares the policy snapshot with the other targets of a batch.
+func (s *Service) writeTarget(ctx context.Context, ss *session, id string, folder bool, folders map[string]map[string]string) (*place, error) {
+	conn := ss.conn
+	var err error
 	pl := &place{policy: ss.policy, id: id}
 	if folder {
 		pl.path, pl.root, err = ss.folder(ctx, id)
@@ -118,6 +125,13 @@ func (s *Service) writable(ctx context.Context, conn *control.Connection, id str
 	}
 	if pl.root.Remote() {
 		pl.remote = index.Remote{Index: s.indexes(conn.Workspace), Root: pl.root, PolicyHash: ss.policy.Hash(), Now: s.now}
+		if folders != nil && folder && pl.path != pl.root.Path {
+			if folders[pl.root.Path] == nil {
+				folders[pl.root.Path] = map[string]string{}
+			}
+			folders[pl.root.Path][id] = ""
+			return pl, nil
+		}
 		pl.item, err = pl.remote.ItemID(ctx, ss.tx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = errNotFound

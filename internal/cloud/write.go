@@ -47,9 +47,11 @@ type writer interface {
 	Connector
 	create(ctx context.Context, parent, name string, content []byte) (Item, error)
 	createFolder(ctx context.Context, parent, name string) (Item, error)
+	uploadFile(ctx context.Context, parent, name, kind string, content []byte) (Item, error)
 	// replace and trash apply to an item just returned by Get.
 	replace(ctx context.Context, it Item, content []byte) (Item, error)
 	trash(ctx context.Context, it Item) error
+	move(ctx context.Context, it Item, parent string) (Item, error)
 }
 
 // Revision identifies a version of the content of a file. The format is part
@@ -450,13 +452,17 @@ func textType(name string) string {
 }
 
 func (g *google) create(ctx context.Context, parent, name string, content []byte) (Item, error) {
-	meta, _ := json.Marshal(map[string]any{"name": name, "parents": []string{parent}, "mimeType": textType(name)})
+	return g.uploadFile(ctx, parent, name, textType(name), content)
+}
+
+func (g *google) uploadFile(ctx context.Context, parent, name, kind string, content []byte) (Item, error) {
+	meta, _ := json.Marshal(map[string]any{"name": name, "parents": []string{parent}, "mimeType": kind})
 	var body bytes.Buffer
 	parts := multipart.NewWriter(&body)
 	for _, p := range []struct {
 		kind string
 		data []byte
-	}{{jsonType, meta}, {textType(name), content}} {
+	}{{jsonType, meta}, {kind, content}} {
 		w, err := parts.CreatePart(textproto.MIMEHeader{"Content-Type": {p.kind}})
 		if err != nil {
 			return Item{}, err
@@ -497,9 +503,13 @@ func (g *google) trash(ctx context.Context, it Item) error {
 }
 
 func (o *onedrive) create(ctx context.Context, parent, name string, content []byte) (Item, error) {
+	return o.uploadFile(ctx, parent, name, textType(name), content)
+}
+
+func (o *onedrive) uploadFile(ctx context.Context, parent, name, kind string, content []byte) (Item, error) {
 	var d driveItem
 	err := o.send(ctx, http.MethodPut, o.path(parent)+":/"+url.PathEscape(name)+":/content?@microsoft.graph.conflictBehavior=fail",
-		http.Header{"Content-Type": {textType(name)}}, content, &d)
+		http.Header{"Content-Type": {kind}}, content, &d)
 	return d.item(), err
 }
 

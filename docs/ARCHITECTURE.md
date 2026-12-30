@@ -78,6 +78,14 @@ remontant leurs parents.
 
 Une écriture n'est répétée que si le fournisseur dit n'avoir rien fait. Sans réponse, l'erreur est `WRITE_UNCONFIRMED`.
 
+**Déplacements par lot.** `service.MoveItems` résout toutes les cibles dans une seule vue de l'index. Le contrôle préalable
+parcourt les arbres commités avec un lecteur de blobs par dépôt et les arbres distants avec `Volume.InspectMove`.
+`Volume.Receive` contrôle les collisions du dossier cible en une seule liste sous le verrou du compte. Dans un même montage,
+une requête de changement de parent par élément suffit, même pour un dossier. Pour les copies, quatre téléchargements au
+plus avancent en parallèle. Les octets restent en mémoire dans la limite du lot. `Space.ApplyMoves` regroupe les changements
+par dépôt et contrôle les octets préparés par Git avant le commit. Les sources externes sont revérifiées avant leur retrait.
+Les changements confirmés sont indexés ensemble par `Remote.RecordBatch` pour chaque montage et par une synchronisation Git.
+
 **Lots.** `start_job` valide la demande et l'enregistre. `Server.runJobs` appelle `Service.StepJobs`, qui avance chaque lot d'un pas
 court : d'abord figer la sélection, puis traiter des documents. L'état d'un document et sa contribution sont écrits dans la même
 transaction, ce qui permet de reprendre après un arrêt sans doublon. Avant chaque pas et chaque lecture, `Service.refresh`

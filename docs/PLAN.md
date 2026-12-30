@@ -120,6 +120,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Conflit : version vérifiée avant chaque écriture. Suppression : corbeille du drive ou historique Git
 - [x] Création, édition et suppression dans les drives depuis la console
 - [x] Suppression d'un dossier et de son contenu, par MCP et depuis la console, sur tous les stockages
+- [x] `move_items` par MCP, fichiers et dossiers en lot dans et entre Git, Google Drive et OneDrive. Un commit pour 30 fichiers vérifié sur Git et déplacements natifs vérifiés sur les deux drives simulés
 - [x] Connexion valable pour tout un espace (`share`), droits propres possibles par dossier
 - [x] Fin du partage dossier par dossier : l'ouverture d'un ancien espace est préparée, il reste à l'approuver
 - [ ] Essai avec de vrais comptes Google et Microsoft
@@ -130,7 +131,10 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 
 ## Limites connues de l'écriture
 
-- Fichiers texte UTF-8 de 256 Kio au plus par MCP, 1 Mio dans la console. Ni renommage, ni déplacement.
+- Création et modification de texte UTF-8 de 256 Kio au plus par MCP, 1 Mio dans la console. Pas de renommage de fichier.
+- Déplacement MCP synchrone vers un dossier par lot, avec les [limites de parcours et de copie](SPECIFICATIONS.md#déplacements-par-lot).
+  Les liens, sous-modules et exécutables Git sont refusés. Les transferts entre stockages conservent les octets et les noms,
+  sans transférer l'historique ni les autorisations du fournisseur. Une interruption peut laisser des copies partielles.
 - Un assistant ne peut pas supprimer un dossier qui contient un élément exclu ou une autre racine. Le refus ne dit pas pourquoi, mais peut
   laisser deviner qu'un élément est caché. Dans un drive, ce contrôle lit chaque sous-dossier : 100 au plus par suppression. La console
   n'a pas ces limites, mais refuse aussi un dossier de drive qui contient un dossier de `exclude_folders`, qu'elle ne montre pas.

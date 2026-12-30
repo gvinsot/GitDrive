@@ -56,10 +56,11 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 		show(n)
 	}
 	var meta struct {
-		Name, MimeType string
-		Parents        []string
-		Folder         *struct{}
-		Trashed        bool
+		Name, MimeType  string
+		Parents         []string
+		ParentReference struct{ ID string }
+		Folder          *struct{}
+		Trashed         bool
 	}
 	if p, ok := strings.CutPrefix(r.URL.Path, "/graph/drives/d1/items/"); ok {
 		if m := regexp.MustCompile(`^(\w+):/(.+):/content$`).FindStringSubmatch(p); m != nil && r.Method == http.MethodPut {
@@ -87,6 +88,14 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 			return
 		}
 		switch {
+		case r.Method == http.MethodPatch && op == "":
+			if json.Unmarshal(body, &meta) != nil || meta.ParentReference.ID == "" {
+				f.t.Error("missing parent")
+				reply(400, nil)
+				return
+			}
+			n.parent = meta.ParentReference.ID
+			show(n)
 		case r.Method == http.MethodDelete && op == "":
 			n.removed = true
 			f.log = append(f.log, id)
@@ -124,6 +133,13 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 		add(meta.Parents[0], meta.Name, true, nil)
 	case r.Method != http.MethodPatch || n == nil:
 		reply(404, nil)
+	case r.URL.Query().Get("addParents") != "":
+		if r.URL.Query().Get("removeParents") != n.parent {
+			reply(412, nil)
+			return
+		}
+		n.parent = r.URL.Query().Get("addParents")
+		show(n)
 	case strings.HasPrefix(r.URL.Path, "/upload/"):
 		n.content, n.rev = string(body), n.rev+1
 		show(n)
@@ -363,7 +379,7 @@ func TestWriteRights(t *testing.T) {
 		if roots(t, cs)["/Cloud"].Writable {
 			t.Error("writable without the scope")
 		}
-		for _, tool := range []string{"create_file", "update_file", "create_folder", "delete_file", "delete_folder"} {
+		for _, tool := range []string{"create_file", "update_file", "create_folder", "delete_file", "delete_folder", "move_items"} {
 			if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args{}}); err == nil {
 				t.Errorf("%s callable without content.write", tool)
 			}

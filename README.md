@@ -93,6 +93,7 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `get_job`, `read_result`, `cancel_job` | `jobs.run` | Suivre, lire et arrêter un lot |
 | `create_file`, `create_folder` | `content.write` | Créer un fichier texte ou un dossier |
 | `update_file` | `content.write` | Remplacer un fichier texte, si sa version est celle qui a été lue |
+| `move_items` | `content.write`, plus `content.read` entre racines | Déplacer un lot de fichiers et dossiers vers un dossier commun, y compris entre stockages |
 | `delete_file` | `content.write` | Supprimer un fichier, récupérable dans l'historique Git ou la corbeille du drive |
 | `delete_folder` | `content.write` | Supprimer un dossier vide ou, avec `recursive`, tout son contenu, récupérable de la même façon |
 
@@ -110,8 +111,35 @@ Une connexion est en lecture seule par défaut. Pour qu'elle modifie des fichier
 Les changements d'un assistant s'appliquent aussitôt, sans relecture de votre part. Dans Git, chacun est un commit qui porte
 l'identifiant de la connexion. Les sorties (`outputs`), qui exigent une approbation, ne sont pas modifiables par ces outils.
 
-Un lot n'est visible que de la connexion qui l'a créé, et ses résultats sont effacés après sept jours. Un jeton créé avant
+Un lot lancé par `start_job` n'est visible que de la connexion qui l'a créé, et ses résultats sont effacés après sept jours. Un jeton créé avant
 l'arrivée des lots n'a pas `jobs.run` : en créer un nouveau pour les utiliser.
+
+### Déplacer des fichiers et des dossiers par lot
+
+Avec `list_files`, relever les identifiants et la version de chaque fichier. Pour déplacer un dossier avec tout son contenu,
+indiquer uniquement son identifiant. Cet exemple de paramètres de `move_items` déplace un fichier et un dossier vers les archives.
+
+```json
+{
+  "folder_id": "fld_archives",
+  "items": [
+    {"id": "doc_contrat", "version": "version_lue"},
+    {"id": "fld_factures"}
+  ]
+}
+```
+
+Il faut pouvoir écrire aux deux endroits. Entre deux racines, la source doit aussi permettre la lecture du contenu
+(`mcp: excerpts` et portée `content.read`). Les noms sont conservés. Une collision, un dossier qui contient une exclusion
+ou une autre racine, ou une version périmée bloque le lot lors du contrôle initial.
+
+Un appel traite de 1 à 100 éléments, jusqu'à 1 000 entrées avec les descendants, 100 dossiers par arborescence distante
+et 32 Mio à copier au total. Dans un même montage de drive, les fichiers restent sur place et leur taille ne compte pas.
+Les documents Google natifs ne peuvent être déplacés que dans leur montage.
+
+Le résultat est immédiat, dans l'ordre de la demande. Entre stockages, une interruption peut laisser une copie aux deux endroits.
+Vérifier `warnings` et chaque `status` avant de continuer. Si le statut diffère de `moved`, relire les deux dossiers avec
+`list_files` avant de reprendre. Voir le [détail des statuts](docs/SPECIFICATIONS.md#déplacements-par-lot).
 
 ## Configuration
 
