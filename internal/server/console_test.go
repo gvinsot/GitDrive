@@ -188,7 +188,8 @@ func TestConsoleSpace(t *testing.T) {
 	contains(t, b.get("/spaces/atlas/explore?q=privée", 200), "journal.md")
 	b.post("/spaces/atlas/root", 400, "path", "/Prive", "index", "metadata", "mcp", "excerpts")
 
-	contains(t, b.post("/spaces", 200, "name", "neuf"), "Documents", "ouvert en entier")
+	// The tree starts from the name of the workspace.
+	contains(t, b.post("/spaces", 200, "name", "neuf"), "Documents", "ouvert en entier", "<span>neuf</span></a>")
 	b.post("/spaces/neuf/mounts", 200, "path", "/Notes", "index", "fulltext", "mcp", "off")
 	contains(t, b.get("/", 200), "Partage à approuver")
 }
