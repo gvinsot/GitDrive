@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestExplorerFiles(t *testing.T) {
 	// The owner sees the whole repository, shared or not.
 	page := b.get("/spaces/atlas", 200)
 	contains(t, page, "ailleurs.md", "Contrats", "Prive", "Google Drive", `aria-label="Supprimer ailleurs.md"`)
-	lacks(t, page, `aria-label="Supprimer Contrats"`) // Mounted: removed from the sharing first.
+	contains(t, page, `aria-label="Supprimer Contrats"`, "droits propres") // Shared on its own.
 	contains(t, b.get("/spaces/atlas/files/Contrats", 200), `aria-label="Supprimer RH"`, "historique Git")
 	contains(t, b.get("/spaces/atlas/files/Contrats", 200), "RH", "Exclu du partage", "Textes lisibles")
 	contains(t, b.get("/spaces/atlas/files/Contrats/atlas.md", 200), "<h2>Durée</h2>")
@@ -80,6 +81,110 @@ func TestExplorerFiles(t *testing.T) {
 		t.Errorf("%s %q", res.Status, d)
 	}
 	lacks(t, openConsole(e).get("/spaces/atlas/raw/ailleurs.md", 200), "reconduction")
+}
+
+// A folder of the root can be deleted whatever it holds, once the owner has
+// seen what leaves the workspace with it.
+func TestDeleteFolderHoldingMounts(t *testing.T) {
+	f := newFakeCloud(t)
+	e := setup(t)
+	connectAccount(t, e, manifest.ProviderOneDrive)
+	e.approve("version: 1\nworkspace: atlas\nshare: {mcp: excerpts, write: true}\n")
+	e.commit(manifest.FileName, "version: 1\nworkspace: atlas\nshare: {mcp: excerpts, write: true} # Tout\n")
+	b := openConsole(e)
+	b.login(e)
+	b.post("/spaces/atlas/new-folder", 200, "in", "", "name", "Travail", "kind", "local")
+	b.post("/spaces/atlas/new-file", 200, "in", "/Travail", "name", "note", "type", "md")
+	b.post("/spaces/atlas/new-folder", 200, "in", "/Travail", "name", "Code", "kind", manifest.ProviderRepository, "url", "")
+	b.post("/spaces/atlas/new-drive", 200, "in", "/Travail", "account", "a", "folder", "f", "name", "Baux")
+	b.approve()
+	e.steps()
+	cs, _ := e.connect(control.Scopes...)
+	list, _ := call[service.ListResult](t, cs, "list_files", args{"folder_id": roots(t, cs)["/"].ID})
+	at := slices.IndexFunc(list.Entries, func(en service.Entry) bool { return en.Name == "Travail" })
+	if at < 0 {
+		t.Fatalf("%+v", list)
+	}
+	// Assistants still cannot take a mount away.
+	if _, code := call[service.WriteResult](t, cs, "delete_folder", args{"folder_id": list.Entries[at].ID, "recursive": true}); code != service.CodePolicyDenied {
+		t.Errorf("%q", code)
+	}
+
+	const held = `name="held" value="/Travail/Baux"><input type="hidden" name="held" value="/Travail/Code">`
+	for _, at := range []string{"", "/files/Travail"} { // In the list, and once opened.
+		contains(t, b.get("/spaces/atlas"+at, 200), `aria-label="Supprimer Travail"`, held, "<strong>Baux</strong>, <strong>Code</strong>", "ne permet pas de le remonter")
+	}
+	contains(t, b.get("/spaces/atlas/files/Travail", 200), `aria-label="Retirer /Travail/Baux de l'espace"`, `aria-label="Retirer /Travail/Code de l'espace"`)
+	// What the owner has not seen is not taken away.
+	head := e.git("rev-parse", "HEAD")
+	for _, seen := range [][]string{nil, {"/Travail/Baux"}, {"/Travail/Baux", "/Travail/Code", "/Travail/Code"}, {"/Travail/Baux", "/Contrats"}} {
+		form := []string{"path", "/Travail", "folder", "1"}
+		for _, p := range seen {
+			form = append(form, "held", p)
+		}
+		contains(t, b.post("/spaces/atlas/delete", 400, form...), "recharger la page")
+	}
+	if e.git("rev-parse", "HEAD") != head {
+		t.Error("a refused deletion made a commit")
+	}
+	e.readOnly() // The right to change the drive is not needed: nothing is deleted there.
+	f.takeChanges()
+	page := b.post("/spaces/atlas/delete", 200, "path", "/Travail", "folder", "1", "held", "/Travail/Baux", "held", "/Travail/Code")
+	contains(t, page, "« Travail » est supprimé", "jusqu'à votre approbation ci-dessous", "Approuver ces droits")
+	if c := f.takeChanges(); len(c) > 0 {
+		t.Errorf("changes %v", c)
+	}
+	if n := strings.TrimSpace(e.git("rev-list", "--count", strings.TrimSpace(head)+"..HEAD")); n != "1" {
+		t.Errorf("%s commits", n)
+	}
+	if text := e.git("show", "HEAD:"+manifest.FileName); strings.Contains(text, "Travail") || !strings.Contains(text, "# Tout") {
+		t.Errorf("manifest:\n%s", text)
+	}
+	if status := e.git("status", "--porcelain"); status != "" {
+		t.Errorf("working tree: %s", status)
+	}
+	b.get("/spaces/atlas/files/Travail", 404)
+	lacks(t, b.get("/spaces/atlas", 200), "Travail")
+	b.approve()
+	e.sync()
+	if rs := roots(t, cs); len(rs) != 1 {
+		t.Errorf("%v", rs)
+	}
+}
+
+// The own rights of a folder go with it.
+func TestDeleteFolderWithOwnRights(t *testing.T) {
+	e := setup(t)
+	b := openConsole(e)
+	b.login(e)
+	del := []string{"path", "/Contrats", "folder", "1", "held", "/Contrats"}
+	// A file changed on the server is not lost, and the rights stay too.
+	name := filepath.Join(e.repo.Dir, "Contrats", "atlas.md")
+	saved, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write([]byte("en cours"))
+	contains(t, b.post("/spaces/atlas/delete", 400, del...), "non commitées")
+	if e.head("/Contrats") == nil {
+		t.Error("the rights are gone, not the folder")
+	}
+	write(saved)
+	contains(t, b.post("/spaces/atlas/delete", 200, del...), "« Contrats » est supprimé", "Relire et approuver")
+	if e.head("/Contrats") != nil {
+		t.Error("the rights remain")
+	}
+	lacks(t, b.get("/spaces/atlas", 200), "Supprimer Contrats")
+	b.get("/spaces/atlas/files/Contrats", 404)
+	if active, _ := e.store.Policy(t.Context(), "atlas"); active.Hash() != mustParse(t, testManifest).Hash() {
+		t.Error("the policy changed")
+	}
 }
 
 func (b *browser) postAny(path string, pairs ...string) string {

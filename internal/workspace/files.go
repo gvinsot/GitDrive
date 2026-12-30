@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"go.yaml.in/yaml/v4"
+
 	"github.com/gvinsot/GitDrive/internal/gitrepo"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
@@ -24,7 +26,7 @@ const Keep = ".gitkeep"
 var (
 	ErrNotFound = errors.New("élément introuvable")
 	ErrReadOnly = errors.New("ce dossier est en lecture seule")
-	ErrMounted  = errors.New("ce dossier est partagé ou monté, ou en contient un qui l'est : le retirer d'abord du partage")
+	ErrMounted  = errors.New("ce dossier est partagé ou monté, ou en contient un qui l'est : recharger la page pour voir ce qui serait retiré avec lui")
 )
 
 // Tree is the content of one commit.
@@ -382,10 +384,46 @@ func (m *Manager) SaveFile(ctx context.Context, name, p, blob string, content []
 	return m.change(ctx, name, func(s *Space) error { return s.SaveFile(ctx, p, blob, content, message) })
 }
 
-// Delete commits the removal of a file, or of a folder with all its files. It
-// remains in the history. A folder holding a mount is refused.
-func (m *Manager) Delete(ctx context.Context, name, p string) error {
-	return m.change(ctx, name, func(s *Space) error { return s.Delete(ctx, p) })
+// Delete commits the removal of a file, or of a folder with all its files. They
+// remain in the history. The mounts and outputs that the folder is or holds
+// leave the manifest in the same commit, which is not approved; nothing is
+// deleted in a drive or a separate repository. The owner must have agreed to
+// lose them: if held is not the list of their paths, it returns ErrMounted.
+func (m *Manager) Delete(ctx context.Context, name, p string, held ...string) error {
+	return m.change(ctx, name, func(s *Space) error {
+		roots := s.Held(p)
+		if !slices.EqualFunc(roots, held, func(r manifest.Root, p string) bool { return r.Path == p }) {
+			return ErrMounted
+		}
+		if len(roots) == 0 {
+			return s.Delete(ctx, p)
+		}
+		// Mounts do not overlap: these are in the repository of the workspace.
+		edits, err := s.removal(ctx, p)
+		if err != nil && !errors.Is(err, ErrNotFound) { // It may only lead to a mount.
+			return err
+		}
+		raw, parsed, err := m.Committed(ctx, name)
+		if err != nil {
+			return err
+		}
+		updated, _, err := rewrite(name, raw, parsed, func(doc *yaml.Node) error {
+			for _, r := range roots {
+				if err := dropRoot(doc, r.Path); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for i := range edits {
+			edits[i].Path = strings.TrimPrefix(edits[i].Path, "/")
+		}
+		return s.repo.Apply(ctx, "Supprime "+path.Base(p), append(edits, gitrepo.Edit{Path: manifest.FileName,
+			Blob: s.tree.files[manifest.FileName].Blob, Content: updated, Manifest: true})...)
+	})
 }
 
 // Edit changes the files of a workspace as its approved policy describes it,
@@ -457,22 +495,37 @@ func (s *Space) Below(ctx context.Context, dir string) ([]string, error) {
 	return out, nil
 }
 
-// Delete commits the removal of a file or folder.
+// Held lists the mounts and outputs that a folder is or holds, sorted by path.
+func (s *Space) Held(p string) []manifest.Root {
+	out := slices.DeleteFunc(s.Roots(), func(r manifest.Root) bool { return r.Space || !manifest.Within(p, r.Path) })
+	slices.SortFunc(out, func(a, b manifest.Root) int { return strings.Compare(a.Path, b.Path) })
+	return out
+}
+
+// Delete commits the removal of a file or folder. A folder that is or holds a
+// mount or an output is refused.
 func (s *Space) Delete(ctx context.Context, p string) error {
+	if len(s.Held(p)) > 0 {
+		return ErrMounted
+	}
+	edits, err := s.removal(ctx, p)
+	if err != nil {
+		return err
+	}
+	return s.apply(ctx, parentOf(p), "Supprime "+path.Base(p), edits...)
+}
+
+// removal lists the edits that remove a file or folder, by virtual paths.
+func (s *Space) removal(ctx context.Context, p string) ([]gitrepo.Edit, error) {
 	if err := manifest.ValidatePath(p); err != nil {
-		return ErrReadOnly
+		return nil, ErrReadOnly
 	}
 	if s.Problem != nil { // What the folder is used for is unknown.
-		return s.Problem
-	}
-	for _, r := range s.Roots() {
-		if manifest.Within(p, r.Path) {
-			return ErrMounted
-		}
+		return nil, s.Problem
 	}
 	pl, err := s.place(ctx, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir := parentOf(p)
 	var edits []gitrepo.Edit
@@ -485,12 +538,12 @@ func (s *Space) Delete(ctx context.Context, p string) error {
 		}
 	}
 	if len(edits) == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 	if alone { // The parent folder must not vanish.
 		edits = append(edits, gitrepo.Edit{Path: dir + "/" + Keep})
 	}
-	return s.apply(ctx, dir, "Supprime "+path.Base(p), edits...)
+	return edits, nil
 }
 
 // Free checks that a mount can be created at a path.

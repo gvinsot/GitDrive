@@ -255,17 +255,19 @@ func setShare(doc *yaml.Node, share manifest.Share, inherited ...string) error {
 // RemoveRoot commits a manifest without a mount or an output. No file is
 // deleted. The new manifest is not approved.
 func (m *Manager) RemoveRoot(ctx context.Context, name, path string) error {
-	return m.edit(ctx, name, "Retire "+path, func(doc *yaml.Node) error {
-		_, list, i := find(doc, path)
-		if list == nil {
-			return fmt.Errorf("dossier %q absent du manifeste commité", path)
-		}
-		list.Content = append(list.Content[:i], list.Content[i+1:]...)
-		if len(list.Content) == 0 {
-			list.Style = yaml.FlowStyle
-		}
-		return nil
-	})
+	return m.edit(ctx, name, "Retire "+path, func(doc *yaml.Node) error { return dropRoot(doc, path) })
+}
+
+func dropRoot(doc *yaml.Node, path string) error {
+	_, list, i := find(doc, path)
+	if list == nil {
+		return fmt.Errorf("dossier %q absent du manifeste commité", path)
+	}
+	list.Content = append(list.Content[:i], list.Content[i+1:]...)
+	if len(list.Content) == 0 {
+		list.Style = yaml.FlowStyle
+	}
+	return nil
 }
 
 // edit changes the committed manifest, keeping its comments, and commits it.

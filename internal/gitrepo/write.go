@@ -35,6 +35,8 @@ type Edit struct {
 	Blob    string
 	Content []byte
 	Delete  bool
+	// Manifest allows the edit of the manifest, else refused as any reserved path.
+	Manifest bool
 }
 
 // Apply records edits in a single commit, leaving any other change of the
@@ -67,7 +69,7 @@ func (r Repo) Apply(ctx context.Context, message string, edits ...Edit) (err err
 
 	var changed []Edit
 	for _, e := range edits {
-		if err := manifest.ValidatePath("/" + e.Path); err != nil {
+		if err := manifest.ValidatePath("/" + e.Path); err != nil && !(e.Manifest && e.Path == manifest.FileName) {
 			return err
 		}
 		if err := realParents(root, e.Path); err != nil {

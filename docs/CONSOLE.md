@@ -44,8 +44,9 @@ création, modification ou suppression y est un commit, donc rien n'est perdu.
   images. L'onglet « Source » montre le texte brut.
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
 - **Supprimer** : l'icône de corbeille, dans la liste ou dans la page ouverte, supprime après confirmation un fichier, ou un dossier avec tout
-  son contenu. Il reste dans l'historique Git ou la corbeille du drive. Un dossier partagé ou monté, ou qui en contient un, doit d'abord être
-  retiré du partage. Dans un drive, un dossier qui contient un [dossier exclu](#exclure-des-dossiers) n'est pas supprimé : il l'emporterait sans
+  son contenu. Il reste dans l'historique Git ou la corbeille du drive. Les drives et sous-dépôts ajoutés dans ce dossier sont seulement
+  retirés de l'espace, sans perdre de fichiers : la confirmation les nomme. Sur un drive ou un sous-dépôt, la même icône propose de le retirer.
+  Dans un drive, un dossier qui contient un [dossier exclu](#exclure-des-dossiers) n'est pas supprimé : il l'emporterait sans
   que la console le montre.
 - **Nouveau → Dossier, Google Drive, OneDrive ou Sous-dépôt Git** ajoute un dossier à celui qui est ouvert, sans le quitter :
 

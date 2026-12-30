@@ -104,7 +104,8 @@ lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste à app
 
 **Édition.** Une création, une modification ou une suppression passe par `workspace.Manager` puis `Repo.Apply`, qui fait un seul
 commit, refuse une version périmée ou un fichier modifié sur le serveur, et annule tout en cas d'échec. `.gitdrive.yaml` n'est pas
-modifiable par là. Dans un drive, la console passe par le même `cloud.Volume` que les assistants, sans les motifs `exclude`.
+modifiable par là, sauf par `Manager.Delete` : les montages et droits propres d'un dossier supprimé quittent le manifeste dans le même commit, si
+le propriétaire les a vus (`held`). Dans un drive, la console passe par le même `cloud.Volume` que les assistants, sans les motifs `exclude`.
 
 ## Données
 

@@ -97,6 +97,13 @@ type item struct {
 	Items               int
 	Sharing             *sharing
 	Delete              *deletion // Nil if it cannot be deleted here.
+	Remove              *removal  // Set for a drive or a separate repository.
+}
+
+// removal is what the form that takes a mount out of the space needs.
+type removal struct {
+	Space, Path, Key string
+	Mount            *manifest.Mount
 }
 
 // deletion is what the form that deletes an item needs.
@@ -105,6 +112,11 @@ type deletion struct {
 	Item, Blob        string // In a drive only: the item, and its version if it is a file.
 	Folder            bool
 	Key               string // Distinguishes the dialogs of a page.
+	// Held are the mounts and outputs that would leave the space with a folder,
+	// Leaving those whose files are not in the repository, by path from it.
+	Held, Leaving []string
+	Own           bool // The folder, or one that it holds, has its own rights.
+	Repository    bool // One of Leaving is a separate repository.
 }
 
 // folderData is what the page of a folder shows.
@@ -118,6 +130,7 @@ type folderData struct {
 	IsRoot            bool
 	ReadOnly          bool
 	Delete            *deletion
+	Remove            *removal
 	Original          string
 	Readme            *preview
 	Drives            []driveLink // Set if a source can be mounted here.
@@ -192,13 +205,28 @@ func (c *console) folderAt(r *request, to target, p string) (*result, error) {
 }
 
 // deletable describes how to delete an item of the repositories, or returns nil
-// if it cannot be: it is read-only, or holds a mount.
+// if it cannot be: it is read-only, or a mount to take out of the space instead.
 func deletable(sp *workspace.Space, p string, folder bool, key string) *deletion {
-	if p == "" || sp.ReadOnly(p) || manifest.ValidatePath(p) != nil ||
-		folder && slices.ContainsFunc(sp.Roots(), func(r manifest.Root) bool { return manifest.Within(p, r.Path) }) {
+	if p == "" || sp.ReadOnly(p) || manifest.ValidatePath(p) != nil {
 		return nil
 	}
-	return &deletion{Space: sp.Name, Path: p, Name: path.Base(p), Folder: folder, Key: key}
+	d := &deletion{Space: sp.Name, Path: p, Name: path.Base(p), Folder: folder, Key: key}
+	if !folder {
+		return d
+	}
+	for _, rt := range sp.Held(p) {
+		d.Held = append(d.Held, rt.Path)
+		if rt.Provider == manifest.ProviderGit {
+			d.Own = true
+			continue
+		}
+		if rt.Path == p {
+			return nil
+		}
+		d.Leaving = append(d.Leaving, strings.TrimPrefix(rt.Path, p+"/"))
+		d.Repository = d.Repository || rt.Provider == manifest.ProviderRepository
+	}
+	return d
 }
 
 // folder shows a folder of the repositories, starting from an entry.
@@ -213,6 +241,9 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 		IsRoot: inRoot && root.Path == p}
 	if inRoot {
 		data.Root = &root
+	}
+	if data.IsRoot && root.Provider != manifest.ProviderGit {
+		data.Remove = &removal{Space: ws, Path: p, Mount: root.Mount()}
 	}
 	if !inRoot || root.Space {
 		if data.Drives, err = c.driveLinks(ctx, ws, p); err != nil {
@@ -248,6 +279,9 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 				it.Provider = e.Mount.Provider
 				s := sharingOf(active, sp, e.Path)
 				it.Sharing = &s
+				if e.Mount.Provider != manifest.ProviderGit {
+					it.Remove = &removal{Space: ws, Path: e.Path, Key: strconv.Itoa(i), Mount: e.Mount.Mount()}
+				}
 			}
 			it.Hidden = inRoot && index.Hidden(root, e.Path, true)
 			data.Folders = append(data.Folders, it)
@@ -375,8 +409,8 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		return nil, err
 	}
 	data := &folderData{Space: ws, Path: root.Path, Crumbs: trailCrumbs, Sharing: s, Root: &root, IsRoot: len(trail) == 0, ReadOnly: !writable, Item: it.ID, Original: original}
-	if len(trail) > 0 { // The mounted folder itself is only removed from the space.
-		data.Delete = trashable(it, "")
+	if data.Delete = trashable(it, ""); data.IsRoot { // The mounted folder itself only leaves the space.
+		data.Delete, data.Remove = nil, &removal{Space: ws, Path: root.Path, Mount: m}
 	}
 	if full {
 		res.problem = fmt.Sprintf("Dossier très grand : seuls %d éléments sont affichés.", maxBrowse)
@@ -673,7 +707,8 @@ func (c *console) saveFile(r *request) (*result, error) {
 // deleteItem deletes a file, or a folder with all it holds.
 func (c *console) deleteItem(r *request) (*result, error) {
 	ws, p := r.PathValue("ws"), r.PostFormValue("path")
-	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
+	active, err := c.Store.Policy(r.Context(), ws)
+	if err != nil {
 		return nil, err
 	}
 	if id := r.PostFormValue("item"); id != "" {
@@ -692,10 +727,19 @@ func (c *console) deleteItem(r *request) (*result, error) {
 		}
 		return &result{redirect: filesLink(ws, p, "item", ch.Item.ParentID), notice: "« " + ch.Item.Name + " » est dans la corbeille du drive."}, nil
 	}
-	if err := c.Spaces.Delete(r.Context(), ws, p); err != nil {
+	held := r.PostForm["held"]
+	if err := c.Spaces.Delete(r.Context(), ws, p, held...); err != nil {
 		return nil, explained(err)
 	}
-	return &result{redirect: filesLink(ws, parent(p)), notice: "« " + path.Base(p) + " » est supprimé. Il reste dans l'historique Git."}, nil
+	res := &result{redirect: filesLink(ws, parent(p)), notice: "« " + path.Base(p) + " » est supprimé. Il reste dans l'historique Git."}
+	for _, rt := range active.Roots() {
+		if rt.Provider != manifest.ProviderGit && rt.MCP != manifest.MCPOff && slices.Contains(held, rt.Path) {
+			res.redirect = link([]string{"spaces", ws, "sharing"})
+			res.notice += " Les assistants voient encore ce qui y était monté, jusqu'à votre approbation ci-dessous."
+			break
+		}
+	}
+	return res, nil
 }
 
 func (c *console) newFolder(r *request) (*result, error) { return c.newFolderForm(r, "") }
