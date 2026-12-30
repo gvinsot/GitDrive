@@ -9,7 +9,7 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 
 | Paquet | Rôle | Points d'entrée |
 |---|---|---|
-| `internal/manifest` | Analyse stricte de `.gitdrive.yaml`, modes, exclusions | `Parse`, `Root`, `Mount.Excluded` |
+| `internal/manifest` | Analyse stricte de `.gitdrive.yaml`, modes, exclusions | `Parse`, `Root`, `Mount.Excluded` (par nom), `Mount.Skips` (dossier d'un drive, par identifiant) |
 | `internal/secret` | Chiffrement avec une clé hors du volume de données | `Load`, `Box.Seal` |
 | `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `ParserVersion` |
 | `internal/gitrepo` | Dépôts des espaces et sous-dépôts, par l'exécutable `git` | `Repo.Files`, `Repo.Apply`, `Repo.Mirror` |
@@ -34,7 +34,12 @@ des dossiers de `/`, et une recherche ou un lot sur `/` les couvre (`session.cov
 
 **Indexation.** `Server.Run` appelle `Sync` à chaque `GITDRIVE_SYNC_INTERVAL` : `Index.Sync` indexe le commit courant.
 Pour les drives, des tâches de fond exécutent `cloudStep` : `Remote.Poll` suit les changements et vérifie
-l'accès, `Remote.Extract` télécharge et découpe les textes en attente.
+l'accès, `Remote.Extract` télécharge et découpe les textes en attente. Le premier parcours (`tree.crawl`) lit les dossiers niveau par
+niveau, avec `crawlers` requêtes simultanées.
+
+**Dossiers exclus d'un drive.** `Mount.Skips` s'applique partout où un élément est atteint : `tree.hidden` (index), `cloud.Trail` (chemin
+d'un élément jusqu'au dossier monté, donc explorateur et `cloud.Volume`), listes de la console et aperçu. Tout nouvel accès à un drive
+doit passer par `Trail` avec le montage.
 
 **Sous-dépôts.** Un montage `git_repository` désigne un dépôt rangé hors de l'arbre de l'espace (`Repo.Sub`). `Index.Sync` l'indexe
 avec le reste. S'il a une `url`, `Server.runMirrors` en actualise la copie à chaque `GITDRIVE_CLOUD_INTERVAL`, en HTTPS seulement.
@@ -72,6 +77,8 @@ adresse de retour termine la connexion d'un drive. La clé d'accès reste utilis
 (`modal`). Sans script, chaque étape est une page qui redessine le dossier d'origine, rendu inerte (`console.over`). L'accord ne peut
 pas être affiché dans un cadre : le navigateur part chez le fournisseur, et `session.target` retient où revenir. Ce départ est un
 lien, car `form-action 'self'` bloque un formulaire redirigé vers un autre site. `Accounts.Finish` choisit l'alias du compte.
+`except.go` fait cocher les dossiers exclus, avant l'ajout ou après : ouvrir un dossier envoie le formulaire, dont les cases cochées
+ailleurs font partie. `console.unavailable` propose de reconnecter, de réessayer ou de retirer un drive monté qui ne s'ouvre plus.
 
 **Identité d'un compte.** `accounts.identity` ne sert qu'à l'affichage : le propriétaire d'un OneDrive y est décrit par un nom que
 n'importe qui peut prendre. Deux comptes se comparent par `cloud.uniqueID`, l'adresse pour Google, l'identifiant du drive pour OneDrive,
@@ -88,7 +95,7 @@ lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste commit
 
 **Édition.** Une création, une modification ou une suppression passe par `workspace.Manager` puis `Repo.Apply`, qui fait un seul
 commit, refuse une version périmée ou un fichier modifié sur le serveur, et annule tout en cas d'échec. `.gitdrive.yaml` n'est pas
-modifiable par là. Dans un drive, la console passe par le même `cloud.Volume` que les assistants, sans les exclusions.
+modifiable par là. Dans un drive, la console passe par le même `cloud.Volume` que les assistants, sans les motifs `exclude`.
 
 ## Données
 

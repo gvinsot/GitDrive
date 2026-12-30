@@ -37,7 +37,7 @@ func Preview(ctx context.Context, c cloud.Connector, root manifest.Root, limit i
 				}
 				seen[it.ID] = true
 				raw := d.path + "/" + it.Name
-				p := PreviewItem{Path: raw, Folder: it.Folder, Excluded: Hidden(root, raw, it.Folder)}
+				p := PreviewItem{Path: raw, Folder: it.Folder, Excluded: root.Mount().Skips(it.ID) || Hidden(root, raw, it.Folder)}
 				out = append(out, p)
 				if it.Folder && !p.Excluded {
 					queue = append(queue, dir{it.ID, raw})

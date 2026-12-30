@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,6 +99,43 @@ func TestEditThenApprove(t *testing.T) {
 	_, head, _ = m.Committed(ctx, "atlas")
 	if active, err := m.Approve(ctx, "atlas", head.Hash()); err != nil || len(active.Mounts) != 1 || active.Mounts[0].Path != "/Notes" {
 		t.Errorf("%v %+v", err, active)
+	}
+}
+
+func TestExcludeFolders(t *testing.T) {
+	m, store, _ := setup(t)
+	ctx := t.Context()
+	folders := []manifest.Folder{{ID: "0123", Path: "/2024 [Famille] #1"}, {ID: "1e5", Path: "/a: b"}}
+	mount := manifest.Mount{Path: "/Drive", Provider: manifest.ProviderGoogleDrive, Account: "a", FolderID: "root", Index: "fulltext", MCP: "excerpts", ExcludeFolders: folders}
+	if err := m.AddMount(ctx, "atlas", mount); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ...manifest.Folder) {
+		t.Helper()
+		_, head, err := m.Committed(ctx, "atlas")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := head.Mounts[1].ExcludeFolders; !slices.Equal(got, want) {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	}
+	check(folders...)
+	for _, want := range [][]manifest.Folder{folders[1:], folders, nil, folders[:1]} {
+		if err := m.ExcludeFolders(ctx, "atlas", "/Drive", want); err != nil {
+			t.Fatal(err)
+		}
+		check(want...)
+	}
+	// What the manifest refuses is not committed, nor is anything approved.
+	for path, refused := range map[string][]manifest.Folder{"/Drive": {{ID: "root"}}, "/Documents": folders, "/Absent": folders} {
+		if err := m.ExcludeFolders(ctx, "atlas", path, refused); err == nil {
+			t.Errorf("%s: %+v accepted", path, refused)
+		}
+	}
+	check(folders[:1]...)
+	if active, _ := store.Policy(ctx, "atlas"); len(active.Mounts) != 1 {
+		t.Errorf("active without approval: %+v", active)
 	}
 }
 

@@ -63,7 +63,7 @@ Le clonage intégral des drives, l’exécution libre de scripts et la sauvegard
 
 1. Créer le compte propriétaire, puis un espace, par exemple « Atlas ».
 2. Connecter un ou plusieurs comptes par OAuth. Afficher l’identité, l’organisation, les autorisations réellement demandées et les éventuelles restrictions administratives.
-3. Sélectionner des dossiers et les placer dans l’arborescence virtuelle. Montrer les fichiers et sous-dossiers inclus avant indexation. Permettre l’exclusion de sous-arbres (`/RH/**`) et d’extensions (`**/*.zip`).
+3. Sélectionner des dossiers et les placer dans l’arborescence virtuelle. Montrer les fichiers et sous-dossiers inclus avant indexation. Permettre l’exclusion de sous-arbres (`/RH/**`) et d’extensions (`**/*.zip`). Un drive peut être monté en entier, ou en entier sauf des dossiers choisis.
 4. Choisir pour chaque montage ce qui est indexé localement et ce qui peut être transmis par MCP. Par défaut, un nouveau montage suit les droits de tout l’espace ou, sans `share`, est invisible pour les assistants.
 5. Contrôler l’indexation, puis simuler la vue d’une connexion Claude. Créer une connexion en lui donnant des droits explicites.
 6. Tester la recherche et la lecture d’un extrait. Proposer une vérification des autorisations, de la dernière synchronisation et de l’accessibilité réseau en cas d’échec.
@@ -111,6 +111,7 @@ outputs:
 ```
 
 - Un montage associe un chemin à une identité distante, ou, avec `provider: git`, au dossier de même chemin dans le dépôt de l’espace. Sans `share`, un fichier Git qui n’appartient à aucun montage ni à aucune sortie n’est ni indexé ni visible par MCP. Aucun lien symbolique du système hôte n’est suivi. Les exclusions sont relatives à la racine du montage. `*` désigne une partie d’un segment de chemin et `**` un nombre quelconque de segments.
+- `exclude_folders`, réservé aux drives, liste des dossiers qui ne sont pas montés : `id`, leur identifiant chez le fournisseur, et `path`, simple rappel de leur emplacement. L’identifiant seul fait foi : un dossier renommé ou déplacé reste exclu, avec son contenu. Ces dossiers sont absents pour tous, propriétaire compris, alors que `exclude` ne les cache qu’aux assistants.
 - `provider: git_repository` monte un dépôt Git séparé, rangé à côté de celui de l’espace. `repository` est son identifiant, attribué par la console. `url`, facultative, est l’adresse `https://` publique dont il est la copie en lecture seule. Sans elle, le dépôt est local et modifiable.
 - Les sorties portent aussi un mode `index` et un mode `mcp`, `off` par défaut. Sans cela, un rapport approuvé ne pourrait pas être relu par un assistant.
 - `share`, facultatif, ouvre tout l’espace à ses connexions : `index` (`fulltext` par défaut), `mcp` (`metadata` ou `excerpts`) et `write`. La racine `/` couvre alors les fichiers Git qui n’appartiennent à aucun montage ni à aucune sortie. Un montage ou une sortie suit ces droits, sauf pour les clés qu’il fixe lui-même. Un espace neuf est créé avec `share`. Sans `share`, seuls les montages et les sorties sont visibles.

@@ -98,7 +98,9 @@ mounts:
     index: fulltext
     mcp: excerpts
     write: true          # facultatif : les assistants peuvent modifier ce dossier
-    exclude: ["/RH/**", "**/*.zip"]
+    exclude: ["/RH/**", "**/*.zip"]   # par nom
+    exclude_folders:                  # par identifiant : reste exclu une fois renommé ou déplacé
+      - {id: 1XyZ…, path: /Personnel}   # path est un simple rappel
   - path: /Ventes
     provider: onedrive
     account: travail
@@ -107,6 +109,9 @@ mounts:
     index: fulltext
     mcp: excerpts
 ```
+
+Pour un drive entier, `folder_id` est l'identifiant de sa racine. `root` convient aussi. La console évite de recopier ces identifiants, voir
+[CONSOLE.md](CONSOLE.md#ajouter-un-dossier-dun-drive).
 
 Si le manifeste contient `share`, `index`, `mcp` et `write` peuvent être omis : le montage suit les droits de tout l'espace.
 

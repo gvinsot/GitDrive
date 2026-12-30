@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,8 +131,12 @@ func describeRoot(r manifest.Root) string {
 		if m.DriveID != "" {
 			parts = append(parts, "drive "+m.DriveID)
 		}
-		if len(m.Exclude) > 0 {
-			parts = append(parts, "sauf "+strings.Join(m.Exclude, ", "))
+		except := slices.Clone(m.Exclude)
+		for _, f := range m.ExcludeFolders { // The identifier decides, the path may be out of date.
+			except = append(except, "le dossier "+f.Path+" ("+f.ID+")")
+		}
+		if len(except) > 0 {
+			parts = append(parts, "sauf "+strings.Join(except, ", "))
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -382,11 +387,14 @@ func (c *console) root(r *request) (*result, error) {
 	if rt.Space {
 		return &result{redirect: link([]string{"spaces", ws, "sharing"})}, nil
 	}
-	exclude := ""
+	exclude, except := "", []folderBox(nil)
 	if m := rt.Mount(); m != nil {
 		exclude = strings.Join(m.Exclude, "\n")
+		for _, f := range m.ExcludeFolders {
+			except = append(except, tickedBox(f))
+		}
 	}
-	return &result{page: "root", title: "Partage de " + rt.Path, space: ws, section: "sharing", path: rt.Path, data: map[string]any{"Space": ws, "Root": rt, "Exclude": exclude, "Whole": c.spaceShare(r.Context(), ws) != nil,
+	return &result{page: "root", title: "Partage de " + rt.Path, space: ws, section: "sharing", path: rt.Path, data: map[string]any{"Space": ws, "Root": rt, "Exclude": exclude, "Except": except, "Whole": c.spaceShare(r.Context(), ws) != nil,
 		"IndexModes": indexModes, "MCPModes": mcpModes}}, nil
 }
 
@@ -403,14 +411,30 @@ func (c *console) updateRoot(r *request) (*result, error) {
 }
 
 func (c *console) removeRoot(r *request) (*result, error) {
-	ws, path := r.PathValue("ws"), r.PostFormValue("path")
-	if _, err := c.committedRoot(r.Context(), ws, path); err != nil {
+	ws, p := r.PathValue("ws"), r.PostFormValue("path")
+	rt, err := c.committedRoot(r.Context(), ws, p)
+	if err != nil {
 		return nil, err
 	}
-	if err := c.Spaces.RemoveRoot(r.Context(), ws, path); err != nil {
+	active, err := c.Store.Policy(r.Context(), ws)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Spaces.RemoveRoot(r.Context(), ws, p); err != nil {
 		return nil, userError{err.Error()}
 	}
-	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: toApprove + " Aucun fichier n'est supprimé."}, nil
+	notice := toApprove + " Aucun fichier n'est supprimé."
+	if rt.Provider != manifest.ProviderGit {
+		notice = "« " + path.Base(p) + " » est retiré de l'espace. Aucun de ses fichiers n'est supprimé."
+		before, ok := manifest.Find(active.Roots(), p)
+		if !ok || before.Path != p { // Assistants never had it: there is nothing to review.
+			return &result{redirect: filesLink(ws, parent(p)), notice: notice}, nil
+		}
+		if before.MCP != manifest.MCPOff {
+			notice += " Les assistants le voient encore, jusqu'à votre approbation ci-dessous."
+		}
+	}
+	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: notice}, nil
 }
 
 func (c *console) createConnection(r *request) (*result, error) {

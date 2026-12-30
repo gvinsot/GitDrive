@@ -284,6 +284,9 @@ func (f *fakeCloud) google(w http.ResponseWriter, r *http.Request, p string, rep
 func (f *fakeCloud) graphItem(n *node, delta bool) args {
 	out := args{"id": n.id, "name": n.name, "parentReference": args{"id": n.parent}, "lastModifiedDateTime": day,
 		"webUrl": "https://onedrive.example/" + n.id, "eTag": fmt.Sprintf(`"%s,%d"`, n.id, n.rev)}
+	if n.parent == "" { // As on personal accounts, where this parent cannot be opened.
+		out["root"], out["parentReference"] = args{}, args{"id": "D1!0"}
+	}
 	switch {
 	case n.removed:
 		return args{"id": n.id, "deleted": args{"state": "deleted"}}

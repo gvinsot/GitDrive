@@ -29,6 +29,9 @@ type driveItem struct {
 func (d *driveItem) item() Item {
 	it := Item{ID: d.ID, ParentID: d.ParentReference.ID, Name: d.Name, Folder: d.Folder != nil || d.Root != nil,
 		Removed: d.Deleted != nil || d.RemoteItem != nil, Size: -1, Modified: d.LastModifiedDateTime, URL: d.WebURL, ETag: d.ETag}
+	if d.Root != nil {
+		it.ParentID = "" // Personal accounts may give it one, which cannot be opened.
+	}
 	if it.Folder {
 		return it
 	}

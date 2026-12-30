@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
@@ -42,7 +43,9 @@ func (t *tree) rawPath(it cloud.Item) (string, bool) {
 
 // hidden reports whether an item must stay unknown. A folder is hidden as soon
 // as all it may contain is excluded, as "/RH/**" does: its name would leak.
-func (t *tree) hidden(it cloud.Item, raw string) bool { return Hidden(t.root, raw, it.Folder) }
+func (t *tree) hidden(it cloud.Item, raw string) bool {
+	return t.root.Mount().Skips(it.ID) || Hidden(t.root, raw, it.Folder)
+}
 
 // Hidden reports whether an item of a root is never indexed, because of its
 // exclusions or because it usually holds secrets.
@@ -50,39 +53,72 @@ func Hidden(root manifest.Root, raw string, folder bool) bool {
 	return root.Excluded(raw) || sensitive(raw) || folder && root.Excluded(raw+"/\x00")
 }
 
+// crawlers bounds the simultaneous requests of a crawl. A whole drive may hold
+// thousands of folders, each of which takes one request.
+const crawlers = 6
+
 // crawl reads a folder and all its descendants, except excluded ones.
 func (t *tree) crawl(ctx context.Context, c cloud.Connector, folder string) error {
-	queue, seen := []string{folder}, map[string]bool{}
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		err := c.Children(ctx, id, func(items []cloud.Item) error {
-			for _, it := range items {
-				if it.Removed || it.ID == t.id {
-					continue
-				}
-				raw, ok := t.rawPath(it)
-				if !ok || t.hidden(it, raw) {
-					delete(t.items, it.ID)
-					continue
-				}
-				t.items[it.ID] = it
-				if it.Folder {
-					queue = append(queue, it.ID)
-				}
-			}
-			return nil
-		})
-		// A folder may vanish meanwhile: the change feed will tell.
-		if err != nil && (id == t.id || !errors.Is(err, cloud.ErrNotFound)) {
+	level, seen := []string{folder}, map[string]bool{folder: true}
+	for len(level) > 0 {
+		found, err := t.readFolders(ctx, c, level)
+		if err != nil {
 			return err
+		}
+		level = nil
+		for _, it := range found {
+			if it.Removed || it.ID == t.id {
+				continue
+			}
+			raw, ok := t.rawPath(it)
+			if !ok || t.hidden(it, raw) {
+				delete(t.items, it.ID)
+				continue
+			}
+			t.items[it.ID] = it
+			if it.Folder && !seen[it.ID] {
+				seen[it.ID] = true
+				level = append(level, it.ID)
+			}
 		}
 	}
 	return nil
+}
+
+// readFolders returns the direct children of folders, in their order. The first
+// failure ends the other requests.
+func (t *tree) readFolders(ctx context.Context, c cloud.Connector, folders []string) ([]cloud.Item, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	lists := make([][]cloud.Item, len(folders))
+	next := make(chan int)
+	var running sync.WaitGroup
+	for range min(crawlers, len(folders)) {
+		running.Go(func() {
+			for i := range next {
+				err := c.Children(ctx, folders[i], func(items []cloud.Item) error {
+					lists[i] = append(lists[i], items...)
+					return nil
+				})
+				// A folder may vanish meanwhile: the change feed will tell.
+				if err != nil && (folders[i] == t.id || !errors.Is(err, cloud.ErrNotFound)) {
+					cancel(err)
+				}
+			}
+		})
+	}
+	for i := range folders {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- i
+	}
+	close(next)
+	running.Wait()
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	return slices.Concat(lists...), nil
 }
 
 // apply replays changes. They cover the whole drive, in any order, and do not

@@ -56,12 +56,16 @@
 {{with .Data}}<section class="panel narrow"><h1>Partage de {{.Root.Path}}</h1><p class="hint">{{label .Root.Provider}} · <a href="{{files .Space .Root.Path}}">ouvrir le dossier</a></p>
 <form method="post" action="/spaces/{{.Space}}/root" class="stack"><input type="hidden" name="path" value="{{.Root.Path}}">
 {{template "modes" (dict "Index" .Root.Index "MCP" .Root.MCP "IndexModes" .IndexModes "MCPModes" .MCPModes)}}
-{{if not .Root.Output}}{{if not .Root.Mount.URL}}{{template "write" .Root.Writable}}{{end}}{{template "exclude" .Exclude}}{{end}}
+{{if not .Root.Output}}{{if not .Root.Mount.URL}}{{template "write" .Root.Writable}}{{end}}{{if .Root.Remote}}<p>{{template "excepted" .Except}} <a href="/spaces/{{.Space}}/root/except?path={{.Root.Path}}">Choisir les dossiers exclus</a></p>{{end}}{{template "exclude" .Exclude}}{{end}}
 <button>Enregistrer</button></form></section>
-<section class="panel narrow"><h2>{{if eq .Root.Provider "git"}}{{if .Whole}}Retirer ses droits propres{{else}}Arrêter le partage{{end}}{{else}}Démonter{{end}}</h2>
-<p>{{if eq .Root.Provider "git"}}Le dossier reste dans l'espace, {{if .Whole}}avec les droits de tout l'espace{{else}}invisible pour les assistants{{end}}.{{else if eq .Root.Provider "git_repository"}}Le dossier disparaît de l'espace. Le dépôt reste sur le serveur, sous l'identifiant <code>{{.Root.Mount.Repository}}</code>, mais la console ne permet pas de le remonter.{{else}}Le dossier disparaît de l'espace. Aucun fichier du drive n'est supprimé.{{end}}</p>
-<form method="post" action="/spaces/{{.Space}}/root/remove"><input type="hidden" name="path" value="{{.Root.Path}}"><button class="danger">{{if eq .Root.Provider "git"}}{{if .Whole}}Retirer ses droits propres{{else}}Arrêter le partage{{end}}{{else}}Démonter{{end}}</button></form></section>
+<section class="panel narrow"><h2>{{if eq .Root.Provider "git"}}{{if .Whole}}Retirer ses droits propres{{else}}Arrêter le partage{{end}}{{else}}Retirer de l'espace{{end}}</h2>
+<p>{{if eq .Root.Provider "git"}}Le dossier reste dans l'espace, {{if .Whole}}avec les droits de tout l'espace{{else}}invisible pour les assistants{{end}}.{{else}}{{template "removal" .Root.Mount}}{{end}}</p>
+<form method="post" action="/spaces/{{.Space}}/root/remove"><input type="hidden" name="path" value="{{.Root.Path}}"><button class="danger">{{if eq .Root.Provider "git"}}{{if .Whole}}Retirer ses droits propres{{else}}Arrêter le partage{{end}}{{else}}Retirer de l'espace{{end}}</button></form></section>
 {{end}}{{template "bottom" .}}{{end}}
+
+{{define "removal"}}{{/* A mount that is not a folder of the workspace. */}}Le dossier disparaît de l'espace. {{if .Repository}}Le dépôt reste sur le serveur, sous l'identifiant <code>{{.Repository}}</code>, mais la console ne permet pas de le remonter.{{else}}Aucun fichier du drive n'est supprimé, et il peut être ajouté de nouveau.{{end}}{{end}}
+
+{{define "excepted"}}{{/* Boxes, or folders of a manifest. */}}Dossiers exclus : {{range $i, $f := .}}{{if $i}}, {{end}}<strong>{{$f.Name}}</strong>{{else}}aucun{{end}}.{{end}}
 
 {{define "token"}}{{template "top" .}}
 {{with .Data}}<section class="panel narrow"><h1>Nouvelle connexion</h1><p>Jeton de « {{.Connection.Name}} », valable jusqu'au {{date .Connection.Expires}}. <strong>Il n'est affiché qu'une fois.</strong></p>

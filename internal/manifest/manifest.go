@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -121,12 +122,23 @@ type Mount struct {
 	Index      string   `yaml:"index"`
 	MCP        string   `yaml:"mcp"`
 	Exclude    []string `yaml:"exclude"`
+	// ExcludeFolders are folders of a drive that are not mounted at all: not
+	// even the owner sees them in the workspace.
+	ExcludeFolders []Folder `yaml:"exclude_folders"`
 	// Write lets assistants create, replace and delete files. If absent, the
 	// share of the workspace decides.
 	Write *bool `yaml:"write"`
 	write bool
 
 	excludeREs []*regexp.Regexp
+}
+
+// Folder designates a folder of a drive by its identifier: unlike a pattern, it
+// still applies once the folder is renamed or moved. Path only tells the owner
+// where the folder was, from the mount, when it was chosen.
+type Folder struct {
+	ID   string `yaml:"id"`
+	Path string `yaml:"path"`
 }
 
 // Output is a repository folder that receives approved deliverables.
@@ -259,7 +271,31 @@ func (mt *Mount) validate(share *Share) error {
 		}
 		mt.excludeREs = append(mt.excludeREs, re)
 	}
+	return mt.validateFolders()
+}
+
+func (mt *Mount) validateFolders() error {
+	if len(mt.ExcludeFolders) > 0 && mt.Provider != ProviderGoogleDrive && mt.Provider != ProviderOneDrive {
+		return errors.New("only a drive takes exclude_folders")
+	}
+	seen := map[string]bool{strings.ToLower(mt.FolderID): true}
+	for _, f := range mt.ExcludeFolders {
+		id := strings.ToLower(f.ID)
+		if f.ID == "" || strings.ContainsFunc(f.ID+f.Path, unicode.IsControl) {
+			return errors.New("exclude_folders: each folder needs an id, and a path without control characters")
+		}
+		if seen[id] {
+			return fmt.Errorf("exclude_folders: %q is listed twice or is the mounted folder", f.ID)
+		}
+		seen[id] = true
+	}
 	return nil
+}
+
+// Skips reports whether an item of the drive is a folder left out of the
+// mount. Case is ignored: at worst, too much is left out.
+func (mt *Mount) Skips(id string) bool {
+	return slices.ContainsFunc(mt.ExcludeFolders, func(f Folder) bool { return strings.EqualFold(f.ID, id) })
 }
 
 func (o *Output) validate(share *Share) error {

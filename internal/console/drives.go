@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"path"
 	"strings"
-	"unicode"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/control"
@@ -19,7 +18,7 @@ import (
 //
 //	menu → (provider's consent) → newDrive → mountDrive
 //	                                  ↕
-//	                             driveOptions
+//	                   newDriveExcept ↔ driveOptions
 //
 // Without script, each step is a page that draws the same folder behind the
 // modal. The consent cannot be framed: the browser leaves for the provider,
@@ -131,6 +130,7 @@ func (c *console) askAccount(r *request, to target, provider, alias, problem str
 	_, unconfigured := c.OAuthClient(provider)
 	res, err := c.over(r, to, &modal{View: "connect", Title: title, Icon: provider, Data: map[string]any{
 		"Provider": provider, "Alias": alias, "Connect": connectLink(to, provider, alias), "Other": connectLink(to, provider, ""),
+		"Space": to.Space, "Remove": to.Open,
 		"Tabs": others, "Configured": unconfigured == nil}})
 	if err != nil {
 		return nil, err
@@ -342,7 +342,7 @@ func (c *console) unreadable(r *request, p *picked, cause error) (*result, error
 		return res, err
 	}
 	res, err := c.over(r, p.to, &modal{View: "unreadable", Title: addTitle(p.account.Provider), Icon: p.account.Provider,
-		Data: map[string]any{"Tabs": p.tabs, "Retry": pickLink(p.to, p.account.Alias), "Connect": connectLink(p.to, p.account.Provider, "")}})
+		Data: map[string]any{"Tabs": p.tabs, "Retry": pickLink(p.to, p.account.Alias), "Connect": connectLink(p.to, p.account.Provider, ""), "Remove": ""}})
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +371,7 @@ func (c *console) newDrive(r *request) (*result, error) {
 	}
 	return c.over(r, p.to, &modal{View: "pick", Title: addTitle(p.account.Provider), Icon: p.account.Provider, Data: map[string]any{
 		"Space": p.to.Space, "In": p.to.In, "Account": p.account, "Tabs": p.tabs, "Connect": connectLink(p.to, p.account.Provider, ""),
-		"Here": p.here, "Items": items, "Full": full, "MCP": m.MCP, "MCPModes": mcpModes, "Allow": allow}})
+		"Here": p.here, "Name": hereName(p), "Items": items, "Full": full, "MCP": m.MCP, "MCPModes": mcpModes, "Allow": allow}})
 }
 
 // driveName proposes the name of a mounted folder.
@@ -379,12 +379,16 @@ func driveName(p *picked) string {
 	if p.here.ParentID == "" { // The whole drive, whose own name means nothing here.
 		return label(p.account.Provider)
 	}
-	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r == '/' || r == '\\' || unicode.IsControl(r) {
-			return '_'
-		}
-		return r
-	}, p.here.Name))
+	return cleanName(p.here.Name)
+}
+
+// hereName is the name shown for the folder of a drive. The one that OneDrive
+// gives to its root is technical.
+func hereName(p *picked) string {
+	if p.here.ParentID == "" && p.here.Name == "root" {
+		return label(p.account.Provider)
+	}
+	return p.here.Name
 }
 
 // rights reads what assistants may do in a mount. By default, it has the rights
@@ -408,7 +412,7 @@ func (p *picked) mount(ctx context.Context, r *request) (m manifest.Mount, name 
 	name = cmp.Or(strings.TrimSpace(r.FormValue("name")), driveName(p))
 	m = p.rights(r)
 	m.Path, m.Provider, m.Account = p.to.In+"/"+name, p.account.Provider, p.account.Alias
-	m.FolderID, m.Exclude = p.here.ID, patterns(r.FormValue("exclude"))
+	m.FolderID, m.Exclude, m.ExcludeFolders = p.here.ID, patterns(r.FormValue("exclude")), excepted(r)
 	if m.Provider == manifest.ProviderOneDrive {
 		_, m.DriveID, err = p.conn.Identity(ctx)
 	}
@@ -434,6 +438,8 @@ func (c *console) optionsOf(r *request, p *picked, problem string) (*result, err
 	}
 	data := struct {
 		Space, In, Name, Exclude, Back string
+		HereName                       string
+		Except                         []folderBox
 		Account                        *control.Account
 		Here                           cloud.Item
 		Mount                          manifest.Mount
@@ -441,8 +447,11 @@ func (c *console) optionsOf(r *request, p *picked, problem string) (*result, err
 		Write, Preview, Complete       bool
 		Items                          []index.PreviewItem
 		Included, Excluded             int
-	}{Space: p.to.Space, In: p.to.In, Name: name, Exclude: strings.Join(m.Exclude, "\n"), Account: p.account, Here: p.here, Mount: m, Write: *m.Write,
+	}{Space: p.to.Space, In: p.to.In, Name: name, HereName: hereName(p), Exclude: strings.Join(m.Exclude, "\n"), Account: p.account, Here: p.here, Mount: m, Write: *m.Write,
 		Back: pickLink(p.to, p.account.Alias, "folder", p.here.ID, "mcp", m.MCP), IndexModes: indexModes, MCPModes: mcpModes}
+	for _, f := range m.ExcludeFolders {
+		data.Except = append(data.Except, tickedBox(f))
+	}
 	if problem == "" {
 		var root manifest.Root
 		if _, err = newPath(p.to.In, name); err == nil {

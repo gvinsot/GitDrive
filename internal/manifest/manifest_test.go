@@ -44,6 +44,7 @@ func TestDefaultsExposeNothing(t *testing.T) {
 }
 
 func TestInvalidManifests(t *testing.T) {
+	const drive = "mounts:\n  - {path: /A, provider: google_drive, account: a, folder_id: f, exclude_folders: "
 	for name, body := range map[string]string{
 		"unknown key":        "mounts:\n  - {path: /A, provider: git, exlude: [x]}\n",
 		"overlap":            "mounts:\n  - {path: /A, provider: git}\n  - {path: /A/B, provider: git}\n",
@@ -58,6 +59,11 @@ func TestInvalidManifests(t *testing.T) {
 		"automatic approval": "outputs:\n  - {path: /A, formats: [md], approval: none}\n",
 		"bad glob":           "mounts:\n  - {path: /A, provider: git, exclude: ['[a']}\n",
 		"two documents":      "---\nversion: 1\n",
+		"folder of git":      "mounts:\n  - {path: /A, provider: git, exclude_folders: [{id: x}]}\n",
+		"folder without id":  drive + "[{path: /RH}]}\n",
+		"folder twice":       drive + "[{id: x}, {id: X}]}\n",
+		"mounted folder":     drive + "[{id: f}]}\n",
+		"folder path":        drive + "[{id: x, path: \"/a\\nb\"}]}\n",
 	} {
 		if _, err := parse(t, body); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -81,6 +87,21 @@ func TestExclusions(t *testing.T) {
 	}
 	if Within("/A", "/AB") || !Within("/A", "/A/B") || strings.Contains(m.Hash(), " ") {
 		t.Error("Within")
+	}
+}
+
+func TestExcludedFolders(t *testing.T) {
+	m, err := parse(t, "mounts:\n  - {path: /A, provider: onedrive, account: a, drive_id: d, folder_id: f, exclude_folders: [{id: D!1, path: '/2024 [x]'}, {id: y}]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"D!1": true, "d!1": true, "y": true, "f": false, "": false, "D!11": false, "/2024 [x]": false} {
+		if got := m.Mounts[0].Skips(id); got != want {
+			t.Errorf("Skips(%s) = %v", id, got)
+		}
+	}
+	if m.Mounts[0].Excluded("/A/2024 [x]/a.md") {
+		t.Error("the path of an excluded folder is not a rule")
 	}
 }
 

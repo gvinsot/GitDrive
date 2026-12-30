@@ -54,21 +54,22 @@ func (it Item) Revision() string { return shortHash(it.Version+"\x00"+it.Format,
 const maxDepth = 200
 
 // Trail returns the folder of a mount, and the items from it down to id, last.
-// It returns ErrNotFound unless id is that folder or is inside.
-func Trail(ctx context.Context, c Connector, folder, id string) (top Item, below []Item, err error) {
-	if top, err = c.Get(ctx, folder); err != nil {
+// It returns ErrNotFound unless id is that folder or is inside, and not in a
+// folder left out of the mount.
+func Trail(ctx context.Context, c Connector, m *manifest.Mount, id string) (top Item, below []Item, err error) {
+	if top, err = c.Get(ctx, m.FolderID); err != nil {
 		return Item{}, nil, err
 	}
 	if top.Removed || !top.Folder {
 		return Item{}, nil, ErrNotFound
 	}
-	for id != folder && id != top.ID {
+	for id != m.FolderID && id != top.ID {
 		at, err := c.Get(ctx, id)
 		if err != nil {
 			return Item{}, nil, err
 		}
 		below = append(below, at)
-		if at.ParentID == "" || at.Removed || len(below) > maxDepth {
+		if at.ParentID == "" || at.Removed || m.Skips(at.ID) || len(below) > maxDepth {
 			return Item{}, nil, ErrNotFound
 		}
 		id = at.ParentID
@@ -80,9 +81,9 @@ func Trail(ctx context.Context, c Connector, folder, id string) (top Item, below
 // Volume is a mounted folder that can be changed. Each change first checks
 // with the provider that its target is inside the folder.
 type Volume struct {
-	w      writer
-	folder string
-	lock   chan struct{} // Shared by the volumes of an account.
+	w     writer
+	mount *manifest.Mount
+	lock  chan struct{} // Shared by the volumes of an account.
 }
 
 // Allow reports whether an item may be seen and changed. names leads to it
@@ -131,7 +132,7 @@ func (v *Volume) create(ctx context.Context, parent, name string, folder bool, a
 		return Change{}, err
 	}
 	defer end()
-	top, below, err := Trail(ctx, v.w, v.folder, parent)
+	top, below, err := Trail(ctx, v.w, v.mount, parent)
 	if err != nil {
 		return Change{}, err
 	}
@@ -152,7 +153,7 @@ func (v *Volume) create(ctx context.Context, parent, name string, folder bool, a
 			if it.Removed || !strings.EqualFold(it.Name, name) {
 				continue
 			}
-			if !allow(append(slices.Clone(names), it.Name), it.Folder) {
+			if v.mount.Skips(it.ID) || !allow(append(slices.Clone(names), it.Name), it.Folder) {
 				return ErrName // Without revealing that it exists.
 			}
 			return ErrExists
@@ -172,7 +173,7 @@ func (v *Volume) create(ctx context.Context, parent, name string, folder bool, a
 
 // file finds a file in its expected version.
 func (v *Volume) file(ctx context.Context, id, revision string, allow Allow) (Change, error) {
-	top, below, err := Trail(ctx, v.w, v.folder, id)
+	top, below, err := Trail(ctx, v.w, v.mount, id)
 	if err != nil {
 		return Change{}, err
 	}

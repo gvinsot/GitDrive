@@ -25,6 +25,9 @@
 <div popover id="pop-folder" class="dialog"><h2>Nouveau dossier</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Item" .Item "Kind" "local" "Name" "")}}</div>
 {{if .Drives}}<div popover id="pop-repository" class="dialog"><h2>Nouveau sous-dépôt Git</h2>{{template "folder-form" (dict "Space" $ws "In" .Path "Item" "" "Kind" "git_repository" "Name" "" "URL" "")}}</div>{{end}}
 <div popover id="pop-file" class="dialog"><h2>Nouveau fichier</h2>{{template "file-form" (dict "Space" $ws "In" .Path "Item" .Item "Name" "" "Type" "md" "Types" fileTypes)}}</div>{{end}}
+{{if and .IsRoot .Root.Mount (ne .Root.Provider "git")}}<button class="quiet" popovertarget="pop-remove">{{icon "trash"}}Retirer</button>
+<div popover id="pop-remove" class="dialog"><h2>Retirer ce dossier de l'espace ?</h2><p>{{template "removal" .Root.Mount}}</p>
+<form method="post" action="/spaces/{{$ws}}/root/remove" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Retirer de l'espace</button><button type="button" class="quiet" popovertarget="pop-remove" popovertargetaction="hide">Annuler</button></form></div>{{end}}
 {{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer ce dossier" title="Supprimer ce dossier">{{icon "trash"}}</button>
 <div popover id="pop-delete" class="dialog"><h2>Supprimer ce dossier ?</h2><p>Tous ses fichiers sont supprimés. Ils restent dans l'historique Git.</p>
 <form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
@@ -32,6 +35,7 @@
 <div class="facts">
 {{if .Root}}{{if ne .Root.Provider "git"}}<span class="chip source">{{icon .Root.Provider}}{{label .Root.Provider}}</span>{{end}}{{if .Root.Output}}<span class="chip">Livrables</span>{{end}}{{end}}
 {{if or .Path .Root}}{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}{{end}}
+{{if .Root}}{{if .Root.Remote}}{{$n := len .Root.Mount.ExcludeFolders}}{{if or $n .IsRoot}}<a class="chip" href="/spaces/{{$ws}}/root/except?path={{.Path}}" title="Choisir les dossiers exclus">{{if $n}}Sauf {{plural $n "dossier" "dossiers"}}{{else}}Exclure des dossiers{{end}}</a>{{end}}{{end}}{{end}}
 {{if .ReadOnly}}<span class="chip">Lecture seule</span>{{end}}
 {{if .Root}}{{with .Root.Mount}}{{with .URL}}<small>Copie de {{.}}</small>{{end}}{{end}}{{end}}</div>
 

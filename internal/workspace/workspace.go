@@ -114,18 +114,19 @@ func (m *Manager) AddMount(ctx context.Context, name string, mt manifest.Mount) 
 		}
 		var item yaml.Node
 		if err := item.Encode(struct {
-			Path     string   `yaml:"path"`
-			Provider string   `yaml:"provider"`
-			Account  string   `yaml:"account,omitempty"`
-			DriveID  string   `yaml:"drive_id,omitempty"`
-			FolderID string   `yaml:"folder_id,omitempty"`
-			Repo     string   `yaml:"repository,omitempty"`
-			URL      string   `yaml:"url,omitempty"`
-			Index    string   `yaml:"index,omitempty"`
-			MCP      string   `yaml:"mcp,omitempty"`
-			Write    *bool    `yaml:"write,omitempty"`
-			Exclude  []string `yaml:"exclude,omitempty"`
-		}{mt.Path, mt.Provider, mt.Account, mt.DriveID, mt.FolderID, mt.Repository, mt.URL, mt.Index, mt.MCP, mt.Write, mt.Exclude}); err != nil {
+			Path     string            `yaml:"path"`
+			Provider string            `yaml:"provider"`
+			Account  string            `yaml:"account,omitempty"`
+			DriveID  string            `yaml:"drive_id,omitempty"`
+			FolderID string            `yaml:"folder_id,omitempty"`
+			Repo     string            `yaml:"repository,omitempty"`
+			URL      string            `yaml:"url,omitempty"`
+			Index    string            `yaml:"index,omitempty"`
+			MCP      string            `yaml:"mcp,omitempty"`
+			Write    *bool             `yaml:"write,omitempty"`
+			Exclude  []string          `yaml:"exclude,omitempty"`
+			Folders  []manifest.Folder `yaml:"exclude_folders,omitempty"`
+		}{mt.Path, mt.Provider, mt.Account, mt.DriveID, mt.FolderID, mt.Repository, mt.URL, mt.Index, mt.MCP, mt.Write, mt.Exclude, mt.ExcludeFolders}); err != nil {
 			return err
 		}
 		list := field(doc, "mounts")
@@ -170,6 +171,27 @@ func (m *Manager) UpdateRoot(ctx context.Context, name, path, index, mcp string,
 			}
 			setField(list.Content[i], k, &n)
 		}
+		return nil
+	})
+}
+
+// ExcludeFolders commits another list of the folders left out of the mount of a
+// drive. The new manifest is not approved.
+func (m *Manager) ExcludeFolders(ctx context.Context, name, path string, folders []manifest.Folder) error {
+	return m.edit(ctx, name, "Modifie les dossiers exclus de "+path, func(doc *yaml.Node) error {
+		_, list, i := find(doc, path)
+		if list == nil {
+			return fmt.Errorf("dossier %q absent du manifeste commité", path)
+		}
+		if len(folders) == 0 {
+			removeField(list.Content[i], "exclude_folders")
+			return nil
+		}
+		var n yaml.Node
+		if err := n.Encode(folders); err != nil {
+			return err
+		}
+		setField(list.Content[i], "exclude_folders", &n)
 		return nil
 	})
 }

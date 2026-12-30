@@ -69,6 +69,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX, images
 - [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
 - [x] Connexion d'un compte et ajout d'un dossier de drive dans une seule fenêtre, sans quitter le dossier ouvert
+- [x] Drive monté en entier, ou en entier sauf des dossiers choisis (`exclude_folders`), et retrait d'un drive, même inaccessible
 - [ ] Essai par le propriétaire avec de vrais comptes
 
 *Sortie : A01, A03, A04, A05, A08 (lecture), A10. Nécessite des identifiants OAuth et quatre comptes de test.*
@@ -151,8 +152,8 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 
 - La vue des assistants ne montre que ce qui est indexé. Les fichiers d'un dossier `off` ou `aggregates` n'y figurent pas.
 - Sous-dépôt copié : dépôts publics seulement, branche par défaut, première copie en 45 secondes au plus. Si le dépôt distant
-  disparaît, la dernière copie reste servie jusqu'au démontage.
-- Un sous-dépôt démonté reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
+  disparaît, la dernière copie reste servie jusqu'à son retrait.
+- Un sous-dépôt retiré reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
 - L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique, ni supprimer un dossier d'un drive. Un drive monté y est lu en direct : sa
   navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
 - La fenêtre d'ajout d'un drive se ferme par sa croix, pas par Échap : la console n'a pas de script.
@@ -174,7 +175,9 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Un accès perdu sur un seul fichier partagé est détecté par le flux de changements ou, au plus tard, à la relecture complète, toutes les six heures. La vérification toutes les deux minutes porte sur le compte et sur le dossier monté.
 - La première lecture d'un dossier n'est visible qu'une fois tous ses sous-dossiers parcourus. Une interruption pendant ce parcours le recommence. La lecture des textes, elle, reprend où elle en était.
 - DOCX et XLSX sont lus dans le processus du serveur, avec une limite de décompression mais pas de mémoire séparée. En-têtes, notes et commentaires sont ignorés.
-- Les exclusions distinguent majuscules et minuscules, y compris sur OneDrive.
+- Les motifs `exclude` distinguent majuscules et minuscules, y compris sur OneDrive.
+- Un drive entier est relu toutes les six heures. Si cette relecture dure plus de cinq minutes (`GITDRIVE_ACCESS_TTL`), ce qui suppose des milliers
+  de dossiers, le drive est indisponible pour les assistants jusqu'à la fin. Non mesuré sur un vrai drive.
 - Drives partagés Google, raccourcis, dossiers partagés ajoutés à OneDrive et OCR ne sont pas pris en charge.
 
 ## Limites connues du lot 1a

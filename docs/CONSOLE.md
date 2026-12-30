@@ -48,7 +48,7 @@ création, modification ou suppression y est un commit, donc rien n'est perdu.
 | Contenu | Effet |
 |---|---|
 | Dossier | Dossier vide du dépôt de l'espace |
-| Google Drive, OneDrive | Ajoute un dossier du drive, modifiable, voir [Écriture](CONNECTEURS.md#écriture) et [Ajouter un dossier d'un drive](#ajouter-un-dossier-dun-drive) |
+| Google Drive, OneDrive | Ajoute le drive entier ou un de ses dossiers, modifiable, voir [Écriture](CONNECTEURS.md#écriture) et [Ajouter un dossier d'un drive](#ajouter-un-dossier-dun-drive) |
 | Sous-dépôt Git, sans adresse | Nouveau dépôt modifiable, avec son propre historique |
 | Sous-dépôt Git, avec une adresse | Copie en lecture seule de la branche par défaut d'un dépôt **public** en `https://`, actualisée toutes les deux minutes ou par « Actualiser » |
 
@@ -60,7 +60,7 @@ corbeille du drive. Il ne supprime pas les dossiers. La case « Les assistants p
 partage ne concerne que les assistants, pas la console.
 
 Chaque dossier indique ce qu'en voient les assistants (« Invisible », « Noms visibles », « Textes lisibles »). Cliquer sur cette
-étiquette pour modifier le partage ou démonter le dossier.
+étiquette pour modifier le partage ou retirer le dossier.
 
 ## Ouvrir tout l'espace
 
@@ -79,9 +79,12 @@ Tout se passe dans une fenêtre, au-dessus du dossier où l'ajout est fait. Les 
 
 1. **Nouveau → Google Drive** ou **OneDrive**. Si aucun compte n'est connecté, la page d'accord du fournisseur s'ouvre aussitôt,
    puis ramène à la fenêtre. Seule une console non publiée demande de copier une adresse.
-2. **Ajouter**, sur la ligne du dossier voulu. Cliquer sur un nom ouvre le dossier pour chercher plus loin.
+2. Choisir ce qui est ajouté :
+   - **Ajouter tout le drive**, avec ce qui y sera créé plus tard ;
+   - **Tout sauf certains dossiers…**, voir [Exclure des dossiers](#exclure-des-dossiers) ;
+   - **Ajouter**, sur la ligne d'un dossier. Cliquer sur un nom ouvre le dossier pour chercher plus loin.
 
-Le dossier prend le nom qu'il a dans le drive et suit les droits de tout l'espace. Dans un espace partagé dossier par dossier, il reste
+Le dossier prend le nom qu'il a dans le drive (« Google Drive » ou « OneDrive » pour un drive entier) et suit les droits de tout l'espace. Dans un espace partagé dossier par dossier, il reste
 invisible pour les assistants (`off`). La fenêtre permet un autre choix. « Nom, exclusions, aperçu… » règle le reste et liste ce qui
 sera inclus, sans rien enregistrer.
 
@@ -92,6 +95,26 @@ dans la fenêtre ou sur la page « Comptes », demande un nouvel accord au fourn
 `google-drive-2`…). Si une autorisation expire, « Reconnecter » apparaît à l'ouverture du dossier et sur la page « Comptes », et
 refuse un autre compte que celui d'origine, même s'il porte le même nom. Pour en changer, retirer d'abord le compte. C'est aussi ce qu'il
 faut faire si GitDrive répond qu'un compte OneDrive connecté par une version antérieure ne peut pas être vérifié.
+
+### Exclure des dossiers
+
+Cocher les dossiers à laisser de côté, à n'importe quel niveau : ouvrir un dossier garde les cases déjà cochées. Tout le reste est inclus, même
+ce qui sera ajouté plus tard. Le choix se modifie ensuite par l'étiquette « Exclure des dossiers » ou « Sauf N dossiers », en haut du
+dossier ajouté, puis s'approuve comme tout changement de partage.
+
+| | Dossiers exclus | Motifs exclus |
+|---|---|---|
+| Où | Cases à cocher, drives seulement | « Nom, exclusions, aperçu… » ou page de partage |
+| Portent sur | Un dossier précis, même renommé ou déplacé | Des noms, comme `/RH/**` ou `**/*.zip` |
+| Cachés | Aux assistants et dans la console | Aux assistants seulement |
+
+Un fichier sorti d'un dossier exclu vers un dossier inclus devient visible.
+
+### Retirer un drive
+
+Ouvrir le dossier ajouté, puis **Retirer**. Aucun fichier du drive n'est supprimé, et le dossier peut être ajouté de nouveau. S'il était
+partagé, les assistants le voient jusqu'à votre approbation dans « Partage et droits ». Le retrait est aussi proposé quand le dossier ne
+s'ouvre plus : compte retiré, autorisation expirée, dossier supprimé du drive.
 
 ## Partager avec les assistants
 

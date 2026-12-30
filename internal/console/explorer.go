@@ -280,25 +280,18 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 // each request. Nothing outside of the mounted folder is reachable.
 func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, error) {
 	ctx, ws, m := r.Context(), r.PathValue("ws"), root.Mount()
-	back := target{Space: ws, In: parent(root.Path), Open: root.Path}
 	// The approved drive, even if the alias now designates another account.
 	acc, conn, err := c.connector(ctx, m.Account, m.DriveID)
-	if errors.Is(err, control.ErrNotFound) {
-		return c.askAccount(r, back, m.Provider, m.Account, "Le compte du dossier « "+path.Base(root.Path)+" » n'est pas connecté.", nil)
-	}
 	if err != nil {
-		return nil, err
+		return c.unavailable(r, ws, root, err)
 	}
 	// Nothing proves that an item is inside the mounted folder, except its parents.
-	it, trail, err := cloud.Trail(ctx, conn, m.FolderID, cmp.Or(r.FormValue("item"), m.FolderID))
-	if errors.Is(err, cloud.ErrRevoked) {
-		return c.askAccount(r, back, m.Provider, m.Account, revoked, nil)
-	}
+	it, trail, err := cloud.Trail(ctx, conn, m, cmp.Or(r.FormValue("item"), m.FolderID))
 	if errors.Is(err, cloud.ErrNotFound) && r.FormValue("item") != "" {
 		return nil, workspace.ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return c.unavailable(r, ws, root, err)
 	}
 	if len(trail) > 0 {
 		it = trail[len(trail)-1]
@@ -357,6 +350,9 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		res.problem = fmt.Sprintf("Dossier très grand : seuls %d éléments sont affichés.", maxBrowse)
 	}
 	for _, ch := range items {
+		if m.Skips(ch.ID) {
+			continue // The page tells how many folders are left out.
+		}
 		e := item{Name: ch.Name, URL: filesLink(ws, root.Path, "item", ch.ID), Folder: ch.Folder, Size: ch.Size, Modified: ch.Modified,
 			Items: -1, Hidden: index.Hidden(root, p+"/"+ch.Name, ch.Folder)}
 		if ch.Folder {

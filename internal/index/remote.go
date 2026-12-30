@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
@@ -71,7 +72,16 @@ func shortHash(s string, n int) string {
 // spec identifies everything that determines the indexed content of a root.
 func spec(r manifest.Root) string {
 	m := r.Mount()
-	b, _ := json.Marshal([]any{m.Provider, m.Account, m.DriveID, m.FolderID, m.Index, m.Exclude})
+	parts := []any{m.Provider, m.Account, m.DriveID, m.FolderID, m.Index, m.Exclude}
+	if len(m.ExcludeFolders) > 0 { // Else the roots indexed by earlier versions remain valid.
+		ids := make([]string, len(m.ExcludeFolders))
+		for i, f := range m.ExcludeFolders {
+			ids[i] = f.ID
+		}
+		slices.Sort(ids)
+		parts = append(parts, ids)
+	}
+	b, _ := json.Marshal(parts)
 	return shortHash(string(b), 64)
 }
 

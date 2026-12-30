@@ -421,7 +421,7 @@ func (a *Accounts) Volume(ctx context.Context, m *manifest.Mount) (*Volume, erro
 	if err != nil {
 		return nil, err
 	}
-	return &Volume{w: w, folder: m.FolderID, lock: src.lock}, nil
+	return &Volume{w: w, mount: m, lock: src.lock}, nil
 }
 
 func (a *Accounts) source(ctx context.Context, provider, alias string) (*source, error) {
