@@ -119,7 +119,7 @@ func extractOne(t *testing.T, page, pattern string) string {
 func TestConsoleProtection(t *testing.T) {
 	e := setup(t)
 	b := openConsole(e)
-	contains(t, b.get("/", 200), "gitdrive console key") // No key yet.
+	contains(t, b.get("/", 200), "vdrive console key") // No key yet.
 	b.post("/login", 403, "key", "")
 	b.login(e)
 

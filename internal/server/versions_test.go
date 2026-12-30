@@ -415,7 +415,7 @@ func TestConsoleHistory(t *testing.T) {
 	history := extractOne(t, b.get("/spaces/atlas/files"+at, 200), `href="(/spaces/atlas/history/[^"]+)">`)
 	page := b.get(history, 200)
 	// The last change comes first.
-	contains(t, page, "3 versions", "Actuelle", "essai", "GitDrive", "<del>deux <script></del>", "<ins>trois</ins>", "1 ligne ajoutée", "Changements", "Contenu", "Source",
+	contains(t, page, "3 versions", "Actuelle", "essai", "VDrive", "<del>deux <script></del>", "<ins>trois</ins>", "1 ligne ajoutée", "Changements", "Contenu", "Source",
 		`href="/spaces/atlas/files`+at+`"`)
 	lacks(t, page, "Écart avec l'actuelle", "un <b>")
 	links := regexp.MustCompile(`<li><a href="([^"]+)"`).FindAllStringSubmatch(page[strings.Index(page, `aria-label="Versions"`):], -1)

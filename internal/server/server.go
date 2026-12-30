@@ -30,7 +30,7 @@ import (
 // Version is set at build time.
 var Version = "dev"
 
-const instructions = `GitDrive donne accès à des dossiers choisis par leur propriétaire.
+const instructions = `VDrive donne accès à des dossiers choisis par leur propriétaire.
 Une connexion porte sur un espace. Si la racine « / » est proposée, elle le couvre en entier : fichiers Git, Google Drive et OneDrive y forment une seule arborescence.
 Commencer par describe_workspace pour connaître les racines, leurs droits et les lacunes.
 search renvoie une sélection classée : ne jamais la présenter comme une vérification exhaustive.
@@ -295,7 +295,7 @@ func (s *Server) mcpServer(r *http.Request) *mcp.Server {
 	if !ok {
 		return nil
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "gitdrive", Title: "GitDrive", Version: Version},
+	srv := mcp.NewServer(&mcp.Implementation{Name: "vdrive", Title: "VDrive", Version: Version},
 		&mcp.ServerOptions{Instructions: instructions, SchemaCache: schemas, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
 	srv.AddReceivingMiddleware(s.recordClient(conn))
 

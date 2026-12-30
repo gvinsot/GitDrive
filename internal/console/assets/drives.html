@@ -3,7 +3,7 @@
 {{define "account-tabs"}}{{/* Dict: Tabs, Connect. */}}{{if .Tabs}}<nav class="accounts" aria-label="Comptes">{{range .Tabs}}<a class="chip" href="{{.URL}}" title="Alias : {{.Alias}}"{{if .Current}} aria-current="true"{{end}}>{{icon "user"}}{{.Label}}</a>{{end}}
 <a class="chip" href="{{.Connect}}">{{icon "plus"}}Autre compte</a></nav>{{end}}{{end}}
 
-{{define "scope"}}<p class="hint">{{label .}} accorde la lecture et l'écriture de <strong>tout le drive</strong>. C'est GitDrive qui se limite ensuite aux dossiers ajoutés.</p>{{end}}
+{{define "scope"}}<p class="hint">{{label .}} accorde la lecture et l'écriture de <strong>tout le drive</strong>. C'est VDrive qui se limite ensuite aux dossiers ajoutés.</p>{{end}}
 
 {{define "connect"}}{{template "account-tabs" (dict "Tabs" .Tabs "Connect" .Other)}}{{template "scope" .Provider}}
 {{if .Configured}}<p><a class="button" href="{{.Connect}}" autofocus>{{icon .Provider}}{{if .Alias}}Reconnecter{{else}}Continuer avec {{label .Provider}}{{end}}</a></p>

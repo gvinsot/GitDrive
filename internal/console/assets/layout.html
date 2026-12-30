@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · GitDrive</title>
+<title>{{.Title}} · VDrive</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>{{end}}
@@ -12,7 +12,7 @@
 <body{{if .Nav}} class="with-nav"{{end}}>
 <header class="bar"{{if .Modal}} inert{{end}}>
 {{if .Nav}}<button class="ghost menu" popovertarget="nav" aria-label="Menu">{{icon "menu"}}</button>{{end}}
-<a class="brand" href="/">{{icon "logo"}}<span>GitDrive</span></a>
+<a class="brand" href="/">{{icon "logo"}}<span>VDrive</span></a>
 {{with .Nav}}<button class="ghost switch" popovertarget="spaces">{{.Space}}{{icon "down"}}</button>
 <div popover id="spaces" class="menu-list">{{$current := .Space}}<p>Changer d'espace</p>
 {{range .Spaces}}<a href="/spaces/{{.}}"{{if eq . $current}} aria-current="true"{{end}}>{{icon "files"}}{{.}}</a>{{end}}
@@ -65,7 +65,7 @@
 
 {{define "login"}}{{template "head" .}}
 <body class="login"><main><section class="panel">
-<p class="brand">{{icon "logo"}}<span>GitDrive</span></p>
+<p class="brand">{{icon "logo"}}<span>VDrive</span></p>
 <h1>{{.Title}}</h1>
 {{with .Error}}<p class="problem" role="alert">{{.}}</p>{{end}}
 {{with .Data}}
@@ -82,10 +82,10 @@
 <label>Clé d'accès <input type="password" name="key" required autocomplete="current-password"></label>
 <button>Ouvrir la console</button>
 </form>
-<p class="hint">Clé perdue : <code>gitdrive console key</code> en crée une nouvelle.</p>
+<p class="hint">Clé perdue : <code>vdrive console key</code> en crée une nouvelle.</p>
 {{else if not (or .Google .Microsoft)}}
 <p>Aucune clé d'accès n'existe encore. La créer dans le conteneur du serveur, puis recharger cette page :</p>
-<pre>gitdrive console key</pre>
+<pre>vdrive console key</pre>
 {{end}}{{end}}
 </section></main></body></html>{{end}}
 

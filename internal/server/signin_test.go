@@ -242,7 +242,7 @@ func TestConsoleReconnectLookalike(t *testing.T) {
 }
 
 // A personal account is only a guest of the organization of the application,
-// which has no drive for it: GitDrive asks again where the account belongs.
+// which has no drive for it: VDrive asks again where the account belongs.
 func TestConsolePersonalAccountInOrganization(t *testing.T) {
 	f := newFakeCloud(t)
 	f.nodes["root"] = &node{id: "root", name: "Racine", folder: true}

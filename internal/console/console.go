@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	cookieName  = "gitdrive_console"
+	cookieName  = "vdrive_console"
 	sessionTTL  = 12 * time.Hour
 	maxSessions = 50
 	maxForm     = 64 << 10

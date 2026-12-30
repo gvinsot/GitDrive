@@ -362,7 +362,7 @@ func ValidateURL(address string) error {
 }
 
 // ValidatePath checks a path of the virtual tree. It refuses the locations
-// reserved to git and to GitDrive.
+// reserved to git and to VDrive.
 func ValidatePath(p string) error { return validatePath(p) }
 
 func validatePath(p string) error {

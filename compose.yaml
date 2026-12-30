@@ -1,10 +1,10 @@
 services:
-  gitdrive:
+  vdrive:
     build:
       context: .
       args:
         VERSION: ${GITDRIVE_VERSION:-dev}
-    image: gitdrive:${GITDRIVE_VERSION:-dev}
+    image: vdrive:${GITDRIVE_VERSION:-dev}
     # Doit posséder ./data (voir README) : les dépôts restent éditables sur l'hôte.
     user: "${GITDRIVE_UID:-1000}:${GITDRIVE_GID:-1000}"
     environment:

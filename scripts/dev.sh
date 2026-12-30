@@ -8,7 +8,7 @@ umask 077
 dev="$PWD/.dev"
 port="${DEV_PORT:-18080}"
 console_port="${DEV_CONSOLE_PORT:-18081}"
-bin="$dev/gitdrive"
+bin="$dev/vdrive"
 export GITDRIVE_ADDR="127.0.0.1:$port" GITDRIVE_CONSOLE_ADDR="127.0.0.1:$console_port"
 export GITDRIVE_DB_DIR="$dev/db" GITDRIVE_REPOS_DIR="$dev/repos" GITDRIVE_KEY_FILE="$dev/secrets/gitdrive.key"
 export GITDRIVE_SYNC_INTERVAL=1s
@@ -55,7 +55,7 @@ seed() {
 start() {
   stop
   mkdir -p "$dev"
-  go build -o "$bin" ./cmd/gitdrive
+  go build -o "$bin" ./cmd/vdrive
   # Le jeton et la clé sont écrits en dernier : sans eux, la préparation est incomplète.
   if [[ ! -s "$dev/console-key" ]]; then
     rm -rf "$dev/db" "$dev/repos"

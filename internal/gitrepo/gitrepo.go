@@ -91,15 +91,15 @@ func Init(ctx context.Context, dir string, files map[string]string) (Repo, error
 			return r, err
 		}
 	}
-	return r, r.CommitAll(ctx, "Initialise l'espace GitDrive")
+	return r, r.CommitAll(ctx, "Initialise l'espace VDrive")
 }
 
-// CommitAll records the whole working tree under the GitDrive identity.
+// CommitAll records the whole working tree under the VDrive identity.
 func (r Repo) CommitAll(ctx context.Context, message string) error {
 	if _, err := r.run(ctx, "add", "-A"); err != nil {
 		return err
 	}
-	_, err := r.run(ctx, "-c", "user.name=GitDrive", "-c", "user.email=gitdrive@localhost",
+	_, err := r.run(ctx, "-c", "user.name=VDrive", "-c", "user.email=vdrive@localhost",
 		"commit", "-q", "-m", message)
 	return err
 }
@@ -128,7 +128,7 @@ func (r Repo) CommitFile(ctx context.Context, name string, expected, content []b
 	if err := os.WriteFile(p, content, info.Mode().Perm()); err != nil {
 		return errors.Join(err, os.WriteFile(p, expected, info.Mode().Perm()))
 	}
-	if _, err := r.run(ctx, "-c", "user.name=GitDrive", "-c", "user.email=gitdrive@localhost",
+	if _, err := r.run(ctx, "-c", "user.name=VDrive", "-c", "user.email=vdrive@localhost",
 		"commit", "-q", "-m", message, "--only", "--", name); err != nil {
 		return errors.Join(err, os.WriteFile(p, expected, info.Mode().Perm()))
 	}

@@ -8,7 +8,7 @@
 		request_body {
 			max_size 1MB
 		}
-		reverse_proxy gitdrive:8080
+		reverse_proxy vdrive:8080
 	}
 	handle {
 		respond 404

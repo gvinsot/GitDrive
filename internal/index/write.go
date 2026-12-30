@@ -12,7 +12,7 @@ import (
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
 
-// records lists the items changed by GitDrive while a poll may be running: its
+// records lists the items changed by VDrive while a poll may be running: its
 // result, prepared before the change, must not undo it.
 type records struct {
 	mu   sync.Mutex
@@ -125,7 +125,7 @@ func (r *Remote) FolderIDs(ctx context.Context, tx *sql.Tx, ids map[string]strin
 	return errors.Join(rows.Err(), sql.ErrNoRows)
 }
 
-// Record indexes a change that GitDrive just made, without waiting for the
+// Record indexes a change that VDrive just made, without waiting for the
 // provider to announce it. The change feed will repeat it later. content is
 // the text of a new or replaced file. It returns the path of the item, empty
 // if it was removed.

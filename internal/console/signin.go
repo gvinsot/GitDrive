@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	signInCookie = "gitdrive_signin"
+	signInCookie = "vdrive_signin"
 	signInTTL    = 10 * time.Minute
 	callbackPath = "/oauth/callback"
 )

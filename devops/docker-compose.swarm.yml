@@ -1,5 +1,7 @@
 # Stack Docker Swarm déployée par PulsarCD, derrière l'edge Traefik + WAF du cluster.
 # Réglages : devops/.env, à partir de devops/.env.example. Mode d'emploi : docs/PULSARCD.md
+# La stack garde l'ancien nom de VDrive, « gitdrive » : renommer un volume en créerait un vide, et renommer le service
+# laisserait l'ancien tourner sur les mêmes données.
 services:
   gitdrive:
     image: registry.methodinfo.fr/gitdrive:latest

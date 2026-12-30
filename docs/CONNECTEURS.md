@@ -1,9 +1,9 @@
 # Connecter Google Drive et OneDrive
 
-GitDrive demande toujours un accès **en lecture et en écriture**. Chaque installation utilise ses propres applications OAuth :
+VDrive demande toujours un accès **en lecture et en écriture**. Chaque installation utilise ses propres applications OAuth :
 elles sont à créer une fois, puis servent à tous vos comptes.
 
-Google et Microsoft accordent cet accès à **tout le drive**. C'est GitDrive qui se limite aux dossiers montés : rien d'autre n'est
+Google et Microsoft accordent cet accès à **tout le drive**. C'est VDrive qui se limite aux dossiers montés : rien d'autre n'est
 enregistré, téléchargé ni modifié. Connecter un compte ne laisse pas les assistants écrire, voir [Écriture](#écriture).
 
 ## 1. Créer les applications
@@ -39,7 +39,7 @@ Dans le [centre d'administration Entra](https://entra.microsoft.com/), **App reg
    organisation doivent ouvrir la console : indiquer alors son identifiant.
 
 Un compte personnel n'est qu'un invité dans une organisation, où il n'a pas de OneDrive : Microsoft répond `401 accessDenied`, quelles que
-soient les permissions. Si `GITDRIVE_MICROSOFT_TENANT` désigne une organisation, GitDrive le détecte et redemande l'accord hors d'elle : deux
+soient les permissions. Si `GITDRIVE_MICROSOFT_TENANT` désigne une organisation, VDrive le détecte et redemande l'accord hors d'elle : deux
 passages chez Microsoft au lieu d'un. Pour le compte d'une **autre** organisation, il faut `common`.
 
 Relancer ensuite `docker compose up -d`.
@@ -52,15 +52,15 @@ Ce qui suit décrit la ligne de commande.
 L'alias (`perso`, `travail`…) désignera le compte dans les manifestes.
 
 ```sh
-docker compose exec gitdrive gitdrive account add google perso
-docker compose exec gitdrive gitdrive account add onedrive travail
+docker compose exec vdrive vdrive account add google perso
+docker compose exec vdrive vdrive account add onedrive travail
 ```
 
 La commande affiche une adresse à ouvrir dans un navigateur, sur n'importe quelle machine. Après l'accord, le
 navigateur arrive sur une page inaccessible : copier son adresse et la coller dans le terminal.
 
 Un alias déjà utilisé n'accepte que le même compte, ce qui renouvelle son autorisation. Pour y mettre un autre compte, retirer d'abord
-l'ancien avec `gitdrive account remove ALIAS`.
+l'ancien avec `vdrive account remove ALIAS`.
 
 La première connexion crée `secrets/gitdrive.key`, qui chiffre les autorisations. **La sauvegarder à part** : sans
 elle, il faut reconnecter les comptes.
@@ -71,7 +71,7 @@ L'écriture est demandée dès la connexion. **Un compte connecté en lecture se
 reconnexion : « Autoriser l'écriture » sur la page « Comptes » ou dans la fenêtre d'ajout d'un drive, ou `account add` avec le même
 alias. Vérifier d'abord que l'application a la portée ou la permission de l'étape 1.
 
-GitDrive se limite aux dossiers montés, ce qu'il vérifie auprès du fournisseur avant chaque modification. Depuis la console, vous pouvez
+VDrive se limite aux dossiers montés, ce qu'il vérifie auprès du fournisseur avant chaque modification. Depuis la console, vous pouvez
 modifier leurs fichiers aussitôt. Les assistants n'écrivent que là où `write` est actif, pour tout l'espace (`share`) ou pour un
 montage, avec une connexion qui a la portée `content.write`.
 
@@ -85,11 +85,11 @@ montage, avec une connexion qui a la portée `content.write`.
 
 ### Versions précédentes
 
-GitDrive ne copie pas les versions : il lit celles que le fournisseur conserve, sans rien changer à leurs réglages.
+VDrive ne copie pas les versions : il lit celles que le fournisseur conserve, sans rien changer à leurs réglages.
 
 | Fichier | Ce qui est disponible |
 |---|---|
-| Google, fichier ordinaire (texte, PDF, Word, image…) | Les versions sont listées pendant 30 jours environ. Google n'annonce comme **téléchargeables que celles marquées à conserver** (« Keep forever »), dans « Gérer les versions » de Google Drive. Pour les autres, GitDrive essaie, puis indique le refus |
+| Google, fichier ordinaire (texte, PDF, Word, image…) | Les versions sont listées pendant 30 jours environ. Google n'annonce comme **téléchargeables que celles marquées à conserver** (« Keep forever »), dans « Gérer les versions » de Google Drive. Pour les autres, VDrive essaie, puis indique le refus |
 | Google Docs, Sheets, Slides | Versions exportées, 10 Mio au plus. Google peut omettre d'anciennes versions d'un document très modifié |
 | OneDrive | Selon les réglages du compte ou de l'organisation |
 
@@ -98,8 +98,8 @@ Chez Google, l'historique exige que le compte connecté puisse modifier le fichi
 ## 3. Choisir un dossier
 
 ```sh
-docker compose exec gitdrive gitdrive account folders travail         # racine
-docker compose exec gitdrive gitdrive account folders travail ID      # sous-dossiers
+docker compose exec vdrive vdrive account folders travail         # racine
+docker compose exec vdrive vdrive account folders travail ID      # sous-dossiers
 ```
 
 Reporter les identifiants dans `data/repos/ESPACE/.gitdrive.yaml` (`drive_id` pour OneDrive seulement) :
@@ -130,12 +130,12 @@ Pour un drive entier, `folder_id` est l'identifiant de sa racine. `root` convien
 
 Si le manifeste contient `share`, `index`, `mcp` et `write` peuvent être omis : le montage suit les droits de tout l'espace.
 
-Commiter, puis activer avec `docker compose exec gitdrive gitdrive workspace approve ESPACE`.
+Commiter, puis activer avec `docker compose exec vdrive vdrive workspace approve ESPACE`.
 Un compte ajouté après l'activation est pris en compte en deux minutes au plus.
 
 ## Suivre et dépanner
 
-`describe_workspace` donne l'état de chaque dossier, et `docker compose logs gitdrive` le détail des erreurs.
+`describe_workspace` donne l'état de chaque dossier, et `docker compose logs vdrive` le détail des erreurs.
 
 | `reason` | Signification |
 |---|---|
@@ -151,6 +151,6 @@ interdit ou format sans contenu lisible), `TOO_LARGE`, `UNREADABLE_FILE` (endomm
 
 ## Retirer un accès
 
-`gitdrive account remove ALIAS` supprime l'autorisation enregistrée. Les textes indexés sont effacés dès la
+`vdrive account remove ALIAS` supprime l'autorisation enregistrée. Les textes indexés sont effacés dès la
 vérification suivante, en deux minutes au plus. Retirer aussi l'application dans les paramètres de sécurité du
 compte Google ou Microsoft. Retirer un compte ne modifie aucun fichier distant.

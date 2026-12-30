@@ -1,4 +1,4 @@
-# GitDrive
+# VDrive
 
 Serveur [MCP](https://modelcontextprotocol.io) auto-hébergé, livré en conteneur Docker, qui fait le pont entre
 Google Drive, OneDrive et Git : les assistants lisent les dossiers que vous choisissez, et
@@ -20,8 +20,8 @@ modifient ceux où vous le permettez.
 mkdir -p data/db data/repos secrets    # à créer avant Docker, sinon ils appartiennent à root
 export GITDRIVE_UID=$(id -u) GITDRIVE_GID=$(id -g)
 docker compose up -d --build
-docker compose exec gitdrive gitdrive workspace init atlas
-docker compose exec gitdrive gitdrive console key
+docker compose exec vdrive vdrive workspace init atlas
+docker compose exec vdrive vdrive console key
 ```
 
 La dernière commande donne la clé de la [console](docs/CONSOLE.md), ouverte sur <http://127.0.0.1:8081>. Les étapes
@@ -33,11 +33,24 @@ La dernière commande donne la clé de la [console](docs/CONSOLE.md), ouverte su
 4. Créer un jeton :
 
 ```sh
-docker compose exec gitdrive gitdrive workspace approve atlas
-docker compose exec gitdrive gitdrive token create -workspace atlas -name claude-code
+docker compose exec vdrive vdrive workspace approve atlas
+docker compose exec vdrive vdrive token create -workspace atlas -name claude-code
 ```
 
 Pour ajouter un dossier Google Drive ou OneDrive, suivre [CONNECTEURS.md](docs/CONNECTEURS.md).
+
+### Depuis une version nommée GitDrive
+
+VDrive est le nouveau nom de GitDrive. Vos données, vos jetons et vos réglages restent valables. Avec Compose, le service s'appelle maintenant
+`vdrive` : retirer d'abord les anciens conteneurs, qui gardent sinon les ports. Ils ne contiennent aucune donnée.
+
+```sh
+docker compose down --remove-orphans     # puis la commande de démarrage habituelle
+```
+
+La commande `gitdrive` devient `vdrive`, et l'ancien nom fonctionne encore dans l'image. Gardent leur nom, car des installations existantes en
+dépendent : les variables `GITDRIVE_*`, le manifeste `.gitdrive.yaml`, la clé `secrets/gitdrive.key`, le dépôt et la
+[stack Swarm](docs/PULSARCD.md).
 
 ### Une connexion pour tout un espace
 
@@ -52,15 +65,15 @@ mounts:
 
 Un **espace créé avant cette option** n'a pas de `share` : ses connexions ne voient que les dossiers déclarés, jusqu'à votre accord. La
 console prépare l'ouverture de tout l'espace, il reste à la relire et à l'approuver dans « Partage et droits ». Sans la console : ajouter
-`share` au manifeste, y retirer les `index` et `mcp` des dossiers à ouvrir, le commiter, puis `gitdrive workspace approve`.
+`share` au manifeste, y retirer les `index` et `mcp` des dossiers à ouvrir, le commiter, puis `vdrive workspace approve`.
 
-Un manifeste commité n'accorde aucun droit tant qu'il n'est pas approuvé. `gitdrive workspace show atlas`
-affiche l'écart. `gitdrive token revoke ID` prend effet à la requête suivante.
+Un manifeste commité n'accorde aucun droit tant qu'il n'est pas approuvé. `vdrive workspace show atlas`
+affiche l'écart. `vdrive token revoke ID` prend effet à la requête suivante.
 
 ## Connecter un client
 
 ```sh
-claude mcp add --transport http gitdrive http://127.0.0.1:8080/mcp --header "Authorization: Bearer gd_…"
+claude mcp add --transport http vdrive http://127.0.0.1:8080/mcp --header "Authorization: Bearer gd_…"
 ```
 
 ### Depuis Claude, à distance
@@ -74,7 +87,7 @@ docker compose -f compose.yaml -f compose.remote.yaml up -d --build
 
 Caddy obtient le certificat et ne publie que `/mcp`. Si un proxy HTTPS existe déjà, garder `compose.yaml` seul
 et lui faire relayer `/mcp` vers `127.0.0.1:8080`.
-Si GitDrive tourne hors conteneur derrière un proxy de la même machine, le proxy doit envoyer `Host: 127.0.0.1` :
+Si VDrive tourne hors conteneur derrière un proxy de la même machine, le proxy doit envoyer `Host: 127.0.0.1` :
 sinon la protection contre le DNS rebinding répond `403`.
 
 Dans Claude : **Connectors → + Add → Add custom connector**, URL `https://drive.vinsot.fr/mcp`, puis
@@ -122,7 +135,7 @@ Une connexion est en lecture seule par défaut. Pour qu'elle modifie des fichier
 
 1. `write: true` dans `share` ou sur un montage, dans le manifeste ou depuis « Partage » dans la console, puis l'approbation. C'est le
    cas d'un nouvel espace ;
-2. un jeton qui a la portée `content.write` : `gitdrive token create … -scopes catalog.read,content.read,jobs.run,content.write` ;
+2. un jeton qui a la portée `content.write` : `vdrive token create … -scopes catalog.read,content.read,jobs.run,content.write` ;
 3. pour un drive, un compte connecté en écriture. C'est le cas de tout nouveau compte, voir [CONNECTEURS.md](docs/CONNECTEURS.md#écriture).
 
 Les changements d'un assistant s'appliquent aussitôt, sans relecture de votre part. Dans Git, chacun est un commit qui porte

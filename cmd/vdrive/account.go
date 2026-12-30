@@ -52,7 +52,7 @@ func (a *app) accountAdd(ctx context.Context, kind, alias string, in io.Reader) 
 	}
 	a.done(ctx, control.Event{Action: control.ActionConnectAccount, Detail: acc.Title()})
 	fmt.Fprintf(a.out, "\nCompte %s connecté (%s). Aucun fichier n'est exposé tant qu'un dossier n'est pas monté.\n"+
-		"Lister ses dossiers : gitdrive account folders %s\n", acc.Alias, acc.Identity, acc.Alias)
+		"Lister ses dossiers : vdrive account folders %s\n", acc.Alias, acc.Identity, acc.Alias)
 	return nil
 }
 

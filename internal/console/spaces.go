@@ -499,7 +499,7 @@ func activeRoot(active *manifest.Manifest, roots []manifest.Root, p string) (man
 	return r, ok && r.Path == p
 }
 
-// renameRoot gives another name to a drive. Only GitDrive uses it: the drive
+// renameRoot gives another name to a drive. Only VDrive uses it: the drive
 // itself does not change.
 func (c *console) renameRoot(r *request) (*result, error) {
 	ctx, ws, name := r.Context(), r.PathValue("ws"), strings.TrimSpace(r.PostFormValue("name"))

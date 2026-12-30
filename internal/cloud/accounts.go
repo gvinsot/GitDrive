@@ -27,7 +27,7 @@ import (
 type credentials struct {
 	ClientID, ClientSecret, Tenant, RefreshToken string
 	// Write tells that the owner consented to changes. It is false for accounts
-	// connected when GitDrive could limit its request to reads.
+	// connected when VDrive could limit its request to reads.
 	Write bool
 	// Drive is the unique identifier of the main drive of a OneDrive account,
 	// empty if an earlier version connected it.
@@ -48,7 +48,7 @@ var Endpoint = func(provider, tenant string) oauth2.Endpoint {
 }
 
 // driveScopes are always requested: they let the application read and change the
-// whole drive. What GitDrive really changes depends on the approved policies.
+// whole drive. What VDrive really changes depends on the approved policies.
 var driveScopes = map[string]string{
 	manifest.ProviderGoogleDrive: "https://www.googleapis.com/auth/drive",
 	manifest.ProviderOneDrive:    "Files.ReadWrite",
@@ -117,7 +117,7 @@ func LoadAccounts(ctx context.Context, store *control.Store, keyFile string, cre
 	return NewAccounts(store, box), created, nil
 }
 
-// Authorization is a consent requested from the owner. As GitDrive may run on
+// Authorization is a consent requested from the owner. As VDrive may run on
 // a remote machine, the browser cannot reach it: the owner gives back the
 // address of the page, starting with Redirect, on which the browser ends up.
 type Authorization struct {
@@ -400,7 +400,7 @@ func (a *Accounts) Open(ctx context.Context, provider, alias, driveID string) (C
 	return Open(provider, src, driveID)
 }
 
-// CanWrite reports whether the owner let GitDrive change the drive of an
+// CanWrite reports whether the owner let VDrive change the drive of an
 // account.
 func (a *Accounts) CanWrite(ctx context.Context, provider, alias string) (bool, error) {
 	src, err := a.source(ctx, provider, alias)

@@ -22,7 +22,7 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `ListVersions`, `ReadVersion`, `Start`, `StepJobs`, `Result`, `CreateFile`, `UpdateFile`, `DeleteFolder` |
 | `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
 | `internal/console` | Interface web du propriétaire, HTML rendu par le serveur | `New`, `assets/` |
-| `cmd/gitdrive` | Commandes et configuration par variables d'environnement | `run`, `serve` |
+| `cmd/vdrive` | Commandes et configuration par variables d'environnement | `run`, `serve` |
 
 ## Flux
 
@@ -170,12 +170,12 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 | Versions précédentes | `internal/service/versions.go`, `internal/console/history.go`, `internal/cloud/versions.go`, `internal/gitrepo/history.go` |
 | Historique de l'espace | `internal/control/events.go`, `internal/service/trace.go`, `internal/server/history.go`, `internal/console/activity.go`. Une nouvelle action de la console appelle `c.done`, et son nom s'ajoute à `actions` |
 | Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
-| Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
+| Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/vdrive/account.go` |
 | Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
 | Page de console | `internal/console` : route dans `console.go`, gabarit et style dans `assets/`, icônes dans `icons.go` |
 | Lecture mise en forme d'un format | `internal/console/preview.go` : `render`, et le gabarit `preview` |
 | Format affiché par le navigateur | `internal/console/media.go` : `browserFormats` |
-| Commande ou variable | `cmd/gitdrive/main.go` : `usage`, `run`, `serve` ; secrets Docker dans `secrets.go` |
+| Commande ou variable | `cmd/vdrive/main.go` : `usage`, `run`, `serve` ; secrets Docker dans `secrets.go` |
 
 ## Tests
 

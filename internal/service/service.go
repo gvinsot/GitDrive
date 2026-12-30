@@ -772,7 +772,7 @@ GROUP BY d.id ORDER BY best, d.id LIMIT ? OFFSET ?`, args...)
 
 // documentURL identifies a document without web page, such as a Git file.
 func documentURL(workspace, p, version string) string {
-	return (&url.URL{Scheme: "gitdrive", Host: workspace, Path: p, RawQuery: "version=" + version}).String()
+	return (&url.URL{Scheme: "vdrive", Host: workspace, Path: p, RawQuery: "version=" + version}).String()
 }
 
 // FetchRequest is the input of fetch.

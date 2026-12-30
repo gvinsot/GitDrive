@@ -45,13 +45,13 @@ func TestHistory(t *testing.T) {
 			t.Fatalf("limit %d: %v %+v", limit, more, list)
 		}
 		for i, v := range list {
-			if v.Message != want[i] || v.Author != "GitDrive" || v.Time.IsZero() || len(v.Commit) < 40 {
+			if v.Message != want[i] || v.Author != "VDrive" || v.Time.IsZero() || len(v.Commit) < 40 {
 				t.Errorf("version %d: %+v", i, v)
 			}
 		}
 	}
 	// Neither other files, nor changes of mode, nor links are versions.
-	check(100, false, "retour", "deux", "Initialise l'espace GitDrive")
+	check(100, false, "retour", "deux", "Initialise l'espace VDrive")
 	check(2, true, "retour")
 	if list, _, err := r.History(ctx, head, "absent.md", 10); err != nil || len(list) != 0 {
 		t.Errorf("%v %+v", err, list)

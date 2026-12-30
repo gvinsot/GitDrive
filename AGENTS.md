@@ -1,7 +1,7 @@
-# GitDrive : consignes pour les agents
+# VDrive : consignes pour les agents
 
 Serveur MCP auto-hébergé en Go : il expose à des assistants, sous politique approuvée, des dossiers Git,
-Google Drive et OneDrive, en lecture et, si le propriétaire le permet, en écriture. Un seul binaire (`cmd/gitdrive`), SQLite, aucun CGO, aucun JavaScript.
+Google Drive et OneDrive, en lecture et, si le propriétaire le permet, en écriture. Un seul binaire (`cmd/vdrive`), SQLite, aucun CGO, aucun JavaScript.
 
 ## Commandes
 
@@ -33,7 +33,7 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
    propres droits : ce qui est `off` reste absent. Toujours chercher la racine d'un chemin avec `manifest.Find`. Il n'y a plus de partage
    dossier par dossier : un ancien manifeste sans `share` est présenté ouvert (`Manager.Target`), et ne l'est qu'une fois approuvé.
 4. **Écrire exige trois accords** : `write: true` dans la politique approuvée, la portée `content.write`, et un compte connecté en
-   écriture. GitDrive demande toujours ce dernier accord ; seuls des comptes connectés avant cette règle restent en lecture. Un drive ne se
+   écriture. VDrive demande toujours ce dernier accord ; seuls des comptes connectés avant cette règle restent en lecture. Un drive ne se
    modifie que par `cloud.Volume`, qui vérifie en direct le dossier et la version. Jamais de suppression définitive.
    Les outils MCP sont les mêmes pour tous les stockages.
 5. **Git : contenu commité seulement**, jamais l'arbre de travail, lors de l'indexation.
@@ -53,11 +53,14 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
   sans réseau externe : les drives sont simulés par `fakeCloud`.
 - Pas de nouvelle dépendance sans nécessité. Garder `CGO_ENABLED=0` possible.
 - Une modification met à jour la documentation concernée, et les cases de `docs/PLAN.md` si un critère est **vérifié**.
-- Une nouvelle variable `GITDRIVE_*` se déclare dans l'aide de `cmd/gitdrive/main.go` et le README. Si elle est réglable en
+- Une nouvelle variable `GITDRIVE_*` se déclare dans l'aide de `cmd/vdrive/main.go` et le README. Si elle est réglable en
   conteneur, l'ajouter aussi à `compose.yaml`, à la stack de `devops/` et aux deux `.env.example`.
 
 ## Pièges
 
+- Le produit s'appelle **VDrive** (ancien nom : GitDrive) : utiliser ce nom dans l'interface, les messages et la documentation. Gardent `gitdrive` le dépôt et le
+  module Go, les variables `GITDRIVE_*`, `.gitdrive.yaml`, `gitdrive.key`, et la stack de `devops/` avec ses volumes. Ne pas les renommer sans
+  migration : les données et les réglages du propriétaire en dépendent.
 - `data/` et `secrets/` contiennent les vraies données du propriétaire : ne jamais les lire, modifier ou commiter.
   Travailler dans `.dev/` avec `scripts/dev.sh`.
 - Changer le schéma d'index impose d'incrémenter `schemaVersion` (`internal/index`) ; changer le découpage des textes,

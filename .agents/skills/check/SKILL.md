@@ -1,9 +1,9 @@
 ---
 name: check
-description: Vérifie GitDrive (format, modules, vet, tests) et aide à cibler ou diagnostiquer un test Go. À utiliser avant chaque commit, après une modification de code, ou quand on demande de tester ou de lancer les tests.
+description: Vérifie VDrive (format, modules, vet, tests) et aide à cibler ou diagnostiquer un test Go. À utiliser avant chaque commit, après une modification de code, ou quand on demande de tester ou de lancer les tests.
 ---
 
-# Vérifier GitDrive
+# Vérifier VDrive
 
 ```sh
 scripts/check.sh          # avant chaque commit

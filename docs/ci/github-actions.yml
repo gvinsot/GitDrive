@@ -20,11 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t gitdrive:ci .
+      - run: docker build -t vdrive:ci .
       - name: Smoke test
         run: |
-          docker run -d --name g --read-only --tmpfs /tmp --cap-drop ALL -v /data/db -v /data/repos -v /secrets gitdrive:ci
-          docker exec g gitdrive workspace init demo
+          docker run -d --name g --read-only --tmpfs /tmp --cap-drop ALL -v /data/db -v /data/repos -v /secrets vdrive:ci
+          docker exec g vdrive workspace init demo
           docker exec g sh -c "command -v pdftotext"
-          for i in $(seq 20); do docker exec g gitdrive healthcheck && exit 0; sleep 1; done
+          for i in $(seq 20); do docker exec g vdrive healthcheck && exit 0; sleep 1; done
           docker logs g; exit 1

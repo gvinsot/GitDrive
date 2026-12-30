@@ -53,7 +53,7 @@ type Connection struct {
 // Has reports whether the connection was granted a scope.
 func (c *Connection) Has(scope string) bool { return slices.Contains(c.Scopes, scope) }
 
-// OpenSQLite opens a database with the settings shared by all GitDrive files.
+// OpenSQLite opens a database with the settings shared by all VDrive files.
 func OpenSQLite(file string) (*sql.DB, error) {
 	// In a file: URI, a relative path would be read as a host name.
 	file, err := filepath.Abs(file)

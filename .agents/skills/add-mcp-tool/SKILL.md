@@ -1,6 +1,6 @@
 ---
 name: add-mcp-tool
-description: Procédure pour ajouter ou modifier un outil MCP de GitDrive (contrat, droits, limites, tests, documentation). À utiliser pour propose_change, get_change, une nouvelle opération par lot et tout changement d'entrée ou de sortie d'un outil existant.
+description: Procédure pour ajouter ou modifier un outil MCP de VDrive (contrat, droits, limites, tests, documentation). À utiliser pour propose_change, get_change, une nouvelle opération par lot et tout changement d'entrée ou de sortie d'un outil existant.
 ---
 
 # Ajouter ou modifier un outil MCP

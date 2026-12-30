@@ -6,7 +6,7 @@ que par la stack de [PULSARCD.md](PULSARCD.md), ou par votre propre proxy selon 
 ## Ouvrir
 
 ```sh
-docker compose exec gitdrive gitdrive console key
+docker compose exec vdrive vdrive console key
 ```
 
 La clé n'est affichée qu'une fois : la garder dans un gestionnaire de mots de passe. Relancer la commande crée une
@@ -92,7 +92,7 @@ pour un SVG ou une page web (10 Mio au plus) :
 | PDF | PDF | Visionneuse du navigateur. L'onglet « Texte » montre le texte extrait pour les assistants |
 | Page web | HTML, XHTML, en UTF-8 | Isolée : ni script, ni formulaire, ni contenu venu d'un autre fichier ou d'un autre site. Onglet « Source » |
 
-GitDrive ne convertit rien : si le navigateur ne connaît pas l'encodage d'un son ou d'une vidéo, le lecteur reste inerte. Les autres
+VDrive ne convertit rien : si le navigateur ne connaît pas l'encodage d'un son ou d'une vidéo, le lecteur reste inerte. Les autres
 fichiers se téléchargent depuis un dépôt, ou s'ouvrent dans leur drive.
 
 ### Versions précédentes
@@ -175,7 +175,7 @@ dans la fenêtre ou sur la page « Comptes », demande un nouvel accord au fourn
 « Autre compte » en connecte un de plus. L'alias qui le désigne dans le manifeste est choisi automatiquement (`google-drive`,
 `google-drive-2`…). Si une autorisation expire, « Reconnecter » apparaît à l'ouverture du dossier et sur la page « Comptes », et
 refuse un autre compte que celui d'origine, même s'il porte le même nom. Pour en changer, retirer d'abord le compte. C'est aussi ce qu'il
-faut faire si GitDrive répond qu'un compte OneDrive connecté par une version antérieure ne peut pas être vérifié.
+faut faire si VDrive répond qu'un compte OneDrive connecté par une version antérieure ne peut pas être vérifié.
 
 ### Nommer un drive
 

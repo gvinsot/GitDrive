@@ -172,7 +172,7 @@ func (r Repo) Apply(ctx context.Context, message string, edits ...Edit) (err err
 			return err
 		}
 	}
-	if err := r.onPaths(ctx, all, "-c", "user.name=GitDrive", "-c", "user.email=gitdrive@localhost",
+	if err := r.onPaths(ctx, all, "-c", "user.name=VDrive", "-c", "user.email=vdrive@localhost",
 		"commit", "-q", "-m", message, "--only"); err != nil {
 		return err
 	}

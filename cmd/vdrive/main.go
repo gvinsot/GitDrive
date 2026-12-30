@@ -1,4 +1,4 @@
-// Command gitdrive runs the GitDrive server and its administration commands.
+// Command vdrive runs the VDrive server and its administration commands.
 package main
 
 import (
@@ -27,21 +27,21 @@ import (
 )
 
 const usage = `Usage :
-  gitdrive serve                      démarre le serveur
-  gitdrive healthcheck                interroge le serveur local
-  gitdrive workspace init NOM         crée un espace et approuve son manifeste initial
-  gitdrive workspace show NOM         compare le manifeste commité à la politique active
-  gitdrive workspace approve NOM      active le manifeste du commit courant
-  gitdrive account add google|onedrive ALIAS   connecte un compte (interactif), en lecture et en écriture
-  gitdrive account list
-  gitdrive account folders ALIAS [ID]          liste les sous-dossiers et leurs identifiants
-  gitdrive account remove ALIAS
-  gitdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read,jobs.run] [-ttl 2160h]
-                                      ajouter content.write aux portées pour laisser modifier les fichiers
-  gitdrive token list
-  gitdrive token revoke ID
-  gitdrive console key                crée ou remplace la clé d'accès à la console
-  gitdrive version
+  vdrive serve                      démarre le serveur
+  vdrive healthcheck                interroge le serveur local
+  vdrive workspace init NOM         crée un espace et approuve son manifeste initial
+  vdrive workspace show NOM         compare le manifeste commité à la politique active
+  vdrive workspace approve NOM      active le manifeste du commit courant
+  vdrive account add google|onedrive ALIAS   connecte un compte (interactif), en lecture et en écriture
+  vdrive account list
+  vdrive account folders ALIAS [ID]          liste les sous-dossiers et leurs identifiants
+  vdrive account remove ALIAS
+  vdrive token create -workspace NOM -name CLIENT [-scopes catalog.read,content.read,jobs.run] [-ttl 2160h]
+                                    ajouter content.write aux portées pour laisser modifier les fichiers
+  vdrive token list
+  vdrive token revoke ID
+  vdrive console key                crée ou remplace la clé d'accès à la console
+  vdrive version
 
 Variables : GITDRIVE_ADDR (127.0.0.1:8080), GITDRIVE_DB_DIR (data/db),
 GITDRIVE_REPOS_DIR (data/repos), GITDRIVE_SYNC_INTERVAL (5s),
@@ -63,7 +63,7 @@ func main() {
 		err = run(ctx, os.Args[1:], os.Stdout)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gitdrive:", err)
+		fmt.Fprintln(os.Stderr, "vdrive:", err)
 		os.Exit(1)
 	}
 }
@@ -282,7 +282,7 @@ func (a *app) workspaceInit(ctx context.Context, name string) error {
 	}
 	a.done(ctx, control.Event{Workspace: name, Action: control.ActionCreateSpace})
 	fmt.Fprintf(a.out, "Espace %s créé dans %s. Il est ouvert en entier aux connexions créées\n"+
-		"avec « gitdrive token create -workspace %s -name CLIENT ». Pour restreindre ces droits : modifier\n%s, commiter, puis lancer « gitdrive workspace approve %s ».\n",
+		"avec « vdrive token create -workspace %s -name CLIENT ». Pour restreindre ces droits : modifier\n%s, commiter, puis lancer « vdrive workspace approve %s ».\n",
 		name, filepath.Join(a.reposDir, name), name, manifest.FileName, name)
 	return nil
 }

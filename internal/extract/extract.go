@@ -87,7 +87,7 @@ func Textual(format string) bool {
 	return !unsupported[format] && format != "pdf" && format != "docx" && format != "xlsx"
 }
 
-// IsText reports whether data is a text that GitDrive can read.
+// IsText reports whether data is a text that VDrive can read.
 func IsText(data []byte) bool { return utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 }
 
 // Document extracts a document of the given format, an extension without dot.

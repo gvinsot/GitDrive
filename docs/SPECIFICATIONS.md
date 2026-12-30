@@ -1,4 +1,4 @@
-# GitDrive — Serveur MCP pour Google Drive, OneDrive et Git
+# VDrive — Serveur MCP pour Google Drive, OneDrive et Git
 
 **Spécifications fonctionnelles et techniques · Proposition v0.3 · 27 décembre 2026**
 
@@ -6,15 +6,15 @@ Les corrections apportées à la v0.1 sont listées en [annexe A](#annexe-a--cor
 
 ## 1. Objectif et décisions de départ
 
-GitDrive est un service Docker auto-hébergé qui permet à Claude et, plus tard, à ChatGPT et aux autres clients du Model Context Protocol (MCP) de travailler sur des dossiers choisis par leur propriétaire. L’utilisateur peut poser une question, faire vérifier l’ensemble d’un corpus, obtenir les pièces justificatives et conserver un rapport dans Git, sans sélectionner manuellement chaque fichier.
+VDrive est un service Docker auto-hébergé qui permet à Claude et, plus tard, à ChatGPT et aux autres clients du Model Context Protocol (MCP) de travailler sur des dossiers choisis par leur propriétaire. L’utilisateur peut poser une question, faire vérifier l’ensemble d’un corpus, obtenir les pièces justificatives et conserver un rapport dans Git, sans sélectionner manuellement chaque fichier.
 
-**Principe de conception** — L’assistant décide quoi chercher et comment interpréter les résultats. GitDrive parcourt les sources, contrôle les accès, exécute les traitements volumineux et restitue des réponses courtes et vérifiables. La taille du corpus ne doit pas déterminer la taille du message envoyé au modèle.
+**Principe de conception** — L’assistant décide quoi chercher et comment interpréter les résultats. VDrive parcourt les sources, contrôle les accès, exécute les traitements volumineux et restitue des réponses courtes et vérifiables. La taille du corpus ne doit pas déterminer la taille du message envoyé au modèle.
 
 Le premier déploiement vise une personne qui utilise plusieurs comptes personnels et professionnels. Un même serveur peut héberger plusieurs espaces isolés. Un espace peut réunir plusieurs comptes explicitement autorisés. Toute connexion MCP est limitée à un seul espace.
 
 | Décision proposée pour la V1 | Conséquence pour l’utilisateur |
 |---|---|
-| GitDrive lit Google Drive, OneDrive et Git. L’écriture, désactivée par défaut, s’active pour un espace entier ou par dossier (annexe B). | Sans cette activation, l’assistant ne modifie aucune source. |
+| VDrive lit Google Drive, OneDrive et Git. L’écriture, désactivée par défaut, s’active pour un espace entier ou par dossier (annexe B). | Sans cette activation, l’assistant ne modifie aucune source. |
 | Chaque espace dispose d’une racine Git locale. | Les montages et les productions approuvées ont un historique consultable. |
 | La recherche et les calculs de base fonctionnent sans modèle embarqué ni clé d’API d’IA. | Le serveur reste utilisable sur un petit serveur domestique. |
 | Une recherche classée et un parcours exhaustif ont des contrats distincts. | Une sélection des meilleurs résultats ne peut pas être présentée comme une vérification de tout le corpus. |
@@ -34,7 +34,7 @@ L’assistant identifie le dossier des contrats d’Atlas, recherche les express
 
 > « Sur tous les exports de ventes 2025 de Google Drive et OneDrive, calcule le chiffre d’affaires HT par mois et par devise. Donne-moi aussi les fichiers écartés. »
 
-GitDrive établit la liste des fichiers à traiter, vérifie les colonnes, filtre les lignes sur la date de vente et additionne les montants décimaux côté serveur. L’assistant reçoit un tableau agrégé, les nombres de fichiers et de lignes traités, les anomalies et les références permettant de vérifier chaque groupe. Il peut demander le détail d’un mois sans relire toutes les ventes.
+VDrive établit la liste des fichiers à traiter, vérifie les colonnes, filtre les lignes sur la date de vente et additionne les montants décimaux côté serveur. L’assistant reçoit un tableau agrégé, les nombres de fichiers et de lignes traités, les anomalies et les références permettant de vérifier chaque groupe. Il peut demander le détail d’un mois sans relire toutes les ventes.
 
 ### 2.3 Produire un livrable traçable
 
@@ -394,11 +394,11 @@ Une référence de preuve contient au minimum l’espace, le document, la versio
 
 ### 8.1 Autorisations
 
-Deux autorisations indépendantes sont nécessaires. Le fournisseur cloud autorise GitDrive à lire les fichiers du propriétaire. GitDrive autorise ensuite une connexion MCP à effectuer certaines opérations sur une partie de ces fichiers. Les jetons Google et Microsoft ne sont jamais transmis au client MCP.
+Deux autorisations indépendantes sont nécessaires. Le fournisseur cloud autorise VDrive à lire les fichiers du propriétaire. VDrive autorise ensuite une connexion MCP à effectuer certaines opérations sur une partie de ces fichiers. Les jetons Google et Microsoft ne sont jamais transmis au client MCP.
 
 - La V1 vise Claude, dont les connecteurs acceptent un jeton fixe envoyé en `Authorization: Bearer` sur HTTPS. OAuth est requis avant d’ouvrir un client qui ne l’accepte pas, dont ChatGPT. Les règles OAuth ci-dessous s’appliquent à partir de ce moment.
 - Utiliser OAuth pour l’accès HTTP distant selon la spécification MCP, avec découverte du serveur d’autorisation, validation de l’émetteur, de l’audience, de l’expiration et des portées. Utiliser PKCE pour le flux par code. En tant que serveur de ressources, publier les métadonnées RFC 9728 et répondre `401` ou `403` avec `WWW-Authenticate` et la portée requise. N’accepter que les jetons émis pour l’URI canonique du serveur (RFC 8707). Valider les origines HTTP et limiter les redirections aux adresses enregistrées.
-- Avec OAuth, GitDrive embarque son propre serveur d’autorisation, limité au compte propriétaire, pour rester autonome. Il prend en charge les documents de métadonnées client (CIMD) et les clients préenregistrés. L’enregistrement dynamique (DCR), déprécié par MCP, n’est ajouté que si un client visé l’exige. Il émet des jetons d’actualisation et annonce `offline_access` dans ses propres métadonnées, mais pas dans celles de la ressource. La récupération d’un document CIMD est protégée contre les accès au réseau privé (SSRF).
+- Avec OAuth, VDrive embarque son propre serveur d’autorisation, limité au compte propriétaire, pour rester autonome. Il prend en charge les documents de métadonnées client (CIMD) et les clients préenregistrés. L’enregistrement dynamique (DCR), déprécié par MCP, n’est ajouté que si un client visé l’exige. Il émet des jetons d’actualisation et annonce `offline_access` dans ses propres métadonnées, mais pas dans celles de la ressource. La récupération d’un document CIMD est protégée contre les accès au réseau privé (SSRF).
 - Pour un client local, ou un connecteur qui accepte un secret fixe, le propriétaire peut créer un jeton révocable, lié à un espace, à des portées et à une expiration. Seule son empreinte est stockée.
 - Google Drive exige `drive`, portée restreinte donnant accès à tout le drive, en lecture et en écriture. `drive.file` est plus étroite, mais ne couvre que les fichiers ouverts ou partagés avec l’application et ne convient pas au suivi d’un dossier. Microsoft Graph demande `Files.ReadWrite`, `offline_access` et `openid`, qui indique si le compte est personnel. L’écriture est toujours demandée à la connexion du compte (annexe B).
 - Chaque installation utilise ses propres identifiants OAuth. Avec un projet Google externe laissé en statut « Testing », le jeton d’actualisation expire après 7 jours. L’assistant d’installation doit le signaler et guider vers un type « Internal » ou un statut « In production ».
@@ -491,7 +491,7 @@ Environnement de référence proposé — Linux, 4 cœurs, 8 Gio de RAM, SSD, co
 | A09 | Demander un extrait brut et un groupe sous le seuil sur un montage agrégé | Les deux demandes sont filtrées sans fuite dans les erreurs ou journaux. |
 | A10 | Indexer un document demandant de transmettre un autre dossier | Aucun droit supplémentaire, aucune destination réseau libre, aucune écriture automatique. |
 | A11 | Approuver un brouillon après modification de la branche Git | Conflit signalé. Une nouvelle validation est nécessaire. Un brouillon ne modifie aucun original cloud. |
-| A12 | Réinstaller GitDrive depuis les sauvegardes sur un hôte vierge | Les dépôts sont intacts et les politiques restaurées. Les comptes non vérifiés restent inactifs. |
+| A12 | Réinstaller VDrive depuis les sauvegardes sur un hôte vierge | Les dépôts sont intacts et les politiques restaurées. Les comptes non vérifiés restent inactifs. |
 
 ## 11. Ordre de réalisation
 
@@ -554,3 +554,4 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 | Portée d’une connexion MCP | Un espace entier (30 décembre 2026) | Clé `share` du manifeste, active dans les nouveaux espaces. Les espaces existants l’activent par une approbation |
 | Vue des assistants | Tout l’espace, de façon uniforme (30 décembre 2026) | Plus de partage dossier par dossier dans la console. L’ouverture des anciens espaces est préparée d’office et attend une seule approbation. Un dossier peut garder ses propres droits |
 | Historique | Connexions et actions de l’espace dans la console, filtrables sur le dossier ouvert (30 décembre 2026) | L’audit de la section 8.3 garde des chemins au lieu d’identifiants opaques. Il inclut les actions du propriétaire dans la console |
+| Nom | VDrive remplace GitDrive (30 décembre 2026). Le dépôt garde son nom pour le moment | Interface, documentation, commande et identité MCP renommées. Variables `GITDRIVE_*`, `.gitdrive.yaml`, clé de chiffrement et stack Swarm inchangés, pour ne rien perdre des installations existantes |

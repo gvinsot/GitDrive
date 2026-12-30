@@ -1,11 +1,11 @@
 ---
 name: run-local
-description: Lance GitDrive en local dans une instance jetable avec des données de démonstration, puis appelle ses outils MCP, sa console ou ses commandes. À utiliser pour exécuter, démarrer ou essayer l'application, ou reproduire un bug.
+description: Lance VDrive en local dans une instance jetable avec des données de démonstration, puis appelle ses outils MCP, sa console ou ses commandes. À utiliser pour exécuter, démarrer ou essayer l'application, ou reproduire un bug.
 ---
 
-# Exécuter GitDrive en local
+# Exécuter VDrive en local
 
-Tout vit dans `.dev/`, ignoré par Git. Ne pas utiliser `go run ./cmd/gitdrive serve` pour un essai : il ouvre `data/`, qui
+Tout vit dans `.dev/`, ignoré par Git. Ne pas utiliser `go run ./cmd/vdrive serve` pour un essai : il ouvre `data/`, qui
 peut contenir les vraies données du propriétaire.
 
 ```sh

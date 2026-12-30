@@ -1,6 +1,6 @@
 ---
 name: docker-image
-description: Construit l'image Docker de GitDrive et vérifie qu'elle démarre avec les restrictions de production. À utiliser après une modification du Dockerfile, de compose.yaml, de deploy/ ou des dépendances système.
+description: Construit l'image Docker de VDrive et vérifie qu'elle démarre avec les restrictions de production. À utiliser après une modification du Dockerfile, de compose.yaml, de deploy/ ou des dépendances système.
 ---
 
 # Construire et essayer l'image
@@ -8,14 +8,14 @@ description: Construit l'image Docker de GitDrive et vérifie qu'elle démarre a
 Exige un démon Docker : vérifier d'abord avec `docker info`. S'il manque, le dire et ne pas cocher la case de `docs/PLAN.md`.
 
 ```sh
-docker build -t gitdrive:essai .
-docker run -d --name gitdrive-essai --read-only --tmpfs /tmp --cap-drop ALL \
-  -v /data/db -v /data/repos -v /secrets gitdrive:essai
-docker exec gitdrive-essai gitdrive workspace init demo
-docker exec gitdrive-essai sh -c 'command -v pdftotext'
-docker exec gitdrive-essai gitdrive healthcheck && echo ok    # réessayer quelques secondes si besoin
-docker logs gitdrive-essai
-docker rm -fv gitdrive-essai
+docker build -t vdrive:essai .
+docker run -d --name vdrive-essai --read-only --tmpfs /tmp --cap-drop ALL \
+  -v /data/db -v /data/repos -v /secrets vdrive:essai
+docker exec vdrive-essai vdrive workspace init demo
+docker exec vdrive-essai sh -c 'command -v pdftotext'
+docker exec vdrive-essai vdrive healthcheck && echo ok    # réessayer quelques secondes si besoin
+docker logs vdrive-essai
+docker rm -fv vdrive-essai
 ```
 
 Ne pas utiliser `docker compose up` pour un essai : il monte `data/` et `secrets/`, les vraies données. Pour valider la syntaxe :
