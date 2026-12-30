@@ -186,7 +186,7 @@ func New(cfg Config) http.Handler {
 		mux.HandleFunc(pattern, c.page(pattern, h))
 	}
 	const raw = "GET /spaces/{ws}/raw/{path...}"
-	mux.HandleFunc(raw, c.private(raw, func(w http.ResponseWriter, r *request) {
+	mux.HandleFunc(raw, c.signedIn(raw, func(w http.ResponseWriter, r *request) {
 		if err := c.raw(w, r); err != nil {
 			c.fail(w, r, raw, err)
 		}
@@ -199,7 +199,7 @@ func New(cfg Config) http.Handler {
 func (c *console) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", pagePolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		// Not "no-referrer", with which browsers post forms with a null origin.
 		h.Set("Referrer-Policy", "same-origin")
@@ -305,8 +305,8 @@ func (c *console) authenticate(r *http.Request) (*session, error) {
 	return s, nil
 }
 
-// private requires a session, and bounds the duration of a handler.
-func (c *console) private(pattern string, h func(http.ResponseWriter, *request)) http.HandlerFunc {
+// signedIn requires a session.
+func (c *console) signedIn(pattern string, h func(http.ResponseWriter, *request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s, err := c.authenticate(r)
 		if err != nil {
@@ -317,10 +317,17 @@ func (c *console) private(pattern string, h func(http.ResponseWriter, *request))
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
+		h(w, &request{r, s})
+	}
+}
+
+// private requires a session, and bounds the duration of a handler.
+func (c *console) private(pattern string, h func(http.ResponseWriter, *request)) http.HandlerFunc {
+	return c.signedIn(pattern, func(w http.ResponseWriter, r *request) {
 		ctx, cancel := context.WithTimeout(r.Context(), actionTime)
 		defer cancel()
-		h(w, &request{r.WithContext(ctx), s})
-	}
+		h(w, &request{r.WithContext(ctx), r.session})
+	})
 }
 
 // page wraps a handler with authentication, errors and rendering.

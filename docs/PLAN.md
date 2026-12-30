@@ -67,7 +67,8 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Publication en HTTPS avec connexion Google ou Microsoft, limitée aux adresses du propriétaire
 - [x] Interface d'explorateur : choix de l'espace, arborescence, création, édition et suppression de fichiers et dossiers
 - [x] Navigation dans les sous-dossiers à gauche et liste des fichiers à droite pour Git, les sous-dépôts, Google Drive et OneDrive
-- [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX, images
+- [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX
+- [x] Aperçu des formats que le navigateur affiche (images, son, vidéo, PDF, pages web), dans Git et dans les drives
 - [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
 - [x] Connexion d'un compte et ajout d'un dossier de drive dans une seule fenêtre, sans quitter le dossier ouvert
 - [x] Drive monté en entier, ou en entier sauf des dossiers choisis (`exclude_folders`), et retrait d'un drive, même inaccessible
@@ -167,6 +168,8 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Un sous-dépôt retiré reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
 - L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique. Un drive monté y est lu en direct : sa
   navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
+- L'aperçu d'un son, d'une vidéo ou d'une image dépend du navigateur : rien n'est converti. Chaque passage demandé par un lecteur dans un
+  drive revérifie la place du fichier chez le fournisseur, donc avancer dans une vidéo y est plus lent.
 - La fenêtre d'ajout d'un drive se ferme par sa croix, pas par Échap : la console n'a pas de script.
 - Un compte OneDrive connecté avant que l'identifiant de son drive soit enregistré ne peut plus être vérifié une fois son autorisation
   expirée : il faut le retirer avant de le reconnecter.

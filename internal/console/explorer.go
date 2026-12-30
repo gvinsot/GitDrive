@@ -5,9 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
-	"mime"
-	"net/http"
 	"os/exec"
 	"path"
 	"slices"
@@ -153,7 +152,9 @@ type fileData struct {
 	Here              string // Address of the page.
 	CanEdit           bool
 	Delete            *deletion
-	Image, Download   string
+	Media             media
+	Raw               string // Address of the content, for the browser to show it.
+	Download          string
 	Original          string
 	Text, Blob        string
 	Problem           string
@@ -328,9 +329,10 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 	data := &fileData{Space: ws, Path: e.Path, Name: e.Name, Crumbs: crumbs(ws, e.Path), Sharing: s, Size: e.Size, Modified: e.Modified,
 		Source: r.FormValue("view") == "source", Here: here, Download: spaceLink(ws, "raw", e.Path), Blob: e.Blob}
 	data.Delete = deletable(sp, e.Path, false, "")
+	data.Media, data.Raw = browserFormats[format], data.Download
 	res := &result{page: "file", title: e.Name, space: ws, section: "files", path: e.Path, data: data}
-	if imageTypes[format] != "" {
-		data.Image, data.Preview.Kind = data.Download, "image"
+	if data.Media.native(data.Source) {
+		data.Preview.Kind = data.Media.Kind
 		return res, nil
 	}
 	if reason := extract.Precheck(format, e.Size); reason != "" {
@@ -403,15 +405,25 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		data := &fileData{Space: ws, Path: root.Path, Name: it.Name, Crumbs: trailCrumbs, Sharing: s, Size: it.Size, Modified: it.Modified,
 			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), Delete: trashable(it, "")}
 		res.page, res.data = "file", data
+		data.Media, data.Raw = mediaOf(it), spaceLink(ws, "raw", root.Path, "item", it.ID)
+		native := data.Media.native(data.Source)
 		reason := extract.Precheck(it.Format, it.Size)
 		if it.Format == "" {
 			reason = extract.ReasonUnsupported
 		}
-		if reason != "" {
+		if reason != "" && !native {
 			data.Preview = noPreview(reason)
 			return res, nil
 		}
-		raw, err := conn.Read(ctx, it, extract.MaxSize(it.Format))
+		var raw []byte
+		if native { // The browser could not tell why the drive refuses it.
+			var body io.ReadCloser
+			if body, err = conn.Stream(ctx, it, 0); err == nil {
+				body.Close()
+			}
+		} else {
+			raw, err = conn.Read(ctx, it, extract.MaxSize(it.Format))
+		}
 		switch {
 		case errors.Is(err, cloud.ErrTooLarge):
 			data.Preview = noPreview(extract.ReasonTooLarge)
@@ -421,6 +433,9 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 			return res, nil
 		case err != nil:
 			return nil, err
+		case native:
+			data.Preview.Kind = data.Media.Kind
+			return res, nil
 		}
 		data.CanEdit = writable && cloud.Editable(it) && editable(raw)
 		if r.FormValue("edit") != "" {
@@ -459,38 +474,6 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	}
 	res.page, res.data = "folder", data
 	return res, nil
-}
-
-// raw sends a file of a repository: an image to show, or a download.
-func (c *console) raw(w http.ResponseWriter, r *request) error {
-	ctx, ws := r.Context(), r.PathValue("ws")
-	if _, err := c.Store.Policy(ctx, ws); err != nil {
-		return err
-	}
-	sp, err := c.Spaces.Open(ctx, ws)
-	if err != nil {
-		return err
-	}
-	e, err := sp.File(ctx, "/"+r.PathValue("path"))
-	if err != nil {
-		return err
-	}
-	if e.Size > extract.MaxOfficeSize {
-		return userError{"Ce fichier est trop volumineux pour être téléchargé ici."}
-	}
-	data, err := sp.Read(ctx, e)
-	if err != nil {
-		return err
-	}
-	kind := imageTypes[extract.Ext(e.Name)]
-	if kind == "" {
-		kind = "application/octet-stream"
-		w.Header().Set("Content-Disposition", cmp.Or(mime.FormatMediaType("attachment", map[string]string{"filename": e.Name}), "attachment"))
-	}
-	w.Header().Set("Content-Type", kind)
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	_, _ = w.Write(data)
-	return nil
 }
 
 // explained turns the refusal of an edit into a message for the owner. Other

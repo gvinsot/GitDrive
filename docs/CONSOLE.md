@@ -45,8 +45,9 @@ La colonne de droite liste uniquement les fichiers du dossier ouvert. Si le doss
 « Aucun fichier à ce niveau ».
 
 - **Nouveau → Fichier** : Markdown, YAML, JSON, CSV, texte, ou toute autre extension donnée dans le nom.
-- **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des PDF, DOCX et XLSX,
-  images. L'onglet « Source » montre le texte brut.
+- **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des DOCX et XLSX.
+  L'onglet « Source » montre le texte brut.
+- **Aperçu par le navigateur** : images, son, vidéo, PDF et pages web, voir [Formats affichés](#formats-affichés).
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
 - **Supprimer** : l'icône de corbeille dans l'arborescence, dans la liste des fichiers ou sur la page ouverte supprime après
   confirmation un fichier ou un dossier avec tout son contenu. Il reste dans l'historique Git ou la corbeille du drive.
@@ -72,6 +73,22 @@ partage ne concerne que les assistants, pas la console.
 
 Chaque dossier indique ce qu'en voient les assistants (« Invisible », « Noms visibles », « Textes lisibles »). Cliquer sur cette
 étiquette pour modifier le partage ou retirer le dossier.
+
+### Formats affichés
+
+L'explorateur montre tout ce que le navigateur sait afficher, dans un dépôt comme dans un drive, quelle que soit la taille, sauf
+pour un SVG ou une page web (10 Mio au plus) :
+
+| Contenu | Formats | Affichage |
+|---|---|---|
+| Images | PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG ; HEIC, TIFF et JPEG XL selon le navigateur | Dans la page. Un SVG a aussi un onglet « Source » |
+| Son | MP3, WAV, OGG, Opus, M4A, AAC, FLAC, WebA | Lecteur du navigateur |
+| Vidéo | MP4, M4V, WebM, OGV, MOV, MKV | Lecteur du navigateur, qui ne charge que les passages lus |
+| PDF | PDF | Visionneuse du navigateur. L'onglet « Texte » montre le texte extrait pour les assistants |
+| Page web | HTML, XHTML, en UTF-8 | Isolée : ni script, ni formulaire, ni contenu venu d'un autre fichier ou d'un autre site. Onglet « Source » |
+
+GitDrive ne convertit rien : si le navigateur ne connaît pas l'encodage d'un son ou d'une vidéo, le lecteur reste inerte. Les autres
+fichiers se téléchargent depuis un dépôt, ou s'ouvrent dans leur drive.
 
 ## Tout l'espace, de façon uniforme
 

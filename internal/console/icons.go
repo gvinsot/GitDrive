@@ -61,7 +61,9 @@ func badge(ext string) string {
 		return "sheet"
 	case "pdf":
 		return "pdf"
-	case "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "tiff":
+	}
+	switch browserFormats[ext].Kind {
+	case "image", "audio", "video":
 		return "image"
 	}
 	return "other"

@@ -56,6 +56,9 @@ type fakeCloud struct {
 	refuse           int      // Status of the next change, instead of doing it.
 	lost             bool     // The next change is done, but its answer lost.
 	reads            []string // Identifiers whose content or children were read.
+	ranges           []string // Parts of contents that were asked for.
+	whole            bool     // Contents are sent whole, whatever the part asked for.
+	locked           string   // File whose content is refused.
 	api, cdn         *httptest.Server
 }
 
@@ -83,7 +86,7 @@ func newFakeCloud(t *testing.T) *fakeCloud {
 		}
 		f.Lock()
 		defer f.Unlock()
-		f.download(w, r.URL.Path[1:])
+		f.download(w, r, r.URL.Path[1:])
 	}))
 	f.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.serve(w, r)
@@ -209,8 +212,21 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeCloud) download(w http.ResponseWriter, id string) {
-	_, _ = io.WriteString(w, f.nodes[id].content)
+func (f *fakeCloud) download(w http.ResponseWriter, r *http.Request, id string) {
+	content, from := f.nodes[id].content, 0
+	if part := r.Header.Get("Range"); part != "" {
+		f.ranges = append(f.ranges, part)
+		if _, err := fmt.Sscanf(part, "bytes=%d-", &from); err != nil || from >= len(content) {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if !f.whole {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(content)-1, len(content)))
+			w.WriteHeader(http.StatusPartialContent)
+			content = content[from:]
+		}
+	}
+	_, _ = io.WriteString(w, content)
 	if f.afterDownload != nil {
 		f.afterDownload()
 		f.afterDownload = nil
@@ -238,7 +254,7 @@ func (f *fakeCloud) googleFile(n *node) args {
 	}
 	out := args{"id": n.id, "name": n.name, "mimeType": mime, "parents": []string{n.parent}, "modifiedTime": day,
 		"webViewLink": "https://drive.example/" + n.id}
-	if n.mime == "" && !n.folder {
+	if !n.folder && !strings.HasPrefix(n.mime, "application/vnd.google-apps.") {
 		out["size"], out["headRevisionId"] = strconv.Itoa(len(n.content)), fmt.Sprintf("%s-r%d", n.id, n.rev)
 	}
 	return out
@@ -282,9 +298,11 @@ func (f *fakeCloud) google(w http.ResponseWriter, r *http.Request, p string, rep
 		reply(200, args{"files": files})
 	case f.nodes[id] == nil || f.nodes[id].removed:
 		reply(404, nil)
+	case f.locked == id && q.Get("alt") == "media":
+		reply(403, args{"error": args{"errors": []args{{"reason": "cannotDownloadFile"}}}})
 	case export || q.Get("alt") == "media":
 		f.reads = append(f.reads, id)
-		f.download(w, id)
+		f.download(w, r, id)
 	default:
 		reply(200, f.googleFile(f.nodes[id]))
 	}
@@ -345,6 +363,8 @@ func (f *fakeCloud) graph(w http.ResponseWriter, r *http.Request, p string, repl
 			items = append(items, f.graphItem(n, false))
 		}
 		reply(200, args{"value": items})
+	case op == "content" && f.locked == id:
+		reply(403, args{"error": args{"code": "accessDenied"}})
 	case op == "content":
 		f.reads = append(f.reads, id)
 		http.Redirect(w, r, f.cdn.URL+"/"+id, http.StatusFound)

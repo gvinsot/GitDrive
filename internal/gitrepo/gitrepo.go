@@ -233,6 +233,40 @@ func (r Repo) ReadFile(ctx context.Context, commit, path string, limit int64) ([
 	return nil, fmt.Errorf("%s: %w", path, os.ErrNotExist)
 }
 
+// Stream returns the content of a blob from an offset, whatever its size. The
+// caller must close it.
+func (r Repo) Stream(ctx context.Context, blob string, offset int64) (io.ReadCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := r.command(ctx, "cat-file", "blob", blob)
+	out, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	s := &blobStream{out, cmd, cancel}
+	if _, err := io.CopyN(io.Discard, out, offset); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+type blobStream struct {
+	io.Reader
+	cmd  *exec.Cmd
+	stop context.CancelFunc
+}
+
+// Close stops the git process, even if the blob is not read to its end.
+func (s *blobStream) Close() error {
+	s.stop()
+	_ = s.cmd.Wait()
+	return nil
+}
+
 // BlobReader streams blobs through a single git process.
 type BlobReader struct {
 	cmd *exec.Cmd

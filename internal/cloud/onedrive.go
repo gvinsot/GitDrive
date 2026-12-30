@@ -3,6 +3,7 @@ package cloud
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -132,6 +133,10 @@ func (o *onedrive) Changes(ctx context.Context, cursor string) ([]Item, string, 
 
 func (o *onedrive) Read(ctx context.Context, it Item, limit int64) ([]byte, error) {
 	return o.bytes(ctx, o.path(it.ID)+"/content", limit)
+}
+
+func (o *onedrive) Stream(ctx context.Context, it Item, offset int64) (io.ReadCloser, error) {
+	return o.stream(ctx, o.path(it.ID)+"/content", offset)
 }
 
 func (o *onedrive) Identity(ctx context.Context) (string, string, error) {

@@ -76,6 +76,10 @@ type Connector interface {
 	Changes(ctx context.Context, cursor string) (items []Item, next string, err error)
 	// Read returns the content of a file in its Format.
 	Read(ctx context.Context, it Item, max int64) ([]byte, error)
+	// Stream returns the content of a file as it is stored, from an offset,
+	// which native documents do not have. The caller must close it, and end
+	// the context of a transfer that stalls.
+	Stream(ctx context.Context, it Item, offset int64) (io.ReadCloser, error)
 	// Identity describes the owner of the drive and returns the drive ID, empty
 	// for Google. The description of a OneDrive owner is not unique.
 	Identity(ctx context.Context) (owner, driveID string, err error)
@@ -149,12 +153,12 @@ func (e *apiError) limited() bool {
 // get sends an authenticated GET and retries temporary failures. The token is
 // set on the first request only, whereas an oauth2.Transport would also send
 // it to the hosts a download redirects to.
-func (c *client) get(ctx context.Context, target string) (*http.Response, error) {
+func (c *client) get(ctx context.Context, target string, header http.Header) (*http.Response, error) {
 	if !strings.HasPrefix(target, c.base+"/") {
 		return nil, errors.New("cloud: refusing to send a token to another host")
 	}
 	for attempt := 1; ; attempt++ {
-		res, err := c.once(ctx, http.MethodGet, target, nil, nil)
+		res, err := c.once(ctx, http.MethodGet, target, header, nil)
 		if err == nil || ctx.Err() != nil || errors.Is(err, ErrRevoked) {
 			return res, err
 		}
@@ -207,7 +211,8 @@ func (c *client) once(ctx context.Context, method, target string, header http.He
 		}
 		return nil, fmt.Errorf("cloud: request failed: %w", err)
 	}
-	if res.StatusCode == http.StatusOK || method != http.MethodGet && res.StatusCode/100 == 2 {
+	if res.StatusCode == http.StatusOK || method != http.MethodGet && res.StatusCode/100 == 2 ||
+		res.StatusCode == http.StatusPartialContent && header.Get("Range") != "" {
 		return res, nil
 	}
 	defer res.Body.Close()
@@ -244,7 +249,7 @@ func tokenError(err error) error {
 }
 
 func (c *client) json(ctx context.Context, target string, out any) error {
-	res, err := c.get(ctx, target)
+	res, err := c.get(ctx, target, nil)
 	if err != nil {
 		return err
 	}
@@ -253,18 +258,9 @@ func (c *client) json(ctx context.Context, target string, out any) error {
 }
 
 func (c *client) bytes(ctx context.Context, target string, limit int64) ([]byte, error) {
-	res, err := c.get(ctx, target)
+	res, err := c.get(ctx, target, nil)
 	if err != nil {
-		var api *apiError
-		if errors.As(err, &api) && api.status < 500 {
-			if api.reason == "exportSizeLimitExceeded" {
-				return nil, ErrTooLarge
-			}
-			if api.status == http.StatusForbidden {
-				return nil, errors.Join(ErrForbidden, err)
-			}
-		}
-		return nil, err
+		return nil, contentError(err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
@@ -275,6 +271,46 @@ func (c *client) bytes(ctx context.Context, target string, limit int64) ([]byte,
 		return nil, ErrTooLarge
 	}
 	return data, nil
+}
+
+// stream is not bounded in time: a player reads at its own pace.
+func (c *client) stream(ctx context.Context, target string, offset int64) (io.ReadCloser, error) {
+	header := http.Header{}
+	if offset > 0 {
+		header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
+	patient, long := *c, *c.http
+	long.Timeout, patient.http = 0, &long
+	res, err := patient.get(ctx, target, header)
+	if err != nil {
+		return nil, contentError(err)
+	}
+	if res.StatusCode == http.StatusPartialContent {
+		if !strings.HasPrefix(res.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", offset)) {
+			err = errors.New("cloud: unexpected range")
+		}
+	} else { // The whole content.
+		_, err = io.CopyN(io.Discard, res.Body, offset)
+	}
+	if err != nil {
+		res.Body.Close()
+		return nil, err
+	}
+	return res.Body, nil
+}
+
+// contentError recognizes the contents that a provider refuses to send.
+func contentError(err error) error {
+	var api *apiError
+	if errors.As(err, &api) && api.status < 500 {
+		if api.reason == "exportSizeLimitExceeded" {
+			return ErrTooLarge
+		}
+		if api.status == http.StatusForbidden {
+			return errors.Join(ErrForbidden, err)
+		}
+	}
+	return err
 }
 
 var formatByMIME = map[string]string{

@@ -48,7 +48,7 @@
 {{define "file"}}{{template "top" .}}{{with .Data}}{{$ws := .Space}}
 <div class="toolbar">{{template "crumbs" .Crumbs}}
 <div class="actions">
-{{if .Preview.Pretty}}<div class="tabs"><a href="{{.Here}}"{{if not .Source}} aria-current="true"{{end}}>Mis en forme</a><a href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}view=source"{{if .Source}} aria-current="true"{{end}}>Source</a></div>{{end}}
+{{$pdf := eq .Media.Kind "pdf"}}{{if or .Preview.Pretty $pdf}}<div class="tabs"><a href="{{.Here}}"{{if not .Source}} aria-current="true"{{end}}>{{if $pdf}}Document{{else}}Mis en forme{{end}}</a><a href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}view=source"{{if .Source}} aria-current="true"{{end}}>{{if $pdf}}Texte{{else}}Source{{end}}</a></div>{{end}}
 {{with .Original}}<a class="button quiet" href="{{.}}" target="_blank" rel="noopener noreferrer">{{icon "external"}}Ouvrir l'original</a>{{end}}
 {{with .Download}}<a class="button quiet icon-only" href="{{.}}" download aria-label="Télécharger" title="Télécharger">{{icon "download"}}</a>{{end}}
 {{with .Delete}}{{template "delete" .}}{{end}}
@@ -69,16 +69,22 @@
 <div popover id="{{$id}}" class="dialog"><h2>Retirer ce dossier de l'espace ?</h2><p>{{template "removal" .Mount}}</p>
 <form method="post" action="/spaces/{{.Space}}/root/remove" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Retirer de l'espace</button><button type="button" class="quiet" popovertarget="{{$id}}" popovertargetaction="hide">Annuler</button></form></div>{{end}}
 
-{{define "preview"}}{{$image := .Image}}{{$name := .Name}}{{with .Preview}}
+{{define "preview"}}{{$raw := .Raw}}{{$name := .Name}}{{$media := .Media}}{{with .Preview}}
 {{with .Problem}}<p class="problem">{{icon "warning"}}<span>{{.}}</span></p>{{end}}{{with .Notice}}<p class="notice">{{.}}</p>{{end}}
 {{if eq .Kind "markdown"}}<article class="panel markdown">{{.HTML}}</article>
 {{else if eq .Kind "data"}}<div class="panel data">{{range .Data}}{{template "node" .}}{{end}}</div>
 {{else if eq .Kind "table"}}<div class="panel flush"><table class="sheet">{{range $i, $row := .Rows}}{{if eq $i 0}}<thead><tr>{{range $row}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{else}}<tr>{{range $row}}<td>{{.}}</td>{{end}}</tr>{{end}}{{end}}</tbody></table></div>
 {{else if eq .Kind "text"}}<div class="panel flush"><pre class="code">{{range .Lines}}<span>{{.}}
 </span>{{end}}</pre></div>
-{{else if eq .Kind "image"}}<div class="panel picture"><img src="{{$image}}" alt="{{$name}}"></div>
+{{else if eq .Kind "image"}}<div class="panel picture"><img src="{{$raw}}" alt="{{$name}}{{if $media.Rare}} (si l'image n'apparaît pas, votre navigateur ne prend pas en charge ce format){{end}}"></div>
+{{else if eq .Kind "audio"}}<div class="panel picture"><audio controls preload="metadata" src="{{$raw}}" aria-label="{{$name}}"></audio>{{template "player"}}</div>
+{{else if eq .Kind "video"}}<div class="panel picture"><video controls playsinline preload="metadata" src="{{$raw}}" aria-label="{{$name}}"></video>{{template "player"}}</div>
+{{else if eq .Kind "pdf"}}<object class="panel flush viewer" type="{{$media.Type}}" data="{{$raw}}" aria-label="{{$name}}"><p class="empty">Votre navigateur n'affiche pas les PDF dans une page. <a href="{{$raw}}" target="_blank">Ouvrir le document</a></p></object>
+{{else if eq .Kind "page"}}<iframe class="panel flush viewer" sandbox src="{{$raw}}" title="{{$name}}"></iframe>
 {{else if eq .Kind "pages"}}<article class="panel pages">{{range .Pages}}{{if .Page}}<h2>Page {{.Page}}</h2>{{else if .Section}}<h2>{{.Section}}</h2>{{end}}<div class="prose">{{.Text}}</div>{{end}}</article>{{end}}
 {{end}}{{end}}
+
+{{define "player"}}<p class="hint">Si rien ne se lance, votre navigateur ne prend pas en charge le format de ce fichier.</p>{{end}}
 
 {{define "node"}}{{if or (eq .Kind "map") (eq .Kind "list")}}<details{{if .Open}} open{{end}}><summary>{{if .Named}}<span class="key">{{.Key}}</span>{{end}}<small>{{if eq .Kind "map"}}{{plural (len .Children) "champ" "champs"}}{{else}}{{plural (len .Children) "valeur" "valeurs"}}{{end}}</small></summary>
 <ul{{if eq .Kind "list"}} class="numbered"{{end}}>{{range .Children}}<li>{{template "node" .}}</li>{{end}}</ul></details>

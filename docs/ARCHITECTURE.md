@@ -95,6 +95,13 @@ efface les contributions des documents devenus inaccessibles. Les noms affichés
 fournisseur, puis `/oauth/callback` vérifie l'adresse (`cloud.SignIn`) et la compare à `GITDRIVE_OWNER_EMAILS`. La même
 adresse de retour termine la connexion d'un drive. La clé d'accès reste utilisable.
 
+**Aperçu par le navigateur.** Les formats de `browserFormats` sont montrés par un élément HTML dont l'adresse est `/spaces/{ws}/raw/…`.
+`console.raw` envoie le fichier au fil de l'eau, sans le garder en mémoire, et par parties (`Range`) : `Space.Stream` pour Git,
+`Connector.Stream` pour un drive, après `cloud.Trail`. L'adresse temporaire et le jeton du fournisseur ne sortent pas du serveur. Le contenu
+n'est pas fiable : sa réponse porte `filePolicy`, un bac à sable sans script ni accès au réseau, et un HTML est en plus dans une `iframe`
+`sandbox`. Le PDF n'a pas de bac à sable, que les visionneuses refusent. Tout format absent de la table est envoyé en téléchargement. Un
+transfert n'a pas de durée maximale, mais s'arrête après une minute sans progrès (`stallTime`) : le lecteur redemande alors la suite.
+
 **Ajout d'un drive.** `internal/console/drives.go` enchaîne accord du fournisseur, choix du dossier et montage dans une fenêtre
 (`modal`). Sans script, chaque étape est une page qui redessine le dossier d'origine, rendu inerte (`console.over`). L'accord ne peut
 pas être affiché dans un cadre : le navigateur part chez le fournisseur, et `session.target` retient où revenir. Ce départ est un
@@ -143,6 +150,7 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 | Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
 | Page de console | `internal/console` : route dans `console.go`, gabarit et style dans `assets/`, icônes dans `icons.go` |
 | Lecture mise en forme d'un format | `internal/console/preview.go` : `render`, et le gabarit `preview` |
+| Format affiché par le navigateur | `internal/console/media.go` : `browserFormats` |
 | Commande ou variable | `cmd/gitdrive/main.go` : `usage`, `run`, `serve` ; secrets Docker dans `secrets.go` |
 
 ## Tests

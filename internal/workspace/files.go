@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"slices"
@@ -272,6 +273,16 @@ func (s *Space) Read(ctx context.Context, e *Entry) ([]byte, error) {
 	}
 	defer blobs.Close()
 	return blobs.Read(e.Blob)
+}
+
+// Stream returns the content of a file found by File, from an offset. The
+// caller must close it.
+func (s *Space) Stream(ctx context.Context, e *Entry, offset int64) (io.ReadCloser, error) {
+	pl, err := s.place(ctx, e.Path)
+	if err != nil {
+		return nil, err
+	}
+	return pl.repo.Stream(ctx, e.Blob, offset)
 }
 
 // Find lists the files and folders whose name holds a text, ignoring case.

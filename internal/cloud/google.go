@@ -3,6 +3,7 @@ package cloud
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +17,7 @@ const (
 	googleFolder   = "application/vnd.google-apps.folder"
 	googleShortcut = "application/vnd.google-apps.shortcut"
 	googleFields   = "id,name,mimeType,parents,trashed,size,modifiedTime,headRevisionId,md5Checksum,webViewLink,capabilities/canDownload"
+	googleMedia    = "?alt=media&supportsAllDrives=true"
 	// maxExport is the limit of files.export.
 	maxExport = 10 << 20
 )
@@ -162,7 +164,11 @@ func (g *google) Read(ctx context.Context, it Item, limit int64) ([]byte, error)
 	if e, ok := googleExports[it.MIME]; ok {
 		return g.bytes(ctx, target+"/export?"+url.Values{"mimeType": {e[2]}}.Encode(), maxExport)
 	}
-	return g.bytes(ctx, target+"?alt=media&supportsAllDrives=true", limit)
+	return g.bytes(ctx, target+googleMedia, limit)
+}
+
+func (g *google) Stream(ctx context.Context, it Item, offset int64) (io.ReadCloser, error) {
+	return g.stream(ctx, g.base+"/files/"+url.PathEscape(it.ID)+googleMedia, offset)
 }
 
 func (g *google) Identity(ctx context.Context) (string, string, error) {

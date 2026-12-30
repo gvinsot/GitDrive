@@ -36,7 +36,7 @@ const (
 // escaped by the templates, except HTML, which goldmark builds without raw
 // markup nor dangerous links.
 type preview struct {
-	Kind    string // markdown, data, table, text, pages, image or none
+	Kind    string // markdown, data, table, text, pages, none, or that of a media
 	HTML    template.HTML
 	Data    []*dataNode
 	Rows    [][]string
@@ -93,6 +93,15 @@ func render(ctx context.Context, format string, data []byte, source bool, image 
 		return noPreview(extract.ReasonNotText), nil
 	}
 	var v preview
+	if m := browserFormats[format]; m.Text {
+		v.Pretty = true
+		if !source {
+			if v.Kind = m.Kind; m.Kind == "page" {
+				v.Notice = "Les scripts et les contenus externes de cette page ne sont pas chargés."
+			}
+			return v, nil
+		}
+	}
 	if pretty[format] && !source {
 		switch {
 		case len(data) > maxShown:
@@ -128,7 +137,7 @@ func render(ctx context.Context, format string, data []byte, source bool, image 
 			}
 		}
 	}
-	v.Kind, v.Pretty = "text", pretty[format]
+	v.Kind, v.Pretty = "text", v.Pretty || pretty[format]
 	text := string(data)
 	if len(text) > maxShown {
 		text = strings.ToValidUTF8(text[:maxShown], "")
@@ -347,10 +356,6 @@ func (p *dataParser) yaml(y *yaml.Node, depth int) (*dataNode, error) {
 	return n, nil
 }
 
-// imageTypes are the images browsers may show. SVG is left out: it is a
-// document of its own.
-var imageTypes = map[string]string{"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
-
 // imageAddress resolves the images of a Markdown file of a repository.
 func imageAddress(ws, file string) func(string) string {
 	return func(dest string) string {
@@ -359,7 +364,7 @@ func imageAddress(ws, file string) func(string) string {
 			p = path.Join(path.Dir(file), dest)
 		}
 		p = path.Clean(p)
-		if imageTypes[extract.Ext(p)] == "" {
+		if browserFormats[extract.Ext(p)].Kind != "image" {
 			return ""
 		}
 		return spaceLink(ws, "raw", p)
