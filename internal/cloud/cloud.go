@@ -57,6 +57,9 @@ type Item struct {
 	MIME              string
 	// ETag is only needed to change the item just read, hence never stored.
 	ETag string `json:"-"`
+	// past is the provider's identifier of a former version, listed by Versions.
+	// It is empty for the current one.
+	past string
 }
 
 func shortHash(s string, n int) string {
@@ -80,6 +83,9 @@ type Connector interface {
 	// which native documents do not have. The caller must close it, and end
 	// the context of a transfer that stalls.
 	Stream(ctx context.Context, it Item, offset int64) (io.ReadCloser, error)
+	// Versions lists the versions of a file just returned by Get, which is the
+	// first one, then the former ones that the provider still holds, newest first.
+	Versions(ctx context.Context, it Item) ([]Version, error)
 	// Identity describes the owner of the drive and returns the drive ID, empty
 	// for Google. The description of a OneDrive owner is not unique.
 	Identity(ctx context.Context) (owner, driveID string, err error)

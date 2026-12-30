@@ -66,9 +66,19 @@ func (f *googleFile) item() Item {
 		it.Version = "md5-" + f.Md5Checksum
 	default:
 		// Native documents expose no content revision to readers.
-		it.Version = "m-" + f.ModifiedTime.UTC().Format("20060102T150405.000Z")
+		it.Version = googleDate(f.ModifiedTime)
 	}
 	return it
+}
+
+func googleDate(t time.Time) string { return "m-" + t.UTC().Format("20060102T150405.000Z") }
+
+// media is the address of the content of a file, or of one of its versions.
+func (g *google) media(it Item) string {
+	if it.past != "" {
+		return g.base + "/files/" + url.PathEscape(it.ID) + "/revisions/" + url.PathEscape(it.past) + "?alt=media"
+	}
+	return g.base + "/files/" + url.PathEscape(it.ID) + googleMedia
 }
 
 func (g *google) Get(ctx context.Context, id string) (Item, error) {
@@ -160,15 +170,17 @@ func (g *google) Changes(ctx context.Context, cursor string) ([]Item, string, er
 }
 
 func (g *google) Read(ctx context.Context, it Item, limit int64) ([]byte, error) {
-	target := g.base + "/files/" + url.PathEscape(it.ID)
 	if e, ok := googleExports[it.MIME]; ok {
-		return g.bytes(ctx, target+"/export?"+url.Values{"mimeType": {e[2]}}.Encode(), maxExport)
+		if it.past != "" {
+			return g.readPast(ctx, it, e[2])
+		}
+		return g.bytes(ctx, g.base+"/files/"+url.PathEscape(it.ID)+"/export?"+url.Values{"mimeType": {e[2]}}.Encode(), maxExport)
 	}
-	return g.bytes(ctx, target+googleMedia, limit)
+	return g.bytes(ctx, g.media(it), limit)
 }
 
 func (g *google) Stream(ctx context.Context, it Item, offset int64) (io.ReadCloser, error) {
-	return g.stream(ctx, g.base+"/files/"+url.PathEscape(it.ID)+googleMedia, offset)
+	return g.stream(ctx, g.media(it), offset)
 }
 
 func (g *google) Identity(ctx context.Context) (string, string, error) {

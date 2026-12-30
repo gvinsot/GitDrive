@@ -32,6 +32,7 @@ type node struct {
 	id, parent, name, mime, content string
 	folder, removed                 bool
 	rev                             int
+	former                          []string // Previous contents, oldest first.
 }
 
 // fakeCloud serves one drive through both the Google and the Graph API.
@@ -59,6 +60,7 @@ type fakeCloud struct {
 	ranges           []string // Parts of contents that were asked for.
 	whole            bool     // Contents are sent whole, whatever the part asked for.
 	locked           string   // File whose content is refused.
+	erased           bool     // Previous contents are no longer given.
 	api, cdn         *httptest.Server
 }
 
@@ -105,6 +107,9 @@ func newFakeCloud(t *testing.T) *fakeCloud {
 	upload := cloud.GoogleUpload
 	t.Cleanup(func() { cloud.GoogleUpload = upload })
 	cloud.GoogleUpload = f.api.URL + "/upload"
+	export := cloud.GoogleExport
+	t.Cleanup(func() { cloud.GoogleExport = export })
+	cloud.GoogleExport = f.api.URL + "/export"
 	google, graph, endpoint, unit := cloud.GoogleAPI, cloud.GraphAPI, cloud.Endpoint, cloud.RetryUnit
 	t.Cleanup(func() {
 		cloud.GoogleAPI, cloud.GraphAPI, cloud.Endpoint, cloud.RetryUnit = google, graph, endpoint, unit
@@ -205,6 +210,9 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		f.change(w, r, reply)
 		return
 	}
+	if f.versions(w, r, reply) {
+		return
+	}
 	if p, ok := strings.CutPrefix(r.URL.Path, "/google"); ok {
 		f.google(w, r, p, reply)
 	} else {
@@ -213,7 +221,13 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeCloud) download(w http.ResponseWriter, r *http.Request, id string) {
-	content, from := f.nodes[id].content, 0
+	content, from := "", 0
+	if file, version, ok := strings.Cut(id, "@"); ok {
+		n, _ := strconv.Atoi(version)
+		content = f.nodes[file].former[n]
+	} else {
+		content = f.nodes[id].content
+	}
 	if part := r.Header.Get("Range"); part != "" {
 		f.ranges = append(f.ranges, part)
 		if _, err := fmt.Sscanf(part, "bytes=%d-", &from); err != nil || from >= len(content) {

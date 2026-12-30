@@ -12,13 +12,14 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/manifest` | Analyse stricte de `.gitdrive.yaml`, modes, exclusions | `Parse`, `Root`, `Mount.Excluded` (par nom), `Mount.Skips` (dossier d'un drive, par identifiant) |
 | `internal/secret` | Chiffrement avec une clé hors du volume de données | `Load`, `Box.Seal` |
 | `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `ParserVersion` |
-| `internal/gitrepo` | Dépôts des espaces et sous-dépôts, par l'exécutable `git` | `Repo.Files`, `Repo.Apply`, `Repo.Mirror` |
+| `internal/diff` | Différences entre deux textes, ligne par ligne, en temps et mémoire bornés | `Compare`, `Diff.String` |
+| `internal/gitrepo` | Dépôts des espaces et sous-dépôts, par l'exécutable `git` | `Repo.Files`, `Repo.History`, `Repo.Apply`, `Repo.Mirror` |
 | `internal/control` | Base privée : politiques, connexions, comptes, clé de console | `Store` |
-| `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector` (lecture), `Volume` (écriture), `Accounts` |
+| `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector` (lecture, `Versions`), `Volume` (écriture), `Accounts` |
 | `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives), `Remote.Record` (écriture faite) |
 | `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte | `Store`, `Snapshot` |
-| `internal/workspace` | Actions du propriétaire sur un espace, arborescence et édition des fichiers | `Manager.Approve`, `Manager.AddMount`, `Manager.Open`, `Space.List` |
-| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `Start`, `StepJobs`, `Result`, `CreateFile`, `UpdateFile`, `DeleteFolder` |
+| `internal/workspace` | Actions du propriétaire sur un espace, arborescence et édition des fichiers | `Manager.Approve`, `Manager.AddMount`, `Manager.Open`, `Space.List`, `Space.History` |
+| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `ListVersions`, `ReadVersion`, `Start`, `StepJobs`, `Result`, `CreateFile`, `UpdateFile`, `DeleteFolder` |
 | `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
 | `internal/console` | Interface web du propriétaire, HTML rendu par le serveur | `New`, `assets/` |
 | `cmd/gitdrive` | Commandes et configuration par variables d'environnement | `run`, `serve` |
@@ -86,6 +87,13 @@ plus avancent en parallèle. Les octets restent en mémoire dans la limite du lo
 par dépôt et contrôle les octets préparés par Git avant le commit. Les sources externes sont revérifiées avant leur retrait.
 Les changements confirmés sont indexés ensemble par `Remote.RecordBatch` pour chaque montage et par une synchronisation Git.
 
+**Versions précédentes.** Elles ne sont pas indexées : `service/versions.go` (outils) et `console/history.go` (page « Historique ») les lisent dans
+Git ou chez le fournisseur à chaque appel, après les contrôles d'une lecture ordinaire. Dans un drive, `cloud.File` revérifie d'abord la place du
+fichier. Une version n'est lue que si elle figure dans l'historique de ce fichier : un identifiant de blob ou de commit ne suffit jamais. Dans Git,
+les renommages ne sont pas suivis, car l'ancien chemin peut être hors du périmètre. Les outils ne donnent ni auteur ni message de commit, qui peuvent
+nommer d'autres fichiers ; la console les montre au propriétaire. `cloud.Version` contient un `Item` que `Read` et `Stream` acceptent tel quel :
+`Item.past` y désigne l'ancien contenu. Pour un document Google natif, le jeton n'est envoyé qu'à `cloud.GoogleExport`.
+
 **Lots.** `start_job` valide la demande et l'enregistre. `Server.runJobs` appelle `Service.StepJobs`, qui avance chaque lot d'un pas
 court : d'abord figer la sélection, puis traiter des documents. L'état d'un document et sa contribution sont écrits dans la même
 transaction, ce qui permet de reprendre après un arrêt sans doublon. Avant chaque pas et chaque lecture, `Service.refresh`
@@ -147,6 +155,7 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 | Outil MCP | `internal/service/service.go`, `internal/server/server.go` (skill `add-mcp-tool`) |
 | Écriture dans un stockage | `internal/service/write.go`, `internal/cloud/write.go` (interface `writer`), `internal/workspace/files.go` |
 | Opération par lot | `internal/service/jobs.go` : `normalize`, `permits`, `examine` ; `results.go` pour les vues ; `schemaVersion` de `internal/jobs` |
+| Versions précédentes | `internal/service/versions.go`, `internal/console/history.go`, `internal/cloud/versions.go`, `internal/gitrepo/history.go` |
 | Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
 | Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
 | Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
@@ -160,4 +169,4 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 `internal/server` porte l'essentiel : `setup` crée un espace complet et un serveur HTTP, `connect` un vrai client MCP, `call`
 exécute un outil et vérifie la taille de la réponse. `bothProviders` rejoue un test sur Google et OneDrive simulés,
 `everyStorage` rejoue les écritures sur chaque stockage, `openConsole` pilote la console. `explorer_test.go` couvre les fichiers et les
-sous-dépôts, avec un vrai serveur HTTPS local. `control`, `index` et `jobs` n'ont pas de tests propres : ils sont couverts par là.
+sous-dépôts, avec un vrai serveur HTTPS local, `versions_test.go` les versions précédentes. `control`, `index` et `jobs` n'ont pas de tests propres : ils sont couverts par là.

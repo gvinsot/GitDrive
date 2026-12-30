@@ -50,6 +50,7 @@
 <div class="actions">
 {{$pdf := eq .Media.Kind "pdf"}}{{if or .Preview.Pretty $pdf}}<div class="tabs"><a href="{{.Here}}"{{if not .Source}} aria-current="true"{{end}}>{{if $pdf}}Document{{else}}Mis en forme{{end}}</a><a href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}view=source"{{if .Source}} aria-current="true"{{end}}>{{if $pdf}}Texte{{else}}Source{{end}}</a></div>{{end}}
 {{with .Original}}<a class="button quiet" href="{{.}}" target="_blank" rel="noopener noreferrer">{{icon "external"}}Ouvrir l'original</a>{{end}}
+{{with .History}}<a class="button quiet" href="{{.}}">{{icon "history"}}Historique</a>{{end}}
 {{with .Download}}<a class="button quiet icon-only" href="{{.}}" download aria-label="Télécharger" title="Télécharger">{{icon "download"}}</a>{{end}}
 {{with .Delete}}{{template "delete" .}}{{end}}
 {{if .CanEdit}}<a class="button" href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}edit=1">{{icon "edit"}}Modifier</a>{{end}}
@@ -58,6 +59,33 @@
 <small>{{size .Size}} · modifié le {{day .Modified}}</small></div>
 {{template "preview" .}}
 {{end}}{{template "bottom" .}}{{end}}
+
+{{define "history"}}{{template "top" .}}{{with .Data}}
+<div class="toolbar">{{template "crumbs" .Crumbs}}
+<div class="actions">
+{{with .Download}}<a class="button quiet icon-only" href="{{.}}" download aria-label="Télécharger cette version" title="Télécharger cette version">{{icon "download"}}</a>{{end}}
+<a class="button quiet" href="{{.Here}}">{{icon "close"}}Fermer l'historique</a>
+</div></div>
+<div class="history">
+<nav aria-label="Versions"><h2 class="group">{{.Count}}</h2>
+{{with .Newer}}<p><a href="{{.}}">Versions plus récentes</a></p>{{end}}
+<ol>{{range .Versions}}<li><a href="{{.URL}}"{{if .Selected}} aria-current="true"{{end}}><strong>{{date .Modified}}</strong>{{if .Current}} <span class="chip mode-excerpts">Actuelle</span>{{end}}
+{{with .Message}}<span>{{.}}</span>{{end}}<small>{{with .Author}}{{.}} · {{end}}{{size .Size}}</small></a></li>{{end}}</ol>
+{{with .Older}}<p><a href="{{.}}">Versions plus anciennes</a></p>{{end}}
+{{if .Limited}}<p class="hint">Historique long : les versions les plus anciennes ne sont pas affichées.</p>{{end}}</nav>
+<section aria-label="Version du {{date .Modified}}">
+<div class="tabs">{{range .Tabs}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</div>
+{{if .Changes}}{{template "changes" .Changes}}{{else}}{{template "preview" .}}{{end}}
+</section></div>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "changes"}}<p class="hint">Du {{date .From}} au {{date .To}} · <span class="added">{{plural .Added "ligne ajoutée" "lignes ajoutées"}}</span>, <span class="removed">{{plural .Removed "ligne retirée" "lignes retirées"}}</span></p>
+{{with .Notice}}<p class="notice">{{.}}</p>{{end}}
+{{if .Hunks}}<div class="panel flush"><table class="diff"><thead class="unseen"><tr><th>Avant</th><th>Après</th><th>Texte</th></tr></thead>
+{{range .Hunks}}<tbody><tr class="hunk"><td colspan="3">{{if .NewLines}}Ligne {{.NewStart}}{{else}}Fin du texte{{end}}</td></tr>
+{{range .Lines}}<tr{{if eq .Op '+'}} class="added"{{else if eq .Op '-'}} class="removed"{{end}}><td>{{with .Old}}{{.}}{{end}}</td><td>{{with .New}}{{.}}{{end}}</td><td>{{if eq .Op '+'}}<ins>{{.Text}}</ins>{{else if eq .Op '-'}}<del>{{.Text}}</del>{{else}}{{.Text}}{{end}}{{if .Open}}<small>Sans retour à la ligne final</small>{{end}}</td></tr>
+{{end}}</tbody>{{end}}</table></div>
+{{else}}<p class="empty">Aucune différence entre ces deux versions.</p>{{end}}{{end}}
 
 {{define "delete"}}{{$id := print "pop-delete" .Key}}<button class="{{if .Key}}ghost{{else}}quiet{{end}} icon-only" popovertarget="{{$id}}" aria-label="Supprimer {{.Name}}" title="Supprimer">{{icon "trash"}}</button>
 <div popover id="{{$id}}" class="dialog"><h2>Supprimer {{.Name}} ?</h2><p>{{if .Folder}}Le dossier et tout son contenu {{if .Item}}partent dans la corbeille du drive{{else}}sont supprimés. Ils restent dans l'historique Git{{end}}.{{else if .Item}}Le fichier part dans la corbeille du drive.{{else}}Le fichier reste dans l'historique Git.{{end}}</p>

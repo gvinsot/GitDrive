@@ -101,7 +101,7 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 			f.log = append(f.log, id)
 			w.WriteHeader(204)
 		case r.Method == http.MethodPut && op == "content":
-			n.content, n.rev = string(body), n.rev+1
+			n.edit(string(body))
 			show(n)
 		default:
 			reply(405, nil)
@@ -141,7 +141,7 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 		n.parent = r.URL.Query().Get("addParents")
 		show(n)
 	case strings.HasPrefix(r.URL.Path, "/upload/"):
-		n.content, n.rev = string(body), n.rev+1
+		n.edit(string(body))
 		show(n)
 	default:
 		if string(body) != `{"trashed":true}` {

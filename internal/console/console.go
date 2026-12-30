@@ -163,6 +163,7 @@ func New(cfg Config) http.Handler {
 		"POST /spaces/{ws}/save":             c.saveFile,
 		"POST /spaces/{ws}/delete":           c.deleteItem,
 		"POST /spaces/{ws}/refresh":          c.refreshMount,
+		"GET /spaces/{ws}/history/{path...}": c.versions,
 		"GET /spaces/{ws}/search":            c.search,
 		"GET /spaces/{ws}/share":             c.share,
 		"GET /spaces/{ws}/sharing":           c.sharing,

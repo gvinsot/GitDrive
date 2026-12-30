@@ -89,6 +89,8 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `list_files` | `catalog.read` | Contenu d'un dossier |
 | `search` | `catalog.read` (noms), `content.read` (texte) | Recherche classée avec extraits |
 | `fetch` | `content.read` | Lecture bornée avec version et repère |
+| `list_versions` | `content.read` | Versions actuelle et précédentes d'un fichier |
+| `read_version` | `content.read` | Texte d'une version précédente, ou différences entre deux versions d'un fichier texte |
 | `start_job` | `jobs.run`, plus `catalog.read` (`inventory`) ou `content.read` (`find_terms`) | Compter des fichiers, ou chercher des expressions dans chaque texte d'une sélection |
 | `get_job`, `read_result`, `cancel_job` | `jobs.run` | Suivre, lire et arrêter un lot |
 | `create_file`, `create_folder` | `content.write` | Créer un fichier texte ou un dossier |
@@ -98,6 +100,20 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `delete_folder` | `content.write` | Supprimer un dossier vide ou, avec `recursive`, tout son contenu, récupérable de la même façon |
 
 Les outils sont les mêmes pour Git, Google Drive et OneDrive.
+
+### Consulter les versions précédentes
+
+Une connexion qui peut lire un fichier (`mcp: excerpts` et portée `content.read`) peut aussi lire ses versions précédentes. **Un texte retiré
+d'un fichier reste donc lisible dans son historique.** `list_versions` donne les versions, puis `read_version` en lit une ou, avec
+`view: "diff"`, montre ce qu'elle a changé :
+
+```json
+{"id": "doc_contrat", "version": "version_choisie", "view": "diff", "compare_to": "version_de_départ"}
+```
+
+Sans `compare_to`, la comparaison se fait avec la version d'avant. Les différences ne concernent que les fichiers texte, jusqu'à 2 Mio. Les versions
+de Google Drive et OneDrive sont celles que le fournisseur conserve, voir [CONNECTEURS.md](docs/CONNECTEURS.md#versions-précédentes).
+Dans la console, le bouton « Historique » d'un fichier montre la même chose.
 
 ### Laisser un assistant écrire
 

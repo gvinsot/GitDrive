@@ -155,6 +155,7 @@ type fileData struct {
 	Media             media
 	Raw               string // Address of the content, for the browser to show it.
 	Download          string
+	History           string // Address of the versions.
 	Original          string
 	Text, Blob        string
 	Problem           string
@@ -322,7 +323,7 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 	ctx, ws, format := r.Context(), sp.Name, extract.Ext(e.Name)
 	here := filesLink(ws, e.Path)
 	data := &fileData{Space: ws, Path: e.Path, Name: e.Name, Crumbs: crumbs(ws, e.Path), Sharing: s, Size: e.Size, Modified: e.Modified,
-		Source: r.FormValue("view") == "source", Here: here, Download: spaceLink(ws, "raw", e.Path), Blob: e.Blob}
+		Source: r.FormValue("view") == "source", Here: here, Download: spaceLink(ws, "raw", e.Path), History: spaceLink(ws, "history", e.Path), Blob: e.Blob}
 	data.Delete = deletable(sp, e.Path, false, "")
 	data.Media, data.Raw = browserFormats[format], data.Download
 	res := &result{page: "file", title: e.Name, space: ws, section: "files", path: e.Path, data: data}
@@ -397,7 +398,8 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	res.title = path.Base(p)
 	if !it.Folder {
 		data := &fileData{Space: ws, Path: root.Path, Name: it.Name, Crumbs: trailCrumbs, Sharing: s, Size: it.Size, Modified: it.Modified,
-			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), Delete: trashable(it, "")}
+			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), Delete: trashable(it, ""),
+			History: spaceLink(ws, "history", root.Path, "item", it.ID)}
 		res.page, res.data = "file", data
 		data.Media, data.Raw = mediaOf(it), spaceLink(ws, "raw", root.Path, "item", it.ID)
 		native := data.Media.native(data.Source)

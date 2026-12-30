@@ -153,6 +153,9 @@ func (c *console) content(r *request) (*content, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), actionTime)
 	defer cancel()
 	ws, p := r.PathValue("ws"), "/"+r.PathValue("path")
+	if key := r.FormValue("version"); key != "" {
+		return c.formerContent(ctx, ws, p, r.FormValue("item"), key)
+	}
 	if _, err := c.Store.Policy(ctx, ws); err != nil {
 		return nil, err
 	}
@@ -172,6 +175,23 @@ func (c *console) content(r *request) (*content, error) {
 	}
 	return &content{name: e.Name, version: e.Blob, media: browserFormats[extract.Ext(e.Name)], size: e.Size, modified: e.Modified,
 		open: func(ctx context.Context, offset int64) (io.ReadCloser, error) { return sp.Stream(ctx, e, offset) }}, nil
+}
+
+// formerContent finds a version of a file, as history lists them.
+func (c *console) formerContent(ctx context.Context, ws, p, item, key string) (*content, error) {
+	h, err := c.history(ctx, ws, p, item)
+	if err != nil {
+		return nil, err
+	}
+	at, err := h.find(key)
+	if err != nil {
+		return nil, err
+	}
+	f := &h.versions[at].content
+	if h.item != "" && f.media.Kind == "" {
+		return nil, workspace.ErrNotFound
+	}
+	return f, nil
 }
 
 // driveContent finds a media in a mounted drive. Other files are downloaded

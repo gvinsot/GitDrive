@@ -26,6 +26,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Index incrémental du commit courant, fragments avec section et lignes
 - [x] `describe_workspace`, `list_files`, `search`, `fetch`, limites et erreurs métier
 - [x] Modes `off`, `metadata`, `aggregates`, `excerpts` et exclusions appliqués côté serveur
+- [x] `list_versions` et `read_version` : versions précédentes et différences, communs à tous les stockages
 - [x] Connexions révocables par jeton, liées à un espace et à des portées
 - [x] Validation de l'origine, sondes, journal d'appels sans contenu
 - [x] Dockerfile et Compose écrits
@@ -70,6 +71,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Page des comptes à côté de l'arborescence, qui reste ouverte sur le dossier consulté
 - [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX
 - [x] Aperçu des formats que le navigateur affiche (images, son, vidéo, PDF, pages web), dans Git et dans les drives
+- [x] Historique d'un fichier : versions précédentes et différences entre textes, dans Git et dans les drives
 - [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
 - [x] Connexion d'un compte et ajout d'un dossier de drive dans une seule fenêtre, sans quitter le dossier ouvert
 - [x] Drive monté en entier, ou en entier sauf des dossiers choisis (`exclude_folders`), et retrait d'un drive, même inaccessible
@@ -167,7 +169,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Sous-dépôt copié : dépôts publics seulement, branche par défaut, première copie en 45 secondes au plus. Si le dépôt distant
   disparaît, la dernière copie reste servie jusqu'à son retrait.
 - Un sous-dépôt retiré reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
-- L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique. Un drive monté y est lu en direct : sa
+- L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni rétablir une ancienne version. Un drive monté y est lu en direct : sa
   navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
 - L'aperçu d'un son, d'une vidéo ou d'une image dépend du navigateur : rien n'est converti. Chaque passage demandé par un lecteur dans un
   drive revérifie la place du fichier chez le fournisseur, donc avancer dans une vidéo y est plus lent.
@@ -201,7 +203,12 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 
 - La recherche exige tous les termes dans un même passage d'environ 1 500 caractères, sans racinisation.
 - L'identité d'un document Git est son chemin : un renommage crée un nouvel identifiant.
-- Seule la version courante est lisible. Une version citée devenue ancienne renvoie `VERSION_UNAVAILABLE`.
+- Seule la version courante est indexée : `search`, les lots et `fetch` ignorent les autres. Une version citée devenue ancienne renvoie
+  `VERSION_UNAVAILABLE` dans `fetch`, et se lit avec `read_version`. Exception : OneDrive ne donne pas à une ancienne version l'identifiant qu'elle
+  avait quand elle était courante, il faut la retrouver par sa date dans `list_versions`.
+- Historique limité aux 1 000 versions les plus récentes d'un fichier, ce qui est signalé. Comparaison ligne par ligne, 2 Mio par version.
+- Lire les anciennes versions d'un fichier ordinaire de Google Drive dépend de Google, voir
+  [CONNECTEURS.md](CONNECTEURS.md#versions-précédentes). Les API de versions n'ont été essayées que contre des serveurs simulés.
 - `describe_workspace` ne renvoie ni profils ni quotas. Les filtres portent sur l'extension et la date, pas encore sur le type.
 - Le journal d'appels sort sur la sortie standard. Sa conservation dépend de l'hôte.
 - Aucune mesure de performance n'a été réalisée.

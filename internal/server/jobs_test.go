@@ -220,7 +220,7 @@ func TestJobRights(t *testing.T) {
 		}
 	}
 	reader, _ := e.connect(control.ScopeCatalog, control.ScopeContent)
-	if tools, err := reader.ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 4 {
+	if tools, err := reader.ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 6 {
 		t.Errorf("job tools offered without jobs.run: %v", err)
 	}
 }

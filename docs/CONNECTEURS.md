@@ -83,6 +83,18 @@ montage, avec une connexion qui a la portée `content.write`.
   fichiers ordinaires, vérifie les sources et met les originaux du drive à la corbeille. Les documents Google natifs
   restent dans leur montage. Voir les [limites et les résultats possibles](SPECIFICATIONS.md#déplacements-par-lot).
 
+### Versions précédentes
+
+GitDrive ne copie pas les versions : il lit celles que le fournisseur conserve, sans rien changer à leurs réglages.
+
+| Fichier | Ce qui est disponible |
+|---|---|
+| Google, fichier ordinaire (texte, PDF, Word, image…) | Les versions sont listées pendant 30 jours environ. Google n'annonce comme **téléchargeables que celles marquées à conserver** (« Keep forever »), dans « Gérer les versions » de Google Drive. Pour les autres, GitDrive essaie, puis indique le refus |
+| Google Docs, Sheets, Slides | Versions exportées, 10 Mio au plus. Google peut omettre d'anciennes versions d'un document très modifié |
+| OneDrive | Selon les réglages du compte ou de l'organisation |
+
+Chez Google, l'historique exige que le compte connecté puisse modifier le fichier.
+
 ## 3. Choisir un dossier
 
 ```sh

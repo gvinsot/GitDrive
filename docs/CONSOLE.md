@@ -51,6 +51,7 @@ ou le retrait d'un compte. Cliquer sur un dossier ramène aux fichiers.
 - **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des DOCX et XLSX.
   L'onglet « Source » montre le texte brut.
 - **Aperçu par le navigateur** : images, son, vidéo, PDF et pages web, voir [Formats affichés](#formats-affichés).
+- **Historique** : les versions précédentes d'un fichier, voir [Versions précédentes](#versions-précédentes).
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
 - **Supprimer** : l'icône de corbeille supprime, après confirmation, un fichier depuis la liste ou sa page. Pour un dossier et tout
   son contenu, l'ouvrir d'abord : la corbeille est en haut à droite. L'élément reste dans l'historique Git ou la corbeille du drive.
@@ -92,6 +93,23 @@ pour un SVG ou une page web (10 Mio au plus) :
 
 GitDrive ne convertit rien : si le navigateur ne connaît pas l'encodage d'un son ou d'une vidéo, le lecteur reste inerte. Les autres
 fichiers se téléchargent depuis un dépôt, ou s'ouvrent dans leur drive.
+
+### Versions précédentes
+
+Ouvrir un fichier, puis **Historique**. La liste donne la date, l'auteur et la taille de chaque version, avec la description du commit dans un
+dépôt Git. Choisir une version pour voir :
+
+| Onglet | Contenu |
+|---|---|
+| Changements | Lignes ajoutées et retirées par cette version. Fichiers texte de 2 Mio au plus |
+| Écart avec l'actuelle | Tout ce qui a changé depuis cette version. Mêmes fichiers |
+| Contenu, Source ou Texte | La version elle-même, affichée comme le fichier actuel |
+
+Une image, un PDF, un document Word ou un tableur n'a que son contenu, sans comparaison. Dans un dépôt Git, la version choisie se télécharge.
+
+L'historique suit le chemin du fichier : dans Git, il recommence après un déplacement ou un changement de nom. Dans un drive, il se limite à ce que
+le fournisseur conserve, voir [CONNECTEURS.md](CONNECTEURS.md#versions-précédentes). Les images d'une ancienne page Markdown ne sont pas affichées,
+car ce seraient celles d'aujourd'hui.
 
 ## Tout l'espace, de façon uniforme
 

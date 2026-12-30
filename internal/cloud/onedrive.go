@@ -131,12 +131,20 @@ func (o *onedrive) Changes(ctx context.Context, cursor string) ([]Item, string, 
 	}
 }
 
+// content is the address of the content of a file, or of one of its versions.
+func (o *onedrive) content(it Item) string {
+	if it.past != "" {
+		return o.path(it.ID) + "/versions/" + url.PathEscape(it.past) + "/content"
+	}
+	return o.path(it.ID) + "/content"
+}
+
 func (o *onedrive) Read(ctx context.Context, it Item, limit int64) ([]byte, error) {
-	return o.bytes(ctx, o.path(it.ID)+"/content", limit)
+	return o.bytes(ctx, o.content(it), limit)
 }
 
 func (o *onedrive) Stream(ctx context.Context, it Item, offset int64) (io.ReadCloser, error) {
-	return o.stream(ctx, o.path(it.ID)+"/content", offset)
+	return o.stream(ctx, o.content(it), offset)
 }
 
 func (o *onedrive) Identity(ctx context.Context) (string, string, error) {

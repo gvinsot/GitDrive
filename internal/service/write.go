@@ -28,13 +28,15 @@ const (
 	recordTime = 10 * time.Second
 )
 
-// Storage changes the files. The tools are the same for all providers: only
-// this file knows where a folder is stored.
+// Storage changes the files, and reads their history. The tools are the same for
+// all providers: only this file and versions.go know where a folder is stored.
 type Storage struct {
 	// Spaces commits the changes of repositories.
 	Spaces *workspace.Manager
 	// Volume opens the mounted folder of a drive.
 	Volume func(ctx context.Context, m *manifest.Mount) (*cloud.Volume, error)
+	// Drive reads the drive of a mounted folder.
+	Drive func(ctx context.Context, m *manifest.Mount) (cloud.Connector, error)
 	// Sync indexes the current commits of a workspace.
 	Sync func(ctx context.Context, workspace string) error
 }
@@ -431,8 +433,6 @@ func refusal(err error) error {
 		}
 	}
 	var limited *cloud.RateLimitError
-	var file *fs.PathError
-	var process *exec.ExitError
 	switch {
 	case errors.Is(err, cloud.ErrNotFound), errors.Is(err, workspace.ErrNotFound):
 		return errNotFound
@@ -447,10 +447,19 @@ func refusal(err error) error {
 			RetryAfter: max(1, int(limited.After/time.Second))}
 	case errors.Is(err, cloud.ErrToken), errors.Is(err, context.DeadlineExceeded):
 		return &Error{Code: CodeSourceUnavailable, Message: "la source ne répond pas, rien n’a été modifié", Retryable: true, RetryAfter: 60}
-	case errors.As(err, &file):
-		return fmt.Errorf("write: %w", file.Err)
-	case errors.As(err, &process):
-		return fmt.Errorf("write: git exit status %d", process.ExitCode())
 	}
-	return fmt.Errorf("write: unexpected %T", err)
+	return discreet("write", err)
+}
+
+// discreet keeps the nature of an unexpected error, not its detail.
+func discreet(action string, err error) error {
+	var file *fs.PathError
+	var process *exec.ExitError
+	switch {
+	case errors.As(err, &file):
+		return fmt.Errorf("%s: %w", action, file.Err)
+	case errors.As(err, &process):
+		return fmt.Errorf("%s: git exit status %d", action, process.ExitCode())
+	}
+	return fmt.Errorf("%s: unexpected %T", action, err)
 }

@@ -252,8 +252,10 @@ func TestScopes(t *testing.T) {
 	if res, _ := call[service.SearchResult](t, cs, "search", args{"query": "tacite"}); len(res.Results) != 0 {
 		t.Error("text searched without content.read")
 	}
-	if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "fetch", Arguments: args{"id": "x"}}); err == nil {
-		t.Error("fetch callable without content.read")
+	for _, tool := range []string{"fetch", "list_versions", "read_version"} {
+		if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args{"id": "x", "version": "y"}}); err == nil {
+			t.Errorf("%s callable without content.read", tool)
+		}
 	}
 }
 

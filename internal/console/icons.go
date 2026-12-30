@@ -32,6 +32,7 @@ var icons = map[string]string{
 	"menu":     `<path d="M4 7h16M4 12h16M4 17h16"/>`,
 	"out":      `<path d="M14 4H5v16h9M10 12h11M17.5 8.5 21 12l-3.5 3.5"/>`,
 	"new-file": `<path d="M13.5 3H6v18h12V7.5zM13.5 3v4.5H18M12 11v6M9 14h6"/>`,
+	"history":  `<path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.3l3 1.8"/>`,
 	"warning":  `<path d="M12 4 2.5 20h19zM12 10v4.5M12 17v.5"/>`,
 	"lock":     `<path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>`,
 

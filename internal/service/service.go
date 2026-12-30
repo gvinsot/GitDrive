@@ -811,18 +811,11 @@ FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	r, ok := ss.roots[root]
-	if err != nil || !ok || !r.NamesVisible() {
-		return nil, errNotFound
-	}
-	if !ss.textAllowed(r) {
-		return nil, fail(CodePolicyDenied, "lecture interdite sur ce dossier ; list_files et search sur les noms restent permis")
-	}
-	if err := ss.available(r); err != nil {
+	if _, err := ss.readable(root); err != nil { // No root has an empty path.
 		return nil, err
 	}
 	if req.Version != "" && req.Version != out.Version {
-		return nil, fail(CodeVersionUnavailable, "la version demandée n’est plus indexée")
+		return nil, fail(CodeVersionUnavailable, "la version demandée n’est pas la version indexée ; list_versions et read_version donnent accès aux versions précédentes")
 	}
 	if status == index.StatusPending {
 		return nil, &Error{Code: CodeIndexIncomplete, Message: "texte pas encore lu, réessayer", Retryable: true, RetryAfter: 60}
