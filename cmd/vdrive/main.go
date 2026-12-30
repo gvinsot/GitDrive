@@ -76,6 +76,9 @@ func env(key, def string) string {
 	return def
 }
 
+// extractCommand reads one document for the server, which starts it itself.
+const extractCommand = "extract"
+
 type app struct {
 	store           *control.Store
 	spaces          *workspace.Manager
@@ -95,6 +98,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	case args[0] == "healthcheck":
 		return healthcheck(ctx)
+	case args[0] == extractCommand && len(args) == 2:
+		return extract.Serve(ctx, args[1], os.Stdin, out)
 	}
 	a := &app{dbDir: env("GITDRIVE_DB_DIR", "data/db"), reposDir: env("GITDRIVE_REPOS_DIR", "data/repos"),
 		keyFile: env("GITDRIVE_KEY_FILE", "secrets/gitdrive.key"), out: out}
@@ -165,6 +170,11 @@ func (a *app) serve(ctx context.Context) error {
 	if !extract.HasPDF() {
 		log.Warn("pdftotext is not installed: PDF files will have no text")
 	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	extract.Isolate(self, extractCommand)
 	srv := server.New(server.Config{DBDir: a.dbDir, ReposDir: a.reposDir, Spaces: a.spaces, AllowedOrigins: list("GITDRIVE_ALLOWED_ORIGINS"),
 		SyncInterval: interval, CloudInterval: poll, AccessTTL: ttl, KeyFile: a.keyFile, Logger: log}, a.store)
 	defer srv.Close()

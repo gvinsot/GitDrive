@@ -1,8 +1,12 @@
 package gitrepo
 
 import (
+	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +66,45 @@ func TestRepository(t *testing.T) {
 	}
 	if _, err := Init(ctx, r.Dir, nil); err == nil {
 		t.Error("existing repository overwritten")
+	}
+}
+
+// A copied repository may hold paths that Git refuses to create.
+func TestFilesOutsideTheRepository(t *testing.T) {
+	ctx := t.Context()
+	r, err := Init(ctx, filepath.Join(t.TempDir(), "ws"), map[string]string{"a.md": "un"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	object := func(kind, content string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "git", "-C", r.Dir, "hash-object", "-w", "--literally", "-t", kind, "--stdin")
+		cmd.Stdin = strings.NewReader(content)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	entry := func(mode, name, id string) string {
+		raw, err := hex.DecodeString(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mode + " " + name + "\x00" + string(raw)
+	}
+	file := object("blob", "piège")
+	folder := object("tree", entry("100644", "contrat.md", file))
+	tree := object("tree", entry("40000", ".", folder)+entry("40000", "..", folder)+entry("40000", "Notes", folder)+entry("100644", "b.md", file))
+	files, err := r.Files(ctx, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	if !slices.Equal(paths, []string{"Notes/contrat.md", "b.md"}) {
+		t.Errorf("%q", paths)
 	}
 }

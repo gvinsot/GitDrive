@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 func show(t *testing.T, format, content string) (preview, string) {
@@ -31,6 +32,32 @@ func TestMarkdownIsSafe(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("%q not in %s", want, page)
 		}
+	}
+}
+
+// goldmark takes minutes to read some texts of a mebibyte.
+func TestMarkdownIsBounded(t *testing.T) {
+	block := func(mark string) string { return strings.Repeat(mark, (maxBlock-8)/len(mark)) + "\n\n" }
+	for name, content := range map[string]string{
+		"links":    strings.Repeat(block("[a]("), 15),
+		"emphasis": strings.Repeat("*a_ ", maxShown/4),
+		"labels":   strings.Repeat("[a]: b\n", maxShown/7),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			v, page := show(t, "md", content)
+			if v.Kind != "text" || !strings.Contains(page, tooComplex) {
+				t.Errorf("%s: shown as %s", name, v.Kind)
+			}
+			if d := time.Since(start); d > 10*maxFormatting {
+				t.Errorf("%s: %s", name, d)
+			}
+		})
+	}
+	long := strings.Repeat(block("mot *gras* [lien](a.md) "), 15)
+	if v, _ := show(t, "md", long); v.Kind != "markdown" {
+		t.Errorf("a long document is shown as %s", v.Kind)
 	}
 }
 

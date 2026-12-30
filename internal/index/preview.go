@@ -3,6 +3,8 @@ package index
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/manifest"
@@ -21,9 +23,12 @@ var errPreviewFull = errors.New("preview limit reached")
 // same exclusions as the index. Nothing is stored. Excluded folders are listed
 // but not read. complete is false if the limit was reached.
 func Preview(ctx context.Context, c cloud.Connector, root manifest.Root, limit int) (out []PreviewItem, complete bool, err error) {
-	type dir struct{ id, path string }
+	type dir struct {
+		id    string
+		names []string
+	}
 	first := root.Mount().FolderID
-	queue, seen := []dir{{first, root.Path}}, map[string]bool{first: true}
+	queue, seen := []dir{{first, nil}}, map[string]bool{first: true}
 	for len(queue) > 0 {
 		d := queue[0]
 		queue = queue[1:]
@@ -36,11 +41,12 @@ func Preview(ctx context.Context, c cloud.Connector, root manifest.Root, limit i
 					return errPreviewFull
 				}
 				seen[it.ID] = true
-				raw := d.path + "/" + it.Name
-				p := PreviewItem{Path: raw, Folder: it.Folder, Excluded: root.Mount().Skips(it.ID) || Hidden(root, raw, it.Folder)}
+				names := append(slices.Clip(d.names), it.Name)
+				p := PreviewItem{Path: manifest.Join(root.Path, strings.Join(names, "/")), Folder: it.Folder,
+					Excluded: root.Mount().Skips(it.ID) || HiddenItem(root, names, it.Folder)}
 				out = append(out, p)
 				if it.Folder && !p.Excluded {
-					queue = append(queue, dir{it.ID, raw})
+					queue = append(queue, dir{it.ID, names})
 				}
 			}
 			return nil

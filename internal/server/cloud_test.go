@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -709,6 +710,54 @@ func TestCloudPolicyChange(t *testing.T) {
 		cs, _ := e.connect(control.Scopes...)
 		if r := roots(t, cs)["/Cloud"]; r.Reason != index.SourceGone {
 			t.Errorf("%+v", r)
+		}
+	})
+}
+
+// Exclusions hold whatever the name of a file, and for what was indexed before
+// they were completed.
+func TestCloudExclusions(t *testing.T) {
+	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, search func(string) []string) {
+		// One pattern for the mounted folder only, another written on another system.
+		e.approve(cloudManifest(provider, "'/*.md', '/Salari\u00e9s/**'"))
+		add := func(id, parent, name string) {
+			f.set(id, func(n *node) {
+				n.parent, n.name, n.folder, n.content = parent, name, name == "Salarie\u0301s", "ornithorynque"
+			})
+		}
+		add("staff", "f", "Salarie\u0301s")
+		add("staff1", "staff", "a.txt")
+		add("kept", "f", "visible.txt")
+		if provider == manifest.ProviderGoogleDrive { // OneDrive refuses such names.
+			add("slash", "f", "Paie 01/2026.md")
+		}
+		e.steps()
+		expect(t, search("ornithorynque"), "/Cloud/visible.txt")
+		cs, _ := e.connect(control.Scopes...)
+		res, code := call[service.ListResult](t, cs, "list_files", args{"folder_id": roots(t, cs)["/Cloud"].ID})
+		if raw, _ := json.Marshal(res); code != "" || strings.Contains(string(raw), "Paie") || strings.Contains(string(raw), "Salari") {
+			t.Errorf("%s %s", code, raw)
+		}
+
+		// An index made by the former rules may hold what is now excluded.
+		db, err := control.OpenSQLite(filepath.Join(e.srv.cfg.DBDir, "index-atlas.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, q := range []string{`UPDATE remote_items SET data = replace(data, 'visible.txt', 'visible.md')`, `DELETE FROM meta WHERE key = 'rules'`} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.sync()
+		expect(t, search("ornithorynque"))
+		f.takeReads()
+		e.steps()
+		expect(t, search("ornithorynque"))
+		expect(t, search("tacite"), "/Cloud/2025/bail.md")
+		if reads := f.takeReads(); slices.Contains(reads, "bail") {
+			t.Errorf("read again: %v", reads)
 		}
 	})
 }

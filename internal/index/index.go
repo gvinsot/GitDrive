@@ -33,6 +33,11 @@ const (
 
 const schemaVersion = "2"
 
+// rulesVersion must change with what is left out of the index: Hidden, or the
+// paths of gitrepo.Files. What earlier rules let in is not served any more. The
+// texts already read are kept.
+const rulesVersion = "2"
+
 // Fragment 0 of each document carries only its title, the others only text.
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -168,6 +173,9 @@ func ReadState(ctx context.Context, tx *sql.Tx) (State, error) {
 		// Produced by another parser or schema: force a new synchronization.
 		st.ManifestHash = ""
 	}
+	if kv["rules"] != rulesVersion {
+		st.ManifestHash = ""
+	}
 	st.Generation, _ = strconv.ParseInt(kv["generation"], 10, 64)
 	st.SyncedAt, _ = time.Parse(time.RFC3339, kv["synced_at"])
 	if v := kv["repositories"]; v != "" {
@@ -257,6 +265,17 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 			}
 		}
 	}
+	var rules string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'rules'`).Scan(&rules)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if rules != rulesVersion {
+		// The next poll applies the rules, and serves the cloud roots again.
+		if _, err := tx.ExecContext(ctx, `UPDATE sources SET verified = 0`); err != nil {
+			return false, err
+		}
+	}
 	// A cloud root whose definition changed is read again from scratch: a new
 	// exclusion must hide what was indexed before it.
 	if err := x.pruneSources(ctx, tx, policy); err != nil {
@@ -307,7 +326,7 @@ func (x *Index) Sync(ctx context.Context, repo gitrepo.Repo, policy *manifest.Ma
 		return false, err
 	}
 	for k, v := range map[string]string{
-		"commit": commit, "repositories": string(encoded), "manifest": policy.Hash(), "engine": engine(), "synced_at": now,
+		"commit": commit, "repositories": string(encoded), "manifest": policy.Hash(), "engine": engine(), "rules": rulesVersion, "synced_at": now,
 	} {
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, k, v); err != nil {
 			return false, err

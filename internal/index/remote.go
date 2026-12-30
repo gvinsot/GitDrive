@@ -653,9 +653,10 @@ WHERE d.root = ? AND d.status = ? ORDER BY d.attempts, d.id LIMIT 5000`, r.Root.
 }
 
 func (r *Remote) read(ctx context.Context, c cloud.Connector, it cloud.Item) (res extracted, size int, err error) {
-	ctx, cancel := context.WithTimeout(ctx, documentTime)
+	// The extraction has its own limit, and may have to wait for others.
+	download, cancel := context.WithTimeout(ctx, documentTime)
 	defer cancel()
-	data, err := c.Read(ctx, it, extract.MaxSize(it.Format))
+	data, err := c.Read(download, it, extract.MaxSize(it.Format))
 	switch {
 	case errors.Is(err, cloud.ErrTooLarge):
 		return extracted{reason: extract.ReasonTooLarge}, 0, nil
@@ -665,7 +666,7 @@ func (r *Remote) read(ctx context.Context, c cloud.Connector, it cloud.Item) (re
 		return res, 0, err
 	}
 	// The content must be that of the listed version, not of a newer one.
-	now, err := c.Get(ctx, it.ID)
+	now, err := c.Get(download, it.ID)
 	if err != nil {
 		return res, 0, err
 	}

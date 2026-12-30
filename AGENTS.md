@@ -64,7 +64,7 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
 - `data/` et `secrets/` contiennent les vraies données du propriétaire : ne jamais les lire, modifier ou commiter.
   Travailler dans `.dev/` avec `scripts/dev.sh`.
 - Changer le schéma d'index impose d'incrémenter `schemaVersion` (`internal/index`) ; changer le découpage des textes,
-  `ParserVersion` (`internal/extract`). Sinon les index existants restent périmés.
+  `ParserVersion` (`internal/extract`) ; changer ce qui est exclu, `rulesVersion` (`internal/index`). Sinon les index existants restent périmés.
 - `control.db` n'est pas reconstructible, contrairement aux index, et n'a pas de mécanisme de migration :
   un changement de schéma doit préserver les bases existantes.
 - `mcp: "off"` se met entre guillemets dans le manifeste.

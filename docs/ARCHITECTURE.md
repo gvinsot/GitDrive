@@ -11,7 +11,7 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 |---|---|---|
 | `internal/manifest` | Analyse stricte de `.gitdrive.yaml`, modes, exclusions | `Parse`, `Root`, `Mount.Excluded` (par nom), `Mount.Skips` (dossier d'un drive, par identifiant) |
 | `internal/secret` | Chiffrement avec une clé hors du volume de données | `Load`, `Box.Seal` |
-| `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `ParserVersion` |
+| `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `Isolate`, `ParserVersion` |
 | `internal/diff` | Différences entre deux textes, ligne par ligne, en temps et mémoire bornés | `Compare`, `Diff.String` |
 | `internal/gitrepo` | Dépôts des espaces et sous-dépôts, par l'exécutable `git` | `Repo.Files`, `Repo.History`, `Repo.Apply`, `Repo.Mirror` |
 | `internal/control` | Base privée : politiques, connexions, comptes, clé de console, historique | `Store`, `Store.Record`, `Store.Events` |
@@ -42,6 +42,15 @@ des dossiers de `/`, et une recherche ou un lot sur `/` les couvre (`session.cov
 Pour les drives, des tâches de fond exécutent `cloudStep` : `Remote.Poll` suit les changements et vérifie
 l'accès, `Remote.Extract` télécharge et découpe les textes en attente. Le premier parcours (`tree.crawl`) lit les dossiers niveau par
 niveau, avec `crawlers` requêtes simultanées.
+
+**Documents piégés.** Quelques kilo-octets de PDF, DOCX ou XLSX peuvent demander des gigaoctets ou des heures. `extract.Document` les confie donc
+à un processus sans secret, limité en mémoire et en temps (`bounded`) : `pdftotext`, ou VDrive lui-même par la commande interne
+`vdrive extract FORMAT`, que `serve` déclare avec `extract.Isolate`. Sans cet appel, comme dans les tests, DOCX et XLSX sont lus sur place.
+Le Markdown de la console a ses propres limites (`maxFormatting`, `maxBlock`).
+
+**Motifs exclus.** `index.Hidden` décide pour un chemin Git, `index.HiddenItem` pour un élément de drive, dont le nom peut contenir `/`.
+Changer ces règles, ou les chemins admis par `Repo.Files`, impose d'incrémenter `rulesVersion` (`internal/index`) : sinon les index existants
+gardent ce qui devrait être caché. Les textes ne sont pas relus.
 
 **Dossiers exclus d'un drive.** `Mount.Skips` s'applique partout où un élément est atteint : `tree.hidden` (index), `cloud.Trail` (chemin
 d'un élément jusqu'au dossier monté, donc explorateur et `cloud.Volume`), listes de la console et aperçu. Tout nouvel accès à un drive

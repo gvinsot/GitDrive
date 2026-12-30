@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"go.yaml.in/yaml/v4"
+	"golang.org/x/text/unicode/norm"
 )
 
 // FileName is the manifest location, relative to the workspace repository root.
@@ -400,9 +401,10 @@ func Below(folder string) (from, to string) {
 }
 
 // Excluded reports whether the virtual path p, located inside the mount, is
-// hidden by one of its exclusion patterns.
+// hidden by one of its exclusion patterns. Accents are compared whatever their
+// encoding: names coming from a Mac look the same, but often have another one.
 func (mt *Mount) Excluded(p string) bool {
-	rel := strings.TrimPrefix(p, mt.Path)
+	rel := norm.NFC.String(strings.TrimPrefix(p, mt.Path))
 	for _, re := range mt.excludeREs {
 		if re.MatchString(rel) {
 			return true
@@ -420,7 +422,7 @@ func compileGlob(g string) (*regexp.Regexp, error) {
 	if strings.ContainsAny(g, "?[]{}!") {
 		return nil, fmt.Errorf("exclusion %q: only * and ** are supported", g)
 	}
-	g = strings.TrimPrefix(g, "/")
+	g = norm.NFC.String(strings.TrimPrefix(g, "/"))
 	var b strings.Builder
 	b.WriteString("(?s)^/")
 	for i := 0; i < len(g); {

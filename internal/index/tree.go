@@ -22,35 +22,44 @@ type tree struct {
 
 const maxDepth = 200
 
-// rawPath returns the path of an item made of its original names, on which
-// exclusions apply, or false if the item is not below the mounted folder.
-func (t *tree) rawPath(it cloud.Item) (string, bool) {
+// names returns the original names that lead to an item, on which exclusions
+// apply, or false if the item is not below the mounted folder.
+func (t *tree) names(it cloud.Item) ([]string, bool) {
 	var names []string
 	for range maxDepth {
 		names = append(names, it.Name)
 		if it.ParentID == t.id {
 			slices.Reverse(names)
-			return t.root.Path + "/" + strings.Join(names, "/"), true
+			return names, true
 		}
 		parent, ok := t.items[it.ParentID]
 		if !ok || !parent.Folder {
-			return "", false
+			return nil, false
 		}
 		it = parent
 	}
-	return "", false
+	return nil, false
 }
 
 // hidden reports whether an item must stay unknown. A folder is hidden as soon
 // as all it may contain is excluded, as "/RH/**" does: its name would leak.
-func (t *tree) hidden(it cloud.Item, raw string) bool {
-	return t.root.Mount().Skips(it.ID) || Hidden(t.root, raw, it.Folder)
+func (t *tree) hidden(it cloud.Item, names []string) bool {
+	return t.root.Mount().Skips(it.ID) || HiddenItem(t.root, names, it.Folder)
 }
 
 // Hidden reports whether an item of a root is never indexed, because of its
 // exclusions or because it usually holds secrets.
 func Hidden(root manifest.Root, raw string, folder bool) bool {
 	return root.Excluded(raw) || sensitive(raw) || folder && root.Excluded(raw+"/\x00")
+}
+
+// HiddenItem is Hidden for an item of a drive, given the names that lead to it
+// from the mounted folder. A name may hold "/": exclusions apply to the path
+// that it makes, and to the one shown, where it remains a single segment. Else
+// "/*.xlsx" would let "Paie 01/2026.xlsx" through.
+func HiddenItem(root manifest.Root, names []string, folder bool) bool {
+	raw, shown := manifest.Join(root.Path, strings.Join(names, "/")), Path(root.Path, names...)
+	return Hidden(root, raw, folder) || shown != raw && Hidden(root, shown, folder)
 }
 
 // crawlers bounds the simultaneous requests of a crawl. A whole drive may hold
@@ -70,8 +79,8 @@ func (t *tree) crawl(ctx context.Context, c cloud.Connector, folder string) erro
 			if it.Removed || it.ID == t.id {
 				continue
 			}
-			raw, ok := t.rawPath(it)
-			if !ok || t.hidden(it, raw) {
+			names, ok := t.names(it)
+			if !ok || t.hidden(it, names) {
 				delete(t.items, it.ID)
 				continue
 			}
@@ -135,8 +144,8 @@ func (t *tree) apply(ctx context.Context, c cloud.Connector, changes []cloud.Ite
 			delete(t.items, it.ID)
 			continue
 		}
-		raw, ok := t.rawPath(it)
-		if !ok || t.hidden(it, raw) {
+		names, ok := t.names(it)
+		if !ok || t.hidden(it, names) {
 			// Outside the mount. If its parent is announced later in the
 			// same feed, reading that parent will bring it back.
 			delete(t.items, it.ID)
@@ -151,7 +160,7 @@ func (t *tree) apply(ctx context.Context, c cloud.Connector, changes []cloud.Ite
 			if err != nil {
 				return err
 			}
-			if raw, ok := t.rawPath(full); !ok || t.hidden(full, raw) {
+			if names, ok := t.names(full); !ok || t.hidden(full, names) {
 				delete(t.items, it.ID)
 				continue
 			}
@@ -167,7 +176,7 @@ func (t *tree) apply(ctx context.Context, c cloud.Connector, changes []cloud.Ite
 		if !ok {
 			continue
 		}
-		if raw, ok := t.rawPath(it); ok && !t.hidden(it, raw) {
+		if names, ok := t.names(it); ok && !t.hidden(it, names) {
 			if err := t.crawl(ctx, c, id); err != nil {
 				return err
 			}
@@ -189,10 +198,13 @@ func (t *tree) layout() []placed {
 	for _, it := range t.items {
 		children[it.ParentID] = append(children[it.ParentID], it)
 	}
-	type dir struct{ id, path, raw string }
+	type dir struct {
+		id, path string
+		names    []string
+	}
 	var out []placed
 	kept := map[string]cloud.Item{}
-	queue := []dir{{t.id, t.root.Path, t.root.Path}}
+	queue := []dir{{t.id, t.root.Path, nil}}
 	for len(queue) > 0 {
 		d := queue[0]
 		queue = queue[1:]
@@ -200,8 +212,8 @@ func (t *tree) layout() []placed {
 		slices.SortFunc(list, func(a, b cloud.Item) int { return strings.Compare(a.ID, b.ID) })
 		used := map[string]bool{}
 		for _, it := range list {
-			raw := d.raw + "/" + it.Name
-			if _, dup := kept[it.ID]; dup || t.hidden(it, raw) {
+			names := append(slices.Clip(d.names), it.Name)
+			if _, dup := kept[it.ID]; dup || t.hidden(it, names) {
 				continue
 			}
 			kept[it.ID] = it
@@ -214,7 +226,7 @@ func (t *tree) layout() []placed {
 			p := placed{Item: it, path: d.path + "/" + name, parent: d.path}
 			out = append(out, p)
 			if it.Folder {
-				queue = append(queue, dir{it.ID, p.path, raw})
+				queue = append(queue, dir{it.ID, p.path, names})
 			}
 		}
 	}

@@ -90,6 +90,25 @@ func TestExclusions(t *testing.T) {
 	}
 }
 
+// The same accents may be written as one character or as two.
+func TestExclusionsIgnoreTheFormOfAccents(t *testing.T) {
+	const composed, decomposed = "Salari\u00e9s", "Salarie\u0301s"
+	for _, pattern := range []string{composed, decomposed} {
+		m, err := parse(t, "mounts:\n  - {path: /\u00c9t\u00e9, provider: git, exclude: ['/"+pattern+"/**']}\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{composed, decomposed} {
+			if !m.Mounts[0].Excluded("/\u00c9t\u00e9/" + name + "/a.md") {
+				t.Errorf("%+q does not exclude %+q", pattern, name)
+			}
+		}
+		if m.Mounts[0].Excluded("/\u00c9t\u00e9/Salaries/a.md") {
+			t.Error("accents matter")
+		}
+	}
+}
+
 func TestExcludedFolders(t *testing.T) {
 	m, err := parse(t, "mounts:\n  - {path: /A, provider: onedrive, account: a, drive_id: d, folder_id: f, exclude_folders: [{id: D!1, path: '/2024 [x]'}, {id: y}]}\n")
 	if err != nil {

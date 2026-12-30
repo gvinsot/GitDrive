@@ -51,7 +51,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Secrets chiffrés avec une clé hors volume de données
 - [x] Google : OAuth, `changes.list`, exports bornés à 10 Mo
 - [x] Microsoft Graph : OAuth, `delta` sur la racine, arbre reconstruit par identifiants, `410 Gone`
-- [x] Extraction PDF (processus limité), DOCX, XLSX et formats Google
+- [x] Extraction PDF, DOCX, XLSX (processus limités) et formats Google
 - [x] Identifiant distant, version et curseur conservés, en vue de la V2
 - [x] Expiration de la vérification d'accès à 5 minutes, purge des dérivés
 - [x] Commandes `account add`, `list`, `folders`, `remove` et [procédure](CONNECTEURS.md)
@@ -194,8 +194,10 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Aucun appel aux vraies API n'a été fait. Les écarts entre elles et leur documentation restent à découvrir.
 - Un accès perdu sur un seul fichier partagé est détecté par le flux de changements ou, au plus tard, à la relecture complète, toutes les six heures. La vérification toutes les deux minutes porte sur le compte et sur le dossier monté.
 - La première lecture d'un dossier n'est visible qu'une fois tous ses sous-dossiers parcourus. Une interruption pendant ce parcours le recommence. La lecture des textes, elle, reprend où elle en était.
-- DOCX et XLSX sont lus dans le processus du serveur, avec une limite de décompression mais pas de mémoire séparée. En-têtes, notes et commentaires sont ignorés.
-- Les motifs `exclude` distinguent majuscules et minuscules, y compris sur OneDrive.
+- PDF, DOCX et XLSX sont lus chacun dans un processus séparé, limité à 1 Gio et une minute, deux à la fois. Un fichier normal qui dépasserait
+  ces limites reste sans texte (`UNREADABLE_FILE`). Au-delà de 50 000 passages, un document est refusé (`TOO_LARGE`).
+- En-têtes, notes et commentaires des DOCX et XLSX sont ignorés.
+- Les motifs `exclude` distinguent majuscules et minuscules, y compris sur OneDrive. Les accents sont reconnus quel que soit leur codage.
 - Un drive entier est relu toutes les six heures. Si cette relecture dure plus de cinq minutes (`GITDRIVE_ACCESS_TTL`), ce qui suppose des milliers
   de dossiers, le drive est indisponible pour les assistants jusqu'à la fin. Non mesuré sur un vrai drive.
 - Renommer un drive change les identifiants de ses fichiers et dossiers pour les assistants, comme un renommage dans Git. Ses documents sont

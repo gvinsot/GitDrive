@@ -142,7 +142,7 @@ func (c *console) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		c.loginPage(w, r, http.StatusBadGateway, "La connexion a échoué, réessayer. Le détail est dans le journal du serveur.")
 		return
 	}
-	if err != nil || !slices.ContainsFunc(c.Owners, func(o string) bool { return strings.EqualFold(o, email) }) {
+	if err != nil || !slices.ContainsFunc(c.Owners, func(o string) bool { return sameAddress(o, email) }) {
 		c.refuse(r, email)
 		c.loginPage(w, r, http.StatusForbidden, "Ce compte n'est pas autorisé à administrer ce serveur.")
 		return
@@ -153,6 +153,18 @@ func (c *console) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.open(w, r, hash, email)
+}
+
+// sameAddress ignores the case of ASCII letters only: strings.EqualFold also
+// takes "\u017f" for an "s", hence the address of somebody else for the owner's.
+func sameAddress(a, b string) bool {
+	lower := func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		return r
+	}
+	return strings.Map(lower, a) == strings.Map(lower, b)
 }
 
 // accountCallback receives the authorization of a drive.

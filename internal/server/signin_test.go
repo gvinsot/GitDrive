@@ -66,8 +66,11 @@ func TestConsoleSignIn(t *testing.T) {
 	f := newFakeCloud(t)
 	f.nodes["root"] = &node{id: "root", name: "Racine", folder: true}
 	e := setup(t)
-	b := openPublic(e, "s", "Moi@example.org")
+	b := openPublic(e, "s", "Moi@example.org", "kim@example.org")
 	contains(t, b.get("/", 200), "Continuer avec Google", "Continuer avec Microsoft")
+	if res, err := b.http.Get(b.url); err != nil || res.Body.Close() != nil || res.Header.Get("Strict-Transport-Security") == "" {
+		t.Errorf("HTTPS is not required: %v", err)
+	}
 
 	// start opens the page of a provider, which then vouches for an address.
 	start := func(b *browser, name, email string) string {
@@ -88,7 +91,10 @@ func TestConsoleSignIn(t *testing.T) {
 		return "/oauth/callback?code=code&state=" + url.QueryEscape(q.Get("state"))
 	}
 
-	contains(t, b.get(start(b, "google", "autre@example.org"), 403), "pas autorisé")
+	// The last one starts with the Kelvin sign, a "k" when folding case.
+	for _, other := range []string{"autre@example.org", "\u212aim@example.org"} {
+		contains(t, b.get(start(b, "google", other), 403), "pas autorisé")
+	}
 	contains(t, b.get("/", 200), "Continuer avec Google")
 	// Only the browser that started a sign-in can finish it.
 	stolen := start(b, "google", "moi@example.org")

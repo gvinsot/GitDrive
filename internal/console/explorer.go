@@ -373,9 +373,9 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	}
 	writable := c.canWrite(ctx, acc.Provider, acc.Alias)
 	res := &result{space: ws, section: "files", path: root.Path, trail: openFolders(ws, root.Path, trail)}
-	trailCrumbs, p := crumbs(ws, root.Path), root.Path
+	trailCrumbs, names := crumbs(ws, root.Path), []string(nil)
 	for _, t := range trail {
-		p += "/" + t.Name
+		names = append(names, t.Name)
 		trailCrumbs = append(trailCrumbs, crumb{t.Name, filesLink(ws, root.Path, "item", t.ID)})
 		if t.Folder {
 			res.item = t.ID
@@ -395,7 +395,7 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	if strings.HasPrefix(it.URL, "https://") {
 		original = it.URL
 	}
-	res.title = path.Base(p)
+	res.title = path.Base(index.Path(root.Path, names...))
 	if !it.Folder {
 		data := &fileData{Space: ws, Path: root.Path, Name: it.Name, Crumbs: trailCrumbs, Sharing: s, Size: it.Size, Modified: it.Modified,
 			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), Delete: trashable(it, ""),
@@ -460,7 +460,7 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 			continue // The page tells how many folders are left out.
 		}
 		url := filesLink(ws, root.Path, "item", ch.ID)
-		hidden := index.Hidden(root, p+"/"+ch.Name, ch.Folder)
+		hidden := index.HiddenItem(root, append(slices.Clip(names), ch.Name), ch.Folder)
 		if ch.Folder {
 			data.Folders = append(data.Folders, &navNode{Name: ch.Name, URL: url, Hidden: hidden})
 		} else {

@@ -146,7 +146,7 @@ func (s *Service) writeTarget(ctx context.Context, ss *session, id string, folde
 
 // shown reports whether assistants may see an item of a drive.
 func (pl *place) shown(names []string, folder bool) bool {
-	return !index.Hidden(pl.root, pl.root.Path+"/"+strings.Join(names, "/"), folder)
+	return !index.HiddenItem(pl.root, names, folder)
 }
 
 // allow hides from a drive what assistants cannot see, or name.

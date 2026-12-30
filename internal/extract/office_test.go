@@ -3,12 +3,26 @@ package extract
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
 )
+
+// TestMain lets the test binary read documents for itself, see TestIsolation.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "extract" {
+		if err := Serve(context.Background(), os.Args[2], os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func zipped(t *testing.T, files map[string]string) []byte {
 	t.Helper()
@@ -113,5 +127,66 @@ func TestDamagedFiles(t *testing.T) {
 				t.Errorf("%s: %v %q %v", format, err, reason, frags)
 			}
 		}
+	}
+}
+
+// workbook returns an XLSX with one cell and the given styles.
+func workbook(t *testing.T, styles string) []byte {
+	t.Helper()
+	const (
+		main = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+		rels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/`
+	)
+	return zipped(t, map[string]string{
+		"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+		"_rels/.rels":         rels + `officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+		"xl/workbook.xml": `<workbook ` + main + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+			`<sheets><sheet name="S" sheetId="1" r:id="r1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": rels + `worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/worksheets/sheet1.xml":   `<worksheet ` + main + `><sheetData><row r="1"><c r="A1" s="1"><v>42</v></c></row></sheetData></worksheet>`,
+		"xl/styles.xml":              `<styleSheet ` + main + `><cellXfs>` + styles + `</cellXfs></styleSheet>`,
+	})
+}
+
+func TestIsolation(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Cleanup(func() { program = nil })
+	Isolate(self, "extract")
+
+	// The same result as in this process, and the same refusals.
+	small := workbook(t, "<xf/><xf/>")
+	frags, reason, err := Document(t.Context(), "xlsx", small)
+	if err != nil || reason != "" || len(frags) != 1 || frags[0].Section != "S" || frags[0].Text != "[A1] 42\n" {
+		t.Fatalf("%v %q %+v", err, reason, frags)
+	}
+	if _, reason, err := Document(t.Context(), "docx", []byte("PK")); err != nil || reason != ReasonInvalid {
+		t.Errorf("%v %q", err, reason)
+	}
+	// A few kilobytes that need more than a gibibyte only end the other process.
+	bomb := workbook(t, strings.Repeat("<xf/>", 8<<20))
+	if frags, reason, err := Document(t.Context(), "xlsx", bomb); err != nil || reason != ReasonInvalid || frags != nil {
+		t.Errorf("%v %q %d fragments from %d bytes", err, reason, len(frags), len(bomb))
+	}
+	if left, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(left) != 0 {
+		t.Errorf("%v %v", left, err)
+	}
+	// A server that cannot start it must try again, not condemn the document.
+	t.Setenv("TMPDIR", "/nonexistent")
+	if _, reason, err := Document(t.Context(), "xlsx", small); err == nil || reason != "" {
+		t.Errorf("%v %q", err, reason)
+	}
+	// Those who wait for their turn can give up.
+	for range parsers {
+		parsing <- struct{}{}
+		defer func() { <-parsing }()
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := Document(ctx, "docx", nil); !errors.Is(err, context.Canceled) {
+		t.Error(err)
 	}
 }

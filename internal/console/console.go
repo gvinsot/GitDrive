@@ -210,6 +210,9 @@ func (c *console) protect(next http.Handler) http.Handler {
 		// Not "no-referrer", with which browsers post forms with a null origin.
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
+		if c.secure(r) { // Else the key could be typed in a page without HTTPS.
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if !c.allowedHost(r.Host) && !c.public(r) {
 			http.Error(w, "nom d'hôte non admis, voir GITDRIVE_CONSOLE_HOSTS", http.StatusForbidden)
 			return

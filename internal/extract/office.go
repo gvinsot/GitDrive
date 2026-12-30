@@ -10,17 +10,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 )
 
-const (
-	maxUnzipped = 200 << 20
-	pdfTimeout  = 60 * time.Second
-)
+const maxUnzipped = 200 << 20
 
 var errTooBig = errors.New("decompressed size limit exceeded")
 
@@ -44,26 +40,17 @@ func (c *capped) Write(p []byte) (int, error) {
 }
 
 // pdf runs Poppler in a separate process with memory and CPU limits.
-func pdf(ctx context.Context, data []byte) ([]Fragment, string) {
+func pdf(ctx context.Context, data []byte) ([]Fragment, string, error) {
 	tool, err := exec.LookPath("pdftotext")
 	if err != nil {
-		return nil, ReasonNoParser
+		return nil, ReasonNoParser, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, pdfTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", `ulimit -v 1048576 && ulimit -t 60 && exec "$1" -q -enc UTF-8 - -`, "sh", tool)
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
-	cmd.WaitDelay = 5 * time.Second
-	cmd.Stdin = bytes.NewReader(data)
-	out := &capped{max: 4 * maxChars}
-	cmd.Stdout = out
-	if err := cmd.Run(); err != nil {
-		if errors.Is(err, errTooBig) {
-			return nil, ReasonTooLarge
-		}
-		return nil, ReasonInvalid // Damaged, encrypted or too expensive.
+	out, reason, err := bounded(ctx, data, 4*maxChars, "ulimit -v 1048576", nil, tool, "-q", "-enc", "UTF-8", "-", "-")
+	if err != nil || reason != "" {
+		return nil, reason, err
 	}
-	return pages(strings.ToValidUTF8(out.String(), "\uFFFD"))
+	frags, reason := pages(strings.ToValidUTF8(string(out), "\uFFFD"))
+	return frags, reason, nil
 }
 
 // pages splits the output of pdftotext, which ends each page with a form feed.
@@ -97,6 +84,21 @@ func openPart(zr *zip.Reader, name string) (io.ReadCloser, error) {
 		io.Reader
 		io.Closer
 	}{io.LimitReader(f, maxUnzipped), f}, nil
+}
+
+// office reads a DOCX or an XLSX. Their libraries bound neither the memory nor
+// the time that a crafted file takes, see Isolate.
+func office(ctx context.Context, format string, data []byte) (frags []Fragment, reason string) {
+	defer func() {
+		// A crash condemns one document only.
+		if recover() != nil {
+			frags, reason = nil, ReasonInvalid
+		}
+	}()
+	if format == "docx" {
+		return docx(data)
+	}
+	return xlsx(ctx, data)
 }
 
 func attr(e xml.StartElement, name string) string {

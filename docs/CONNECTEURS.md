@@ -146,7 +146,7 @@ Un compte ajouté après l'activation est pris en compte en deux minutes au plus
 | `SOURCE_ERROR`, `ACCESS_NOT_VERIFIED` | Accès non vérifié depuis cinq minutes, nouvel essai automatique |
 
 Un fichier peut aussi rester sans texte : `NO_TEXT_LAYER` (scan), `CONTENT_NOT_AVAILABLE` (téléchargement
-interdit ou format sans contenu lisible), `TOO_LARGE`, `UNREADABLE_FILE` (endommagé ou chiffré),
+interdit ou format sans contenu lisible), `TOO_LARGE`, `UNREADABLE_FILE` (endommagé, chiffré, ou trop coûteux à lire),
 `DOWNLOAD_FAILED` (nouvel essai sous six heures).
 
 ## Retirer un accès

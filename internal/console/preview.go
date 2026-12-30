@@ -12,12 +12,15 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
+	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 	"go.yaml.in/yaml/v4"
 
@@ -108,7 +111,10 @@ func render(ctx context.Context, format string, data []byte, source bool, image 
 			v.Notice = "Fichier trop volumineux pour la mise en forme."
 		case format == "md" || format == "markdown":
 			html, err := markdown(data, image)
-			return preview{Kind: "markdown", HTML: html, Pretty: true}, err
+			if !errors.Is(err, errTooComplex) {
+				return preview{Kind: "markdown", HTML: html, Pretty: true}, err
+			}
+			v.Notice = tooComplex
 		case format == "csv":
 			rows, more, err := table(data)
 			if err == nil && len(rows) > 0 {
@@ -129,7 +135,7 @@ func render(ctx context.Context, format string, data []byte, source bool, image 
 			nodes, err := parse(data)
 			switch {
 			case errors.Is(err, errTooComplex):
-				v.Notice = "Document trop complexe pour la mise en forme."
+				v.Notice = tooComplex
 			case err != nil:
 				v.Problem = strings.ToUpper(strings.Replace(format, "yml", "yaml", 1)) + " invalide : " + err.Error()
 			case len(nodes) > 0:
@@ -147,14 +153,60 @@ func render(ctx context.Context, format string, data []byte, source bool, image 
 	return v, nil
 }
 
-func markdown(data []byte, image func(string) string) (template.HTML, error) {
+// Some texts, such as "[a](" repeated, take goldmark a time that grows with the
+// square of their longest block: minutes for a mebibyte. Common documents take
+// a few milliseconds.
+const (
+	maxFormatting = 2 * time.Second
+	maxBlock      = 64 << 10 // Bytes of consecutive lines without a blank one.
+)
+
+// tooDense reports whether a Markdown document has a block over maxBlock.
+func tooDense(data []byte) bool {
+	size := 0
+	for line := range bytes.Lines(data) {
+		if size += len(line); len(bytes.Trim(line, " \t\r\n")) == 0 {
+			size = 0
+		} else if size > maxBlock {
+			return true
+		}
+	}
+	return false
+}
+
+// deadline is an inline parser that recognizes nothing, but ends the
+// conversion, which has no other way to be interrupted, between two marks.
+type deadline struct{ at time.Time }
+
+func (deadline) Trigger() []byte { return []byte("[]()!<>*_~`&:") }
+
+func (d deadline) Parse(ast.Node, text.Reader, parser.Context) ast.Node {
+	if time.Now().After(d.at) {
+		panic(errTooComplex)
+	}
+	return nil
+}
+
+// markdown returns errTooComplex for a document that takes too long to format.
+func markdown(data []byte, image func(string) string) (html template.HTML, err error) {
+	if tooDense(data) {
+		return "", errTooComplex
+	}
+	defer func() {
+		if e := recover(); e == errTooComplex {
+			html, err = "", errTooComplex
+		} else if e != nil {
+			panic(e)
+		}
+	}()
 	md := goldmark.New(
+		goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(deadline{time.Now().Add(maxFormatting)}, 0))),
 		goldmark.WithExtensions(extension.Linkify, extension.Strikethrough, extension.TaskList,
 			// Inline styles are refused by the content security policy.
 			extension.NewTable(extension.WithTableCellAlignMethod(extension.TableCellAlignAttribute))),
 		goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(images{image}, 100))))
 	var b bytes.Buffer
-	err := md.Convert(data, &b)
+	err = md.Convert(data, &b)
 	return template.HTML(b.String()), err
 }
 
@@ -222,7 +274,9 @@ type dataNode struct {
 	Open     bool
 }
 
-var errTooComplex = errors.New("too many values")
+const tooComplex = "Document trop complexe pour la mise en forme."
+
+var errTooComplex = errors.New("too complex to be formatted")
 
 type dataParser struct{ count int }
 

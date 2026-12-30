@@ -27,6 +27,11 @@ const maxChars = 10_000_000
 
 const maxFragmentRunes = 1500
 
+// maxFragments bounds the fragments of one document. The longest text needs
+// about ten thousand of them, whereas a crafted one could have a heading on
+// every line, each repeating the titles of its parents.
+const maxFragments = 50_000
+
 // Reasons why a document has no text.
 const (
 	ReasonUnsupported = "UNSUPPORTED_FORMAT"
@@ -92,7 +97,7 @@ func IsText(data []byte) bool { return utf8.Valid(data) && bytes.IndexByte(data,
 
 // Document extracts a document of the given format, an extension without dot.
 // A non-empty reason means that no text is available. An error is only
-// returned when the context ends.
+// returned when the context ends, or when the parser cannot be started.
 func Document(ctx context.Context, format string, data []byte) (frags []Fragment, reason string, err error) {
 	defer func() {
 		// Parsers face untrusted files: a crash condemns one document only.
@@ -101,16 +106,28 @@ func Document(ctx context.Context, format string, data []byte) (frags []Fragment
 		}
 	}()
 	switch format {
-	case "pdf":
-		frags, reason = pdf(ctx, data)
-	case "docx":
-		frags, reason = docx(data)
-	case "xlsx":
-		frags, reason = xlsx(ctx, data)
-	default:
-		frags, reason = Text(format, data)
+	case "pdf", "docx", "xlsx":
+		select {
+		case parsing <- struct{}{}:
+			defer func() { <-parsing }()
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		}
 	}
-	if err := ctx.Err(); err != nil {
+	switch {
+	case format == "pdf":
+		frags, reason, err = pdf(ctx, data)
+	case format != "docx" && format != "xlsx":
+		frags, reason = Text(format, data)
+	case len(program) > 0:
+		frags, reason, err = isolated(ctx, format, data)
+	default:
+		frags, reason = office(ctx, format, data)
+	}
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
 		return nil, "", err
 	}
 	return frags, reason, nil
@@ -144,6 +161,9 @@ func Text(format string, data []byte) (frags []Fragment, reason string) {
 			}
 		}
 		s.add(raw)
+		if len(s.frags) > maxFragments {
+			return nil, ReasonTooLarge
+		}
 	}
 	return s.done(), ""
 }
@@ -205,7 +225,9 @@ func (s *splitter) add(raw string) {
 }
 
 // full reports whether the document exceeds what is kept for one file.
-func (s *splitter) full() bool { return s.cur.Pos+s.cur.Len > maxChars }
+func (s *splitter) full() bool {
+	return s.cur.Pos+s.cur.Len > maxChars || len(s.frags) > maxFragments
+}
 
 func (s *splitter) done() []Fragment {
 	s.flush(s.line)

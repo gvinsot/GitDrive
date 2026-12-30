@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -142,7 +143,8 @@ func (r Repo) Head(ctx context.Context) (string, error) {
 }
 
 // Files lists the regular files of a commit. Symbolic links and submodules
-// are ignored.
+// are ignored, as are the paths that Git itself would refuse to check out: a
+// copied repository is untrusted, and "../a" would designate another folder.
 func (r Repo) Files(ctx context.Context, commit string) ([]File, error) {
 	out, err := r.run(ctx, "ls-tree", "-r", "-z", "-l", "--full-tree", commit)
 	if err != nil {
@@ -159,6 +161,9 @@ func (r Repo) Files(ctx context.Context, commit string) ([]File, error) {
 			return nil, fmt.Errorf("unexpected ls-tree record %q", rec)
 		}
 		if f[0] != "100644" && f[0] != "100755" {
+			continue
+		}
+		if path.Clean("/"+p) != "/"+p {
 			continue
 		}
 		size, err := strconv.ParseInt(f[3], 10, 64)

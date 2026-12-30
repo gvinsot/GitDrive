@@ -382,7 +382,7 @@ Certains flux de changements couvrent un drive entier. Filtrer les événements 
 | XLSX et Google Sheets | Valeurs disponibles par feuille, export XLSX si nécessaire | Feuille et plage de cellules |
 | Scan sans texte, image, fichier chiffré, format inconnu | Métadonnées et motif d’indisponibilité | Aucun extrait inventé |
 
-Les conversions sont des représentations dérivées. Ne pas exécuter de macros, recalculer les formules ni charger de ressources externes. L’export Google (`files.export`) est limité à 10 Mo. Un document plus lourd est signalé comme indisponible. Une limite d’export ou une extraction partielle doit être visible. Les versions des parseurs font partie de la clé de cache. Un changement de parseur peut déclencher une réindexation sans modifier les sources.
+Les conversions sont des représentations dérivées. Ne pas exécuter de macros, recalculer les formules ni charger de ressources externes. L’export Google (`files.export`) est limité à 10 Mo. Un document plus lourd est signalé comme indisponible. Une limite d’export ou une extraction partielle doit être visible. Chaque PDF, DOCX ou XLSX est lu dans un processus séparé, sans secret, limité en mémoire et en temps. Les versions des parseurs font partie de la clé de cache. Un changement de parseur peut déclencher une réindexation sans modifier les sources.
 
 ### 7.3 Index et provenance
 

@@ -51,7 +51,8 @@ ou le retrait d'un compte. Cliquer sur un dossier ramène aux fichiers. « Histo
 
 - **Nouveau → Fichier** : Markdown, YAML, JSON, CSV, texte, ou toute autre extension donnée dans le nom.
 - **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des DOCX et XLSX.
-  L'onglet « Source » montre le texte brut.
+  L'onglet « Source » montre le texte brut. Un Markdown trop long à mettre en forme (plus de deux secondes, ou plus de 64 Kio sans ligne
+  vide) est montré ainsi, et la page le signale.
 - **Aperçu par le navigateur** : images, son, vidéo, PDF et pages web, voir [Formats affichés](#formats-affichés).
 - **Historique** : les versions précédentes d'un fichier, voir [Versions précédentes](#versions-précédentes).
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
@@ -213,6 +214,9 @@ dossier ajouté, puis s'approuve comme tout changement de partage.
 | Cachés | Aux assistants et dans la console | Aux assistants seulement |
 
 Un fichier sorti d'un dossier exclu vers un dossier inclus devient visible.
+
+Google Drive admet `/` dans un nom. Un motif s'applique alors au nom entier comme à ses parties : `/*.xlsx` et `/Paie 01/**` cachent tous deux
+le fichier « Paie 01/2026.xlsx ».
 
 ### Retirer un drive
 

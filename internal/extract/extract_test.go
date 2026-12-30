@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -56,5 +57,19 @@ func TestUnreadable(t *testing.T) {
 	}
 	if Precheck("png", 1) != ReasonUnsupported || Precheck("txt", MaxFileSize+1) != ReasonTooLarge || Precheck("txt", 1) != "" {
 		t.Error("Precheck")
+	}
+}
+
+func TestTooManyFragments(t *testing.T) {
+	titles := func(n int) []byte { return []byte(strings.Repeat("# a\n", n)) }
+	if frags, reason := Text("md", titles(maxFragments)); reason != "" || len(frags) != maxFragments {
+		t.Errorf("%q, %d fragments", reason, len(frags))
+	}
+	if frags, reason := Text("md", titles(maxFragments+2)); reason != ReasonTooLarge || frags != nil {
+		t.Errorf("%q, %d fragments", reason, len(frags))
+	}
+	// The longest text is far from the limit.
+	if _, reason := Text("txt", bytes.Repeat([]byte("mot "), MaxFileSize/4)); reason != "" {
+		t.Error(reason)
 	}
 }
