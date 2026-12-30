@@ -158,11 +158,11 @@ func TestChangeExcludedFolders(t *testing.T) {
 		page = b.post(form, 200, "path", "/Cloud", "except", "sub/2025")
 		contains(t, page, "Rien ne change pour les assistants", "Sauf 1 dossier<")
 		expect(t, search("tacite"), "/Cloud/2025/bail.md") // Not approved.
-		b.approve()
+		b.approve()                                        // Of the whole workspace too, /Contrats included.
 		e.sync()
-		expect(t, search("tacite"))
+		expect(t, search("tacite"), "/Contrats/atlas.md")
 		e.steps()
-		expect(t, search("tacite"))
+		expect(t, search("tacite"), "/Contrats/atlas.md")
 		if got := search("homonyme"); len(got) != 2 {
 			t.Errorf("%v", got)
 		}
@@ -183,7 +183,7 @@ func TestChangeExcludedFolders(t *testing.T) {
 		}
 		b.approve()
 		e.steps()
-		expect(t, search("tacite"), "/Cloud/2025/bail.md")
+		expect(t, search("tacite"), "/Cloud/2025/bail.md", "/Contrats/atlas.md")
 
 		// Only the folders of a mounted drive can be opened.
 		for _, id := range []string{"out", "top", "absent", "bail"} {
@@ -218,11 +218,11 @@ func TestRemoveDrive(t *testing.T) {
 		contains(t, remove("/Cloud"), "« Cloud » est retiré de l'espace", "jusqu'à votre approbation ci-dessous", "Approuver ces droits")
 		b.get("/spaces/atlas/files/Cloud", 404)
 		expect(t, search("tacite"), "/Cloud/2025/bail.md")
-		b.approve()
+		b.approve() // Of the whole workspace too, /Contrats included.
 		e.sync()
-		expect(t, search("tacite"))
+		expect(t, search("tacite"), "/Contrats/atlas.md")
 		e.steps()
-		expect(t, search("tacite"))
+		expect(t, search("tacite"), "/Contrats/atlas.md")
 		if c := f.takeChanges(); len(c) > 0 {
 			t.Errorf("changes %v", c)
 		}

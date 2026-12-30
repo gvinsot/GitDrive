@@ -50,8 +50,9 @@ mounts:
   - { path: /Prive, provider: git, mcp: "off" }     # sauf ce dossier, invisible
 ```
 
-Sans `share`, seuls les dossiers déclarés un par un sont visibles : c'est le cas des **espaces créés avant cette option**. Pour les
-ouvrir : « Partage et droits → Ouvrir tout l'espace » dans la console, puis relire et approuver.
+Un **espace créé avant cette option** n'a pas de `share` : ses connexions ne voient que les dossiers déclarés, jusqu'à votre accord. La
+console prépare l'ouverture de tout l'espace, il reste à la relire et à l'approuver dans « Partage et droits ». Sans la console : ajouter
+`share` au manifeste, y retirer les `index` et `mcp` des dossiers à ouvrir, le commiter, puis `gitdrive workspace approve`.
 
 Un manifeste commité n'accorde aucun droit tant qu'il n'est pas approuvé. `gitdrive workspace show atlas`
 affiche l'écart. `gitdrive token revoke ID` prend effet à la requête suivante.

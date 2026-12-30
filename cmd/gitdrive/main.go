@@ -308,10 +308,13 @@ func (a *app) workspaceShow(ctx context.Context, name string) error {
 	}
 	if active != nil && active.Hash() == head.Hash() {
 		fmt.Fprintln(a.out, "Le manifeste commité est identique.")
-		return nil
+	} else {
+		fmt.Fprintln(a.out, "Manifeste commité, en attente d'approbation :")
+		a.printPolicy(head)
 	}
-	fmt.Fprintln(a.out, "Manifeste commité, en attente d'approbation :")
-	a.printPolicy(head)
+	if head.Share == nil {
+		fmt.Fprintln(a.out, "Les assistants ne voient pas tout l'espace : l'ouvrir dans la console (« Partage et droits »),\nou ajouter « share: { mcp: excerpts } » au manifeste, y retirer les « index » et « mcp » des dossiers,\npuis le commiter et l'approuver.")
+	}
 	return nil
 }
 

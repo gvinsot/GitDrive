@@ -98,8 +98,8 @@ func (m *Manager) Tree(ctx context.Context, repo gitrepo.Repo) (*Tree, error) {
 }
 
 // Space is what the owner sees of a workspace: the committed files, and the
-// mounts of the committed manifest, approved or not. Virtual paths start with
-// a slash, the root is "".
+// mounts of the Target manifest, approved or not. Virtual paths start with a
+// slash, the root is "".
 type Space struct {
 	Name     string
 	Manifest *manifest.Manifest // Nil if Problem is set.
@@ -120,7 +120,7 @@ func (m *Manager) Open(ctx context.Context, name string) (*Space, error) {
 	if s.tree, err = m.Tree(ctx, repo); err != nil {
 		return nil, err
 	}
-	_, s.Manifest, s.Problem = m.Committed(ctx, name)
+	s.Manifest, s.Problem = m.Target(ctx, name)
 	return s, ctx.Err()
 }
 

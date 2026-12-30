@@ -30,7 +30,7 @@ func TestAdministration(t *testing.T) {
 		return out
 	}
 	must("workspace", "init", "atlas")
-	if out := must("workspace", "show", "atlas"); !strings.Contains(out, "identique") {
+	if out := must("workspace", "show", "atlas"); !strings.Contains(out, "identique") || strings.Contains(out, "ne voient pas tout") {
 		t.Error(out)
 	}
 	file := filepath.Join("data", "repos", "atlas", ".gitdrive.yaml")

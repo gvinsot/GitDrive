@@ -28,6 +28,11 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 **Approbation.** Le manifeste commité est relu par `workspace.Manager.Approve`, qui en copie le contenu dans
 `control.db`. Tout le reste lit cette copie.
 
+**Ouverture d'un ancien espace.** Un manifeste sans `share` partageait les dossiers un par un. `Manager.Target` en donne la version qui
+ouvre tout l'espace, sans rien écrire : la console la montre, la compare à la politique active et part d'elle pour ses modifications.
+`Approve` ne la commite et ne l'active qu'avec l'empreinte relue par le propriétaire. Sans empreinte (ligne de commande), il approuve le
+manifeste commité tel quel.
+
 **Racines.** `Manifest.Roots` donne les montages, les sorties et, si `share` existe, la racine `/` (`Root.Space`), qui contient les fichiers du
 dépôt qu'aucune autre ne contient. `manifest.Find` donne la racine d'un chemin. `list_files` montre les autres racines visibles comme
 des dossiers de `/`, et une recherche ou un lot sur `/` les couvre (`session.covered`), chacune avec ses propres droits.
@@ -91,7 +96,7 @@ invité sans OneDrive. Quand Graph refuse le drive, `Accounts.Finish` lit `idp` 
 
 **Console.** « Vue des assistants » appelle les mêmes méthodes de `service` : elle montre exactement ce que voit un assistant.
 L'explorateur montre au contraire tout ce que voit le propriétaire : les fichiers commités (`workspace.Space`), et les drives montés,
-lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste commité, approuvé ou non.
+lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste à approuver (`Manager.Target`).
 
 **Édition.** Une création, une modification ou une suppression passe par `workspace.Manager` puis `Repo.Apply`, qui fait un seul
 commit, refuse une version périmée ou un fichier modifié sur le serveur, et annule tout en cas d'échec. `.gitdrive.yaml` n'est pas

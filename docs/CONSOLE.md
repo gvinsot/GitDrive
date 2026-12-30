@@ -62,15 +62,20 @@ partage ne concerne que les assistants, pas la console.
 Chaque dossier indique ce qu'en voient les assistants (« Invisible », « Noms visibles », « Textes lisibles »). Cliquer sur cette
 étiquette pour modifier le partage ou retirer le dossier.
 
-## Ouvrir tout l'espace
+## Tout l'espace, de façon uniforme
 
-Une connexion est faite pour un espace entier. Un nouvel espace lui est ouvert d'office : fichiers, sous-dépôts et drives ajoutés. Personne
-n'y accède avant la création d'une connexion, dont les droits cochés (voir, lire, lancer des lots, modifier) valent pour tout l'espace.
+Une connexion voit un espace entier : fichiers, sous-dépôts et drives, y compris ceux ajoutés plus tard. Personne n'y accède avant la
+création d'une connexion, dont les droits cochés (voir, lire, lancer des lots, modifier) valent pour tout l'espace. Seul un dossier à qui
+vous donnez ses propres droits fait exception.
 
-Un espace plus ancien reste partagé dossier par dossier jusqu'à votre décision : « Partage et droits → **Ouvrir tout l'espace** », relire les
-changements, puis approuver. Les droits propres aux dossiers sont remplacés, donc un dossier « Invisible » devient visible : la relecture
-les liste tous. Les exclusions sont conservées. Pour garder un dossier privé, l'ouvrir ensuite, cliquer sur son étiquette et choisir
-« Invisible » avant d'approuver.
+Un espace plus ancien était partagé dossier par dossier. Son ouverture est déjà préparée : « Les assistants ne voient pas encore tout
+l'espace » s'affiche sur ses pages jusqu'à votre accord. **Relire et approuver** liste ce qui change, puis un bouton l'active :
+
+- les droits propres aux dossiers sont remplacés, donc un dossier « Invisible » devient visible ;
+- les exclusions sont conservées ;
+- le droit de modifier les fichiers n'est pas étendu. Pour l'accorder partout, cocher la case sous « Tout l'espace », puis approuver ;
+- pour garder un dossier privé, cliquer sur son nom dans la liste, ou sur son étiquette dans l'explorateur, et choisir « Invisible »
+  **avant** d'approuver.
 
 ## Ajouter un dossier d'un drive
 
@@ -84,9 +89,8 @@ Tout se passe dans une fenêtre, au-dessus du dossier où l'ajout est fait. Les 
    - **Tout sauf certains dossiers…**, voir [Exclure des dossiers](#exclure-des-dossiers) ;
    - **Ajouter**, sur la ligne d'un dossier. Cliquer sur un nom ouvre le dossier pour chercher plus loin.
 
-Le dossier prend le nom qu'il a dans le drive (« Google Drive » ou « OneDrive » pour un drive entier) et suit les droits de tout l'espace. Dans un espace partagé dossier par dossier, il reste
-invisible pour les assistants (`off`). La fenêtre permet un autre choix. « Nom, exclusions, aperçu… » règle le reste et liste ce qui
-sera inclus, sans rien enregistrer.
+Le dossier prend le nom qu'il a dans le drive (« Google Drive » ou « OneDrive » pour un drive entier) et suit les droits de tout
+l'espace. La fenêtre permet un autre choix. « Nom, exclusions, aperçu… » règle le reste et liste ce qui sera inclus, sans rien enregistrer.
 
 Le compte est connecté en lecture et en écriture. S'il l'a été en lecture seule par une version antérieure, « Autoriser l'écriture »,
 dans la fenêtre ou sur la page « Comptes », demande un nouvel accord au fournisseur.
@@ -116,9 +120,9 @@ Ouvrir le dossier ajouté, puis **Retirer**. Aucun fichier du drive n'est suppri
 partagé, les assistants le voient jusqu'à votre approbation dans « Partage et droits ». Le retrait est aussi proposé quand le dossier ne
 s'ouvre plus : compte retiré, autorisation expirée, dossier supprimé du drive.
 
-## Partager avec les assistants
+## Donner ses propres droits à un dossier
 
-1. Cliquer sur l'étiquette du dossier et choisir ce qui est visible, à la place des droits de tout l'espace s'il y en a. Pour un drive, ce
+1. Cliquer sur l'étiquette du dossier et choisir ce qui est visible, à la place des droits de tout l'espace. Pour un drive, ce
    choix peut être fait dès l'ajout.
 2. Dans « Partage et droits », relire les changements, puis **approuver**. Sans approbation, rien ne change.
 

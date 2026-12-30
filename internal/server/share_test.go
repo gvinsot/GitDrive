@@ -125,25 +125,66 @@ func TestConnectionCoversTheWholeSpace(t *testing.T) {
 	})
 }
 
+// A workspace made when folders were shared one by one is ready to be open as a
+// whole: only the approval of the owner is missing.
+func TestConsoleOpensTheWholeSpace(t *testing.T) {
+	e := setup(t)
+	b := openConsole(e)
+	b.login(e)
+	cs, _ := e.connect(control.Scopes...)
+	committed := e.git("rev-parse", "HEAD")
+	page := b.get("/spaces/atlas/connections", 200)
+	contains(t, page, "il manque votre accord", "Relire et approuver")
+	lacks(t, page, "un par un", "donne accès à tout l'espace")
+	contains(t, b.get("/", 200), "Partage à approuver")
+	// Every folder that changes is listed, private ones first of all.
+	page = b.get("/spaces/atlas/sharing", 200)
+	contains(t, page, "tout l'espace de la même façon", `path=%2fPrive">/Prive</a>`, "Git · invisible", "Tout l'espace · textes lisibles", "sauf /RH/**")
+	lacks(t, page, "modifiable par les assistants</td>", "dossier par dossier")
+	e.sync()
+	if rs := roots(t, cs); rs["/"].ID != "" || rs["/Prive"].ID != "" {
+		t.Error("open before the approval")
+	}
+	if e.git("rev-parse", "HEAD") != committed {
+		t.Error("reading the console made a commit")
+	}
+	stale := extractOne(t, page, `name="hash" value="(\w+)"`)
+
+	// A folder may be kept private before the approval.
+	page = b.post("/spaces/atlas/root", 200, "path", "/Prive", "index", "fulltext", "mcp", "off")
+	lacks(t, page, `path=%2fPrive">/Prive</a></strong>`)
+	contains(t, b.post("/spaces/atlas/approve", 400, "hash", stale), "a changé")
+	b.post("/spaces/atlas/approve", 200, "hash", extractOne(t, page, `name="hash" value="(\w+)"`))
+	e.sync()
+	rs := roots(t, cs)
+	for _, p := range []string{"/", "/Contrats", "/Noms", "/Ventes"} {
+		if rs[p].MCP != manifest.MCPExcerpts || rs[p].Writable {
+			t.Errorf("%s: %+v", p, rs[p])
+		}
+	}
+	if rs["/Prive"].ID != "" {
+		t.Error("the private folder is visible")
+	}
+	if res, code := call[service.SearchResult](t, cs, "search", args{"query": "montée"}); code != "" || len(res.Results) != 1 || res.Results[0].Path != "/ailleurs.md" {
+		t.Errorf("%s %+v", code, res)
+	}
+	page = b.get("/spaces/atlas/connections", 200)
+	contains(t, page, "donne accès à tout l'espace")
+	lacks(t, page, "votre accord")
+}
+
 func TestConsoleSharesTheWholeSpace(t *testing.T) {
 	e := setup(t)
 	b := openConsole(e)
 	b.login(e)
 	cs, _ := e.connect(control.Scopes...)
-	contains(t, b.get("/spaces/atlas/connections", 200), "partagés un par un", "Ouvrir tout l'espace")
 	page := b.post("/spaces/atlas/share-space", 200, "index", "fulltext", "mcp", "excerpts", "write", "1")
-	// Every folder that changes is listed, private ones first of all.
-	contains(t, page, "Changements à approuver", "<strong>/Prive</strong>", "Git · invisible", "Tout l'espace · textes lisibles · modifiable par les assistants", "sauf /RH/**")
-	e.sync()
-	if rs := roots(t, cs); rs["/"].ID != "" || rs["/Prive"].ID != "" {
-		t.Error("open before the approval")
-	}
+	contains(t, page, "Changements à approuver", "Tout l'espace · textes lisibles · modifiable par les assistants")
 	b.post("/spaces/atlas/approve", 200, "hash", extractOne(t, page, `name="hash" value="(\w+)"`))
 	e.sync()
 	if rs := roots(t, cs); !rs["/"].Writable || !rs["/Prive"].Writable || !rs["/Contrats"].Writable {
 		t.Errorf("%+v", rs)
 	}
-	contains(t, b.get("/spaces/atlas/connections", 200), "accès à tout l'espace")
 	contains(t, b.get("/spaces/atlas", 200), "Textes lisibles")
 	contains(t, b.get("/spaces/atlas/files/ailleurs.md", 200), "Textes lisibles")
 
@@ -161,7 +202,6 @@ func TestConsoleSharesTheWholeSpace(t *testing.T) {
 		t.Errorf("%+v", rs)
 	}
 	b.post("/spaces/atlas/share-space", 400, "mcp", "off", "index", "fulltext")
-	contains(t, b.post("/spaces/atlas/share-space", 200, "stop", "1"), "Changements à approuver", "retiré")
 
 	// A new workspace is open as a whole to its connections.
 	b.post("/spaces", 200, "name", "neuf")

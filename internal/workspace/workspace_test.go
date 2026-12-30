@@ -13,13 +13,14 @@ import (
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
 
+// byFolder is a manifest written before Share existed.
 const byFolder = `version: 1
-workspace: atlas
+workspace: atlas # espace de travail
 mounts:
   - path: /Documents
     provider: git
     index: fulltext
-    mcp: "off" # off, metadata ou excerpts
+    mcp: "off"
 outputs:
   - path: /Rapports
     formats: [md, csv, json]
@@ -70,7 +71,7 @@ func TestEditThenApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "# off, metadata ou excerpts") {
+	if !strings.Contains(string(raw), "# espace de travail") {
 		t.Errorf("comment lost:\n%s", raw)
 	}
 	got := head.Mounts[1]
@@ -136,6 +137,51 @@ func TestExcludeFolders(t *testing.T) {
 	check(folders[:1]...)
 	if active, _ := store.Policy(ctx, "atlas"); len(active.Mounts) != 1 {
 		t.Errorf("active without approval: %+v", active)
+	}
+}
+
+// Folders shared one by one are offered as a whole, which only an approval
+// makes true.
+func TestOpenWholeSpace(t *testing.T) {
+	m, store, dir := setup(t)
+	ctx := t.Context()
+	file := filepath.Join(dir, manifest.FileName)
+	old := strings.Replace(byFolder, "outputs:", "  - {path: /Notes, provider: git, index: fulltext, mcp: metadata, write: true, exclude: [\"*.zip\"]}\noutputs:", 1)
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (gitrepo.Repo{Dir: dir}).CommitAll(ctx, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// Without a reviewed hash, nothing more than the committed manifest is approved.
+	if active, err := m.Approve(ctx, "atlas", ""); err != nil || active.Share != nil || len(active.Mounts) != 2 {
+		t.Fatalf("%v %+v", err, active)
+	}
+	target, err := m.Target(ctx, "atlas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _, _ := m.Committed(ctx, "atlas"); string(raw) != old {
+		t.Errorf("committed without approval:\n%s", raw)
+	}
+	for _, p := range []string{"/", "/Documents", "/Notes", "/Rapports"} {
+		// Seeing everything does not extend the right to write.
+		if r, _ := manifest.Find(target.Roots(), p); r.Path != p || r.MCP != manifest.MCPExcerpts || r.Writable() != (p == "/Notes") {
+			t.Errorf("%s: %+v, writable: %v", p, r, r.Writable())
+		}
+	}
+	if !target.Mounts[1].Excluded("/Notes/a.zip") {
+		t.Error("exclusion lost")
+	}
+	if _, err := m.Approve(ctx, "atlas", target.Hash()); err != nil {
+		t.Fatal(err)
+	}
+	_, head, err := m.Committed(ctx, "atlas")
+	if active, _ := store.Policy(ctx, "atlas"); err != nil || active.Share == nil || active.Hash() != head.Hash() || active.Hash() != target.Hash() {
+		t.Errorf("%v %+v", err, active)
+	}
+	if again, err := m.Target(ctx, "atlas"); err != nil || again.Hash() != head.Hash() {
+		t.Errorf("%v: still something to approve", err)
 	}
 }
 

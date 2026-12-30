@@ -30,7 +30,8 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
 1. **Un commit n'élargit jamais les droits.** Seule la copie approuvée du manifeste fait foi (`control.Store.Policy`).
 2. **Hors périmètre = absent.** Répondre `errNotFound` dans les deux cas, sans révéler l'existence de l'objet.
 3. **Une connexion couvre un espace entier** quand le manifeste approuvé contient `share` (racine `/`, `Root.Space`). Un montage peut fixer ses
-   propres droits : ce qui est `off` reste absent. Toujours chercher la racine d'un chemin avec `manifest.Find`.
+   propres droits : ce qui est `off` reste absent. Toujours chercher la racine d'un chemin avec `manifest.Find`. Il n'y a plus de partage
+   dossier par dossier : un ancien manifeste sans `share` est présenté ouvert (`Manager.Target`), et ne l'est qu'une fois approuvé.
 4. **Écrire exige trois accords** : `write: true` dans la politique approuvée, la portée `content.write`, et un compte connecté en
    écriture. GitDrive demande toujours ce dernier accord ; seuls des comptes connectés avant cette règle restent en lecture. Un drive ne se
    modifie que par `cloud.Volume`, qui vérifie en direct le dossier et la version. Jamais de suppression définitive.

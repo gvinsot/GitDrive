@@ -141,7 +141,7 @@ func (c *console) newDriveExcept(r *request) (*result, error) {
 
 // driveRoot finds the mount of a drive in the manifest that edits apply to.
 func (c *console) driveRoot(ctx context.Context, ws, p string) (manifest.Root, error) {
-	rt, err := c.committedRoot(ctx, ws, p)
+	rt, err := c.targetRoot(ctx, ws, p)
 	if err == nil && !rt.Remote() {
 		err = workspace.ErrNotFound
 	}

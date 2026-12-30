@@ -58,7 +58,7 @@ func parent(p string) string { return p[:max(0, strings.LastIndexByte(p, '/'))] 
 // sharing tells what assistants see of a path, under the approved policy.
 type sharing struct {
 	Mode    string
-	Pending bool // The committed manifest differs.
+	Pending bool // The manifest to approve differs.
 }
 
 func sharingOf(active *manifest.Manifest, sp *workspace.Space, p string) sharing {
@@ -517,7 +517,7 @@ func (c *console) createFile(r *request) (*result, error) {
 // volume opens for changes the drive mounted at a path of the committed
 // manifest.
 func (c *console) volume(ctx context.Context, ws, p string) (*cloud.Volume, error) {
-	rt, err := c.committedRoot(ctx, ws, p)
+	rt, err := c.targetRoot(ctx, ws, p)
 	if err != nil {
 		return nil, err
 	}
@@ -704,13 +704,8 @@ func (c *console) createFolder(r *request) (*result, error) {
 				err = userError{"L'adresse doit être de la forme https://hôte/chemin, sans identifiant, mot de passe ni paramètre"}
 				break
 			}
-			mt := manifest.Mount{Path: p, URL: address, Index: manifest.IndexFulltext, MCP: manifest.MCPOff}
-			res.notice = "Sous-dépôt créé, invisible pour les assistants."
-			if c.spaceShare(ctx, ws) != nil {
-				mt.Index, mt.MCP = "", ""
-				res.notice = "Sous-dépôt créé. Il suivra le partage de tout l'espace dès que vous l'aurez approuvé."
-			}
-			err = c.Spaces.AddRepository(ctx, ws, mt)
+			res.notice = "Sous-dépôt créé. Il suivra le partage de tout l'espace dès que vous l'aurez approuvé."
+			err = c.Spaces.AddRepository(ctx, ws, manifest.Mount{Path: p, URL: address})
 		default:
 			return nil, userError{"Type de dossier inconnu."}
 		}
@@ -728,7 +723,7 @@ func (c *console) createFolder(r *request) (*result, error) {
 // refreshMount updates the copy of a remote repository at once.
 func (c *console) refreshMount(r *request) (*result, error) {
 	ws, p := r.PathValue("ws"), r.PostFormValue("path")
-	rt, err := c.committedRoot(r.Context(), ws, p)
+	rt, err := c.targetRoot(r.Context(), ws, p)
 	if err != nil {
 		return nil, err
 	}
@@ -799,6 +794,7 @@ type nav struct {
 	Spaces                      []string
 	Tree                        []*navNode
 	Pending                     bool
+	Opening                     bool // Assistants do not see the whole workspace yet.
 	Problem                     bool
 }
 
@@ -828,6 +824,7 @@ func (c *console) nav(ctx context.Context, res *result) (*nav, error) {
 	}
 	n.Problem = sp.Problem != nil
 	n.Pending = sp.Problem == nil && sp.Manifest.Hash() != active.Hash()
+	n.Opening = active.Share == nil
 	n.Tree, _, err = c.navLevel(ctx, sp, "", res.path)
 	return n, err
 }

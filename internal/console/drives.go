@@ -297,7 +297,7 @@ type picked struct {
 	tabs    []tab
 	conn    cloud.Connector
 	here    cloud.Item
-	share   *manifest.Share // Rights on the whole workspace, if any.
+	share   *manifest.Share // Rights on the whole workspace, if readable.
 	write   bool            // The account may change files.
 }
 
@@ -392,7 +392,7 @@ func hereName(p *picked) string {
 }
 
 // rights reads what assistants may do in a mount. By default, it has the rights
-// of the whole workspace or, without any, it is invisible.
+// of the whole workspace or, if they are unreadable, it is invisible.
 func (p *picked) rights(r *request) manifest.Mount {
 	share := manifest.Share{Index: manifest.IndexFulltext, MCP: manifest.MCPOff}
 	if p.share != nil {

@@ -171,7 +171,6 @@ func TestConsoleSpace(t *testing.T) {
 	b.login(e)
 	page := b.get("/spaces/atlas/sharing", 200)
 	contains(t, page, "/Contrats", "sauf /RH/**", "/Prive", "Invisible", "non indexé")
-	lacks(t, page, "Changements à approuver")
 
 	// A change is shown, and has no effect before its approval.
 	page = b.post("/spaces/atlas/root", 200, "path", "/Prive", "index", "fulltext", "mcp", "excerpts", "exclude", "/x/**\n\n*.zip")
@@ -274,7 +273,7 @@ func TestConsoleAccounts(t *testing.T) {
 			contains(t, page, `name="account" value="`+alias+`"`)
 
 			at := "/spaces/atlas/new-drive?account=" + alias
-			contains(t, b.get(at+"&folder=f", 200), "RH", "note.txt", "Ajouter ce dossier", "Dossier parent", `value="off" selected`)
+			contains(t, b.get(at+"&folder=f", 200), "RH", "note.txt", "Ajouter ce dossier", "Dossier parent", `value="excerpts" selected`)
 			contains(t, b.get(at+"&folder=absent", 404), "Réessayer", "<main inert")
 			b.get(at+"&folder=bail", 400)
 			b.get("/spaces/atlas/new-drive?account=absent", 404)
@@ -282,7 +281,7 @@ func TestConsoleAccounts(t *testing.T) {
 			f.takeReads()
 			options := strings.Replace(at, "?", "/options?", 1) + "&folder=f"
 			page = b.get(options+"&exclude=/RH/**", 200)
-			contains(t, page, `name="name" value="Contrats"`, "2025/bail.md", "4 fichiers inclus, 2 éléments exclus", `value="off" selected`)
+			contains(t, page, `name="name" value="Contrats"`, "2025/bail.md", "4 fichiers inclus, 2 éléments exclus", `value="excerpts" selected`)
 			lacks(t, page, "paie")
 			for _, id := range f.takeReads() {
 				if id != "f" && id != "sub" {

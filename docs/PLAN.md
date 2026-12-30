@@ -119,6 +119,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Conflit : version vérifiée avant chaque écriture. Suppression : corbeille du drive ou historique Git
 - [x] Création, édition et suppression dans les drives depuis la console
 - [x] Connexion valable pour tout un espace (`share`), droits propres possibles par dossier
+- [x] Fin du partage dossier par dossier : l'ouverture d'un ancien espace est préparée, il reste à l'approuver
 - [ ] Essai avec de vrais comptes Google et Microsoft
 
 ### V2 — Synchronisation bidirectionnelle

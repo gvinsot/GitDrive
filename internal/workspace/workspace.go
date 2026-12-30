@@ -93,15 +93,44 @@ func parse(name string, raw []byte) (*manifest.Manifest, error) {
 	return parsed, err
 }
 
-// Approve activates the committed manifest. If hash is not empty, it must be
-// the one of that manifest: only what was reviewed can be approved.
+// Target returns the manifest offered to the approval of the owner, which edits
+// start from: the committed one, with the whole workspace open. Only manifests
+// that share folders one by one, as all did before Share existed, differ from
+// their committed version. Reading it changes nothing.
+func (m *Manager) Target(ctx context.Context, name string) (*manifest.Manifest, error) {
+	raw, parsed, err := m.Committed(ctx, name)
+	if err != nil || parsed.Share != nil {
+		return parsed, err
+	}
+	_, parsed, err = rewrite(name, raw, parsed, nil)
+	return parsed, err
+}
+
+// Approve activates a manifest. Without hash, it is the committed one, as is.
+// Else, it is the one having this hash, the committed manifest or its Target,
+// then committed: only what was reviewed can be approved.
 func (m *Manager) Approve(ctx context.Context, name, hash string) (*manifest.Manifest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	raw, parsed, err := m.Committed(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	if hash != "" && hash != parsed.Hash() {
-		return nil, ErrChanged
+		if parsed.Share != nil {
+			return nil, ErrChanged
+		}
+		opened, target, err := rewrite(name, raw, parsed, nil)
+		if err != nil {
+			return nil, err
+		}
+		if hash != target.Hash() {
+			return nil, ErrChanged
+		}
+		if err := m.commit(ctx, name, raw, opened, "Ouvre tout l'espace"); err != nil {
+			return nil, err
+		}
+		raw = opened
 	}
 	return m.store.Approve(ctx, raw)
 }
@@ -109,9 +138,6 @@ func (m *Manager) Approve(ctx context.Context, name, hash string) (*manifest.Man
 // AddMount commits a manifest with one more mount. It is not approved.
 func (m *Manager) AddMount(ctx context.Context, name string, mt manifest.Mount) error {
 	return m.edit(ctx, name, "Monte "+mt.Path, func(doc *yaml.Node) error {
-		if mt.Write != nil && !*mt.Write && field(doc, "share") == nil {
-			mt.Write = nil // This is the default.
-		}
 		var item yaml.Node
 		if err := item.Encode(struct {
 			Path     string            `yaml:"path"`
@@ -165,7 +191,7 @@ func (m *Manager) UpdateRoot(ctx context.Context, name, path, index, mcp string,
 			if err := n.Encode(v); err != nil {
 				return err
 			}
-			if k == "exclude" && len(exclude) == 0 || k == "write" && !write && field(doc, "share") == nil {
+			if k == "exclude" && len(exclude) == 0 {
 				removeField(list.Content[i], k)
 				continue
 			}
@@ -196,37 +222,34 @@ func (m *Manager) ExcludeFolders(ctx context.Context, name, path string, folders
 	})
 }
 
-// ShareSpace commits the opening of the whole workspace to its connections:
-// mounts and outputs lose their own rights, not their exclusions. A nil share
-// ends it. The new manifest is not approved.
-func (m *Manager) ShareSpace(ctx context.Context, name string, share *manifest.Share) error {
-	message := "Partage tout l'espace"
-	if share == nil {
-		message = "Arrête le partage de tout l'espace"
-	}
-	return m.edit(ctx, name, message, func(doc *yaml.Node) error {
-		if share == nil {
-			removeField(doc, "share")
-			return nil
-		}
-		var n yaml.Node
-		if err := n.Encode(share); err != nil {
-			return err
-		}
-		setField(doc, "share", &n)
-		for _, key := range []string{"mounts", "outputs"} {
-			list := field(doc, key)
-			if list == nil {
-				continue
-			}
-			for _, item := range list.Content {
-				for _, k := range []string{"index", "mcp", "write"} {
-					removeField(item, k)
-				}
-			}
-		}
-		return nil
+// ShareSpace commits the same rights for the whole workspace: mounts and
+// outputs lose their own, not their exclusions. The new manifest is not approved.
+func (m *Manager) ShareSpace(ctx context.Context, name string, share manifest.Share) error {
+	return m.edit(ctx, name, "Partage tout l'espace", func(doc *yaml.Node) error {
+		return setShare(doc, share, "index", "mcp", "write")
 	})
+}
+
+// setShare gives rights on the whole workspace. Mounts and outputs lose the
+// given keys, hence follow it.
+func setShare(doc *yaml.Node, share manifest.Share, inherited ...string) error {
+	var n yaml.Node
+	if err := n.Encode(share); err != nil {
+		return err
+	}
+	setField(doc, "share", &n)
+	for _, key := range []string{"mounts", "outputs"} {
+		list := field(doc, key)
+		if list == nil {
+			continue
+		}
+		for _, item := range list.Content {
+			for _, k := range inherited {
+				removeField(item, k)
+			}
+		}
+	}
+	return nil
 }
 
 // RemoveRoot commits a manifest without a mount or an output. No file is
@@ -249,27 +272,48 @@ func (m *Manager) RemoveRoot(ctx context.Context, name, path string) error {
 func (m *Manager) edit(ctx context.Context, name, message string, change func(doc *yaml.Node) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	raw, _, err := m.Committed(ctx, name)
+	raw, parsed, err := m.Committed(ctx, name)
 	if err != nil {
 		return err
 	}
+	updated, _, err := rewrite(name, raw, parsed, change)
+	if err != nil {
+		return err
+	}
+	return m.commit(ctx, name, raw, updated, message)
+}
+
+// rewrite opens the whole workspace if the manifest does not, then applies a
+// change, if any. Assistants see everything the same way, but do not get the
+// right to write where they did not have it.
+func rewrite(name string, raw []byte, parsed *manifest.Manifest, change func(doc *yaml.Node) error) ([]byte, *manifest.Manifest, error) {
 	var file yaml.Node
 	if err := yaml.Load(raw, &file); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if file.Kind != yaml.DocumentNode || len(file.Content) != 1 || file.Content[0].Kind != yaml.MappingNode {
-		return errors.New("structure du manifeste inattendue")
+		return nil, nil, errors.New("structure du manifeste inattendue")
 	}
-	if err := change(file.Content[0]); err != nil {
-		return err
+	doc := file.Content[0]
+	if parsed.Share == nil {
+		if err := setShare(doc, manifest.Share{Index: manifest.IndexFulltext, MCP: manifest.MCPExcerpts}, "index", "mcp"); err != nil {
+			return nil, nil, err
+		}
+	}
+	if change != nil {
+		if err := change(doc); err != nil {
+			return nil, nil, err
+		}
 	}
 	updated, err := yaml.Dump(&file)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	if _, err := parse(name, updated); err != nil {
-		return err
-	}
+	parsed, err = parse(name, updated)
+	return updated, parsed, err
+}
+
+func (m *Manager) commit(ctx context.Context, name string, raw, updated []byte, message string) error {
 	repo, err := m.Repo(name)
 	if err != nil {
 		return err
