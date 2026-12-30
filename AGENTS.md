@@ -37,7 +37,8 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
    modifie que par `cloud.Volume`, qui vérifie en direct le dossier et la version. Jamais de suppression définitive.
    Les outils MCP sont les mêmes pour tous les stockages.
 5. **Git : contenu commité seulement**, jamais l'arbre de travail, lors de l'indexation.
-6. **Journaux sans données** : ni jeton, ni requête, ni nom de fichier, ni texte lu.
+6. **Journaux sans données** : ni jeton, ni requête, ni nom de fichier, ni texte lu. Seul l'historique du propriétaire (`control.Event`, dans
+   `control.db`) garde les chemins et les noms ; il n'a jamais de requête, de texte ni de jeton, et n'est montré qu'à lui.
 7. **La console n'est jamais publiée sans connexion du propriétaire** : port séparé de `/mcp`, HTTPS, adresses de
    `GITDRIVE_OWNER_EMAILS` ou clé d'accès, aucun script, politique de contenu stricte.
 8. **Rien n'est coupé en silence** : renvoyer un curseur ou un avertissement. Réponse MCP de 64 Kio au plus.

@@ -119,7 +119,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case command == "account folders" && (len(args) == 3 || len(args) == 4):
 		return a.accountFolders(ctx, args[2], append(args, "root")[3])
 	case command == "account remove" && len(args) == 3:
-		return a.store.RemoveAccount(ctx, args[2])
+		return a.accountRemove(ctx, args[2])
 	case command == "console key" && len(args) == 2:
 		return a.consoleKey(ctx)
 	case command == "token create":
@@ -127,7 +127,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case command == "token list" && len(args) == 2:
 		return a.tokenList(ctx)
 	case command == "token revoke" && len(args) == 3:
-		return a.store.Revoke(ctx, args[2])
+		return a.tokenRevoke(ctx, args[2])
 	case args[0] == "workspace" && len(args) == 3:
 		switch args[1] {
 		case "init":
@@ -225,11 +225,21 @@ func publicURL(address string) (*url.URL, error) {
 	return u, nil
 }
 
+// done adds an administration command to the history shown by the console. The
+// command was run, even if this fails.
+func (a *app) done(ctx context.Context, e control.Event) {
+	e.Person = control.ByCommand
+	if err := a.store.Record(ctx, e); err != nil {
+		fmt.Fprintf(a.out, "Attention : action faite, mais absente de l'historique : %v\n", err)
+	}
+}
+
 func (a *app) consoleKey(ctx context.Context) error {
 	key, err := a.store.NewConsoleKey(ctx)
 	if err != nil {
 		return err
 	}
+	a.done(ctx, control.Event{Action: control.ActionReplaceConsoleKey})
 	fmt.Fprintf(a.out, "Clé d'accès à la console, affichée une seule fois. Les sessions ouvertes sont fermées :\n%s\n", key)
 	return nil
 }
@@ -270,6 +280,7 @@ func (a *app) workspaceInit(ctx context.Context, name string) error {
 	if err := a.spaces.Init(ctx, name); err != nil {
 		return err
 	}
+	a.done(ctx, control.Event{Workspace: name, Action: control.ActionCreateSpace})
 	fmt.Fprintf(a.out, "Espace %s créé dans %s. Il est ouvert en entier aux connexions créées\n"+
 		"avec « gitdrive token create -workspace %s -name CLIENT ». Pour restreindre ces droits : modifier\n%s, commiter, puis lancer « gitdrive workspace approve %s ».\n",
 		name, filepath.Join(a.reposDir, name), name, manifest.FileName, name)
@@ -323,6 +334,7 @@ func (a *app) workspaceApprove(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	a.done(ctx, control.Event{Workspace: name, Action: control.ActionApprove, Path: manifest.SpacePath})
 	fmt.Fprintln(a.out, "Politique activée :")
 	a.printPolicy(m)
 	return nil
@@ -344,8 +356,25 @@ func (a *app) tokenCreate(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	a.done(ctx, control.Event{Workspace: c.Workspace, Action: control.ActionCreateConnection, Detail: c.Name})
 	fmt.Fprintf(a.out, "Connexion %s, valable jusqu'au %s.\nJeton, affiché une seule fois :\n%s\n",
 		c.ID, c.Expires.Format(time.RFC3339), token)
+	return nil
+}
+
+func (a *app) tokenRevoke(ctx context.Context, id string) error {
+	conns, err := a.store.Connections(ctx)
+	if err == nil {
+		err = a.store.Revoke(ctx, id)
+	}
+	if err != nil {
+		return err
+	}
+	for _, c := range conns {
+		if c.ID == id && !c.Revoked {
+			a.done(ctx, control.Event{Workspace: c.Workspace, Action: control.ActionRevokeConnection, Detail: c.Name})
+		}
+	}
 	return nil
 }
 

@@ -86,6 +86,7 @@ type Config struct {
 
 type session struct {
 	keyHash string
+	person  string // Who opened it, for the history.
 	expires time.Time
 	// Guarded by console.mu.
 	notice  string
@@ -168,6 +169,7 @@ func New(cfg Config) http.Handler {
 		"GET /spaces/{ws}/share":             c.share,
 		"GET /spaces/{ws}/sharing":           c.sharing,
 		"GET /spaces/{ws}/connections":       c.connections,
+		"GET /spaces/{ws}/activity":          c.activity,
 		"POST /spaces/{ws}/approve":          c.approve,
 		"POST /spaces/{ws}/share-space":      c.shareSpace,
 		"POST /spaces/{ws}/mounts":           c.shareFolder,
@@ -249,15 +251,22 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil || !control.CheckConsoleKey(strings.TrimSpace(r.PostFormValue("key")), hash) {
-		c.Logger.Warn("console login refused")
+		c.refuse(r, "")
 		c.loginPage(w, r, http.StatusForbidden, "Clé refusée.")
 		return
 	}
-	c.open(w, r, hash)
+	c.open(w, r, hash, control.ByKey)
+}
+
+// refuse reports a failed login. person is a verified address, if any.
+func (c *console) refuse(r *http.Request, person string) {
+	c.Logger.Warn("console login refused")
+	// Counted together: strangers must not fill the history.
+	c.record(r.Context(), control.Event{Person: person, Action: control.ActionConnect, Result: control.Refused, Repeats: true})
 }
 
 // open starts a session, closed when the console key changes.
-func (c *console) open(w http.ResponseWriter, r *http.Request, hash string) {
+func (c *console) open(w http.ResponseWriter, r *http.Request, hash, person string) {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	id := base64.RawURLEncoding.EncodeToString(b)
@@ -268,9 +277,10 @@ func (c *console) open(w http.ResponseWriter, r *http.Request, hash string) {
 			delete(c.sessions, k)
 		}
 	}
-	c.sessions[id] = &session{keyHash: hash, expires: now.Add(sessionTTL)}
+	c.sessions[id] = &session{keyHash: hash, person: person, expires: now.Add(sessionTTL)}
 	c.mu.Unlock()
 	c.Logger.Info("console login")
+	c.record(r.Context(), control.Event{Person: person, Action: control.ActionConnect})
 	c.setCookie(w, r, cookieName, id, sessionTTL)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

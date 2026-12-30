@@ -320,6 +320,9 @@ func (ss *session) folder(ctx context.Context, id string) (string, manifest.Root
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", manifest.Root{}, err
 	}
+	if err == nil {
+		touch(ctx, p)
+	}
 	r, ok := ss.roots[root]
 	if err != nil || !ok {
 		return "", manifest.Root{}, errNotFound
@@ -679,7 +682,9 @@ func (s *Service) Search(ctx context.Context, conn *control.Connection, req Sear
 	}
 	var selected map[string]bool
 	scope := ""
-	if len(req.FolderIDs) > 0 {
+	if len(req.FolderIDs) == 0 {
+		touch(ctx, manifest.SpacePath)
+	} else {
 		selected = map[string]bool{}
 		var parts []string
 		for _, id := range req.FolderIDs {
@@ -810,6 +815,9 @@ func (s *Service) Fetch(ctx context.Context, conn *control.Connection, req Fetch
 FROM documents WHERE id = ?`, req.ID).Scan(&out.Title, &p, &root, &out.Version, &out.IndexedAt, &status, &reason, &chars, &out.URL)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
+	}
+	if err == nil {
+		touch(ctx, p)
 	}
 	if _, err := ss.readable(root); err != nil { // No root has an empty path.
 		return nil, err

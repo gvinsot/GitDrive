@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/gitrepo"
 )
 
@@ -61,6 +63,30 @@ func TestAdministration(t *testing.T) {
 	if second := must("console", "key"); !strings.Contains(first, "\ngdc_") || first == second {
 		t.Error(first, second)
 	}
+	// All of that, and nothing else, is in the history shown by the console.
+	history := func() (out []string) {
+		store, err := control.Open(filepath.Join("data", "db", "control.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		events, _, err := store.Events(t.Context(), "atlas", "", control.EventPosition{}, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range slices.Backward(events) {
+			if e.Person != control.ByCommand {
+				t.Errorf("%+v", e)
+			}
+			out = append(out, strings.TrimSpace(e.Action+" "+e.Detail))
+		}
+		return out
+	}
+	done := []string{control.ActionCreateSpace, control.ActionApprove, control.ActionCreateConnection + " test", control.ActionRevokeConnection + " test",
+		control.ActionReplaceConsoleKey, control.ActionReplaceConsoleKey}
+	if got := history(); !slices.Equal(got, done) {
+		t.Errorf("history %q", got)
+	}
 	for _, args := range [][]string{
 		{"workspace", "init", "atlas"}, {"workspace", "init", "../x"}, {"token", "revoke", "conn_x"},
 		{"account", "add", "google", "perso"}, {"account", "add", "dropbox", "perso"},
@@ -71,6 +97,9 @@ func TestAdministration(t *testing.T) {
 		if _, err := cli(args...); err == nil {
 			t.Errorf("%v accepted", args)
 		}
+	}
+	if got := history(); len(got) != len(done) {
+		t.Errorf("history %q", got)
 	}
 }
 

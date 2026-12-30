@@ -116,6 +116,9 @@ func (s *Service) track(ctx context.Context, conn *control.Connection, id string
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	if err == nil {
+		touch(ctx, t.path)
+	}
 	r, err := ss.readable(root)
 	if err != nil {
 		return nil, err

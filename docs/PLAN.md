@@ -72,6 +72,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [x] Lecture mise en forme : Markdown, JSON, YAML, CSV, texte des PDF, DOCX et XLSX
 - [x] Aperçu des formats que le navigateur affiche (images, son, vidéo, PDF, pages web), dans Git et dans les drives
 - [x] Historique d'un fichier : versions précédentes et différences entre textes, dans Git et dans les drives
+- [x] Historique de l'espace : connexions et actions des assistants et du propriétaire, sur tout l'espace ou sur le dossier ouvert
 - [x] Création d'un dossier local, d'un montage Google Drive ou OneDrive, ou d'un sous-dépôt Git
 - [x] Connexion d'un compte et ajout d'un dossier de drive dans une seule fenêtre, sans quitter le dossier ouvert
 - [x] Drive monté en entier, ou en entier sauf des dossiers choisis (`exclude_folders`), et retrait d'un drive, même inaccessible
@@ -102,7 +103,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 ### Lot 4 — Production et exploitation
 
 - [ ] `propose_change`, `get_change`, revue du diff, approbation liée à l'empreinte
-- [ ] Audit en base avec conservation de 30 jours et purge
+- [x] Audit en base avec conservation de 30 jours et purge automatique, consultable dans la console
 - [ ] Sauvegarde, restauration, seuil d'espace disque
 - [ ] Recette complète et publication d'une image versionnée
 
@@ -184,7 +185,8 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - La console ne chiffre pas ses échanges : y accéder depuis la machine, ou par un tunnel SSH ou un proxy HTTPS privé.
 - Les sessions sont en mémoire : un redémarrage déconnecte. Il n'y a qu'un propriétaire.
 - Les formats d'une sortie et le compte d'un montage se modifient dans le manifeste, pas dans la console.
-- Le journal d'audit n'est pas consultable dans la console (lot 4).
+- L'historique de l'espace ne contient pas ce qui est fait directement dans Git ou dans les drives. Il suit les chemins : un élément renommé
+  recommence le sien, et deux homonymes de Google Drive partagent le même. Il ne s'efface pas à la demande et ne s'exporte pas.
 
 ## Limites connues du lot 2a
 
@@ -210,7 +212,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Lire les anciennes versions d'un fichier ordinaire de Google Drive dépend de Google, voir
   [CONNECTEURS.md](CONNECTEURS.md#versions-précédentes). Les API de versions n'ont été essayées que contre des serveurs simulés.
 - `describe_workspace` ne renvoie ni profils ni quotas. Les filtres portent sur l'extension et la date, pas encore sur le type.
-- Le journal d'appels sort sur la sortie standard. Sa conservation dépend de l'hôte.
+- Le journal d'appels sort sur la sortie standard, sans nom de fichier. Sa conservation dépend de l'hôte. L'historique de la console est distinct.
 - Aucune mesure de performance n'a été réalisée.
 
 ## Décisions prises

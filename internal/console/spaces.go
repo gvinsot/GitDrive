@@ -103,6 +103,7 @@ func (c *console) createSpace(r *request) (*result, error) {
 	if err := c.Spaces.Init(r.Context(), name); err != nil {
 		return nil, userError{err.Error()}
 	}
+	c.done(r, control.Event{Workspace: name, Action: control.ActionCreateSpace})
 	return &result{redirect: link([]string{"spaces", name}), notice: "Espace créé. Il est ouvert en entier aux connexions que vous créerez, et à elles seules."}, nil
 }
 
@@ -272,6 +273,7 @@ func (c *console) shareSpace(r *request) (*result, error) {
 	if err := c.Spaces.ShareSpace(r.Context(), ws, share); err != nil {
 		return nil, userError{err.Error()}
 	}
+	c.done(r, control.Event{Action: control.ActionSetRights, Path: manifest.SpacePath})
 	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: toApprove}, nil
 }
 
@@ -329,6 +331,7 @@ func (c *console) approve(r *request) (*result, error) {
 	if _, err := c.Spaces.Approve(r.Context(), ws, hash); err != nil {
 		return nil, userError{err.Error()}
 	}
+	c.done(r, control.Event{Action: control.ActionApprove, Path: manifest.SpacePath})
 	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: "Droits activés. L'index se met à jour dans quelques secondes."}, nil
 }
 
@@ -356,6 +359,7 @@ func (c *console) shareFolder(r *request) (*result, error) {
 	if err := c.Spaces.AddMount(r.Context(), ws, m); err != nil {
 		return nil, userError{err.Error()}
 	}
+	c.done(r, control.Event{Action: control.ActionSetRights, Path: m.Path})
 	return &result{redirect: filesLink(ws, m.Path), notice: toApprove}, nil
 }
 
@@ -439,6 +443,7 @@ func (c *console) updateRoot(r *request) (*result, error) {
 		patterns(r.PostFormValue("exclude"))); err != nil {
 		return nil, userError{err.Error()}
 	}
+	c.done(r, control.Event{Action: control.ActionSetRights, Path: path})
 	return &result{redirect: link([]string{"spaces", ws, "sharing"}), notice: toApprove}, nil
 }
 
@@ -455,7 +460,11 @@ func (c *console) removeRoot(r *request) (*result, error) {
 	if err := c.Spaces.RemoveRoot(r.Context(), ws, p); err != nil {
 		return nil, userError{err.Error()}
 	}
-	notice := toApprove + " Aucun fichier n'est supprimé."
+	action, notice := control.ActionRemoveRights, toApprove+" Aucun fichier n'est supprimé."
+	if rt.Provider != manifest.ProviderGit {
+		action = control.ActionRemoveMount
+	}
+	c.done(r, control.Event{Action: action, Path: p})
 	if rt.Provider != manifest.ProviderGit {
 		notice = "« " + path.Base(p) + " » est retiré de l'espace. Aucun de ses fichiers n'est supprimé."
 		before, ok := activeRoot(active, target.Roots(), p)
@@ -518,6 +527,7 @@ func (c *console) renameRoot(r *request) (*result, error) {
 		res.problem = problem
 		return res, nil
 	}
+	c.done(r, control.Event{Action: control.ActionRenameMount, Path: rt.Path, Target: p})
 	notice := "« " + path.Base(rt.Path) + " » s'appelle maintenant « " + name + " »."
 	active, target, err := c.policies(ctx, ws)
 	if err != nil {
@@ -542,16 +552,19 @@ func (c *console) createConnection(r *request) (*result, error) {
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
+	c.done(r, control.Event{Action: control.ActionCreateConnection, Detail: conn.Name})
 	return &result{page: "token", title: "Nouvelle connexion", space: ws, section: "connections", data: map[string]any{"Space": ws, "Connection": conn, "Token": token}}, nil
 }
 
 func (c *console) revokeConnection(r *request) (*result, error) {
 	ws := r.PathValue("ws")
-	if _, err := c.Store.Connection(r.Context(), ws, r.PathValue("id")); err != nil {
+	conn, err := c.Store.Connection(r.Context(), ws, r.PathValue("id"))
+	if err != nil {
 		return nil, err
 	}
-	if err := c.Store.Revoke(r.Context(), r.PathValue("id")); err != nil {
+	if err := c.Store.Revoke(r.Context(), conn.ID); err != nil {
 		return nil, err
 	}
+	c.done(r, control.Event{Action: control.ActionRevokeConnection, Detail: conn.Name})
 	return &result{redirect: link([]string{"spaces", ws, "connections"}), notice: "Connexion révoquée."}, nil
 }

@@ -420,7 +420,7 @@ Les écritures directes ne passent pas par un brouillon. Elles exigent trois acc
 
 ### 8.3 Exploitation privée
 
-Chiffrer les secrets persistants avec une clé fournie hors du volume de données. Protéger les volumes et sauvegardes au niveau de l’hôte. Conserver par défaut 30 jours d’audit avec l’identité de connexion, l’outil, les identifiants opaques, le volume restitué, la décision d’autorisation, la durée et les erreurs. Exclure les jetons, les textes lus, les requêtes brutes et les URL temporaires. Prévoir une purge manuelle depuis la console.
+Chiffrer les secrets persistants avec une clé fournie hors du volume de données. Protéger les volumes et sauvegardes au niveau de l’hôte. Conserver par défaut 30 jours d’audit avec l’identité de connexion, l’outil, les chemins concernés, la décision d’autorisation et les erreurs, dans la base privée et pour le propriétaire seulement (annexe B). Le journal technique donne en plus la durée et le volume restitué, sans aucun nom de fichier. Exclure des deux les jetons, les textes lus, les requêtes brutes et les URL temporaires. Prévoir une purge manuelle depuis la console.
 
 ## 9. Architecture et déploiement
 
@@ -553,3 +553,4 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 | Droits demandés aux fournisseurs | Toujours l’écriture, dès la connexion du compte : `Files.ReadWrite` et `drive` (30 décembre 2026) | Plus de connexion limitée à la lecture. Les assistants n’écrivent toujours qu’avec `write` dans la politique approuvée et la portée `content.write` |
 | Portée d’une connexion MCP | Un espace entier (30 décembre 2026) | Clé `share` du manifeste, active dans les nouveaux espaces. Les espaces existants l’activent par une approbation |
 | Vue des assistants | Tout l’espace, de façon uniforme (30 décembre 2026) | Plus de partage dossier par dossier dans la console. L’ouverture des anciens espaces est préparée d’office et attend une seule approbation. Un dossier peut garder ses propres droits |
+| Historique | Connexions et actions de l’espace dans la console, filtrables sur le dossier ouvert (30 décembre 2026) | L’audit de la section 8.3 garde des chemins au lieu d’identifiants opaques. Il inclut les actions du propriétaire dans la console |

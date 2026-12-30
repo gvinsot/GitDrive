@@ -570,7 +570,9 @@ func (c *console) createFile(r *request) (*result, error) {
 			content = "{}\n"
 		}
 		if r.PostFormValue("item") == "" {
-			err = c.Spaces.CreateFile(r.Context(), ws, p, []byte(content))
+			if err = c.Spaces.CreateFile(r.Context(), ws, p, []byte(content)); err == nil {
+				c.done(r, control.Event{Action: control.ActionCreateFile, Path: p})
+			}
 		} else {
 			var ch cloud.Change
 			if ch, err = c.createOnDrive(r, path.Base(p), []byte(content)); err == nil {
@@ -611,14 +613,20 @@ func anything([]string, bool) bool { return true }
 // createOnDrive creates a file, or a folder if content is nil, in the folder
 // of a drive given by the form.
 func (c *console) createOnDrive(r *request, name string, content []byte) (cloud.Change, error) {
-	v, err := c.volume(r.Context(), r.PathValue("ws"), r.PostFormValue("in"))
+	mount, action := r.PostFormValue("in"), control.ActionCreateFile
+	v, err := c.volume(r.Context(), r.PathValue("ws"), mount)
 	if err != nil {
 		return cloud.Change{}, err
 	}
+	var ch cloud.Change
 	if content == nil {
-		return v.CreateFolder(r.Context(), r.PostFormValue("item"), name, anything)
+		action = control.ActionCreateFolder
+		ch, err = v.CreateFolder(r.Context(), r.PostFormValue("item"), name, anything)
+	} else {
+		ch, err = v.CreateFile(r.Context(), r.PostFormValue("item"), name, content, anything)
 	}
-	return v.CreateFile(r.Context(), r.PostFormValue("item"), name, content, anything)
+	c.changed(r, action, mount, ch, err)
+	return ch, err
 }
 
 // saveOnDrive replaces an edited text. If it is refused, the text is given back.
@@ -631,7 +639,9 @@ func (c *console) saveOnDrive(r *request, s sharing) (*result, error) {
 		err = userError{"Ce texte est trop long ou contient des caractères interdits"}
 	}
 	if err == nil {
-		_, err = v.Replace(ctx, id, blob, func(old []byte) []byte { return keepBreaks(old, text) }, anything)
+		var ch cloud.Change
+		ch, err = v.Replace(ctx, id, blob, func(old []byte) []byte { return keepBreaks(old, text) }, anything)
+		c.changed(r, control.ActionUpdateFile, p, ch, err)
 	}
 	if err == nil {
 		return &result{redirect: here, notice: "Fichier enregistré."}, nil
@@ -697,6 +707,7 @@ func (c *console) saveFile(r *request) (*result, error) {
 		err = c.Spaces.SaveFile(ctx, ws, p, blob, []byte(content), message)
 	}
 	if err == nil {
+		c.done(r, control.Event{Action: control.ActionUpdateFile, Path: p})
 		return &result{redirect: filesLink(ws, p), notice: "Fichier enregistré."}, nil
 	}
 	conflict := errors.Is(err, gitrepo.ErrConflict)
@@ -714,10 +725,13 @@ func (c *console) saveFile(r *request) (*result, error) {
 
 // deleteItem deletes a file, or a folder with all it holds.
 func (c *console) deleteItem(r *request) (*result, error) {
-	ws, p := r.PathValue("ws"), r.PostFormValue("path")
+	ws, p, action := r.PathValue("ws"), r.PostFormValue("path"), control.ActionDeleteFile
 	active, err := c.Store.Policy(r.Context(), ws)
 	if err != nil {
 		return nil, err
+	}
+	if r.PostFormValue("folder") != "" {
+		action = control.ActionDeleteFolder
 	}
 	if id := r.PostFormValue("item"); id != "" {
 		v, err := c.volume(r.Context(), ws, p)
@@ -725,11 +739,12 @@ func (c *console) deleteItem(r *request) (*result, error) {
 			return nil, explained(err)
 		}
 		var ch cloud.Change
-		if r.PostFormValue("folder") != "" {
+		if action == control.ActionDeleteFolder {
 			ch, err = v.TrashTree(r.Context(), id)
 		} else {
 			ch, err = v.Trash(r.Context(), id, r.PostFormValue("blob"), anything)
 		}
+		c.changed(r, action, p, ch, err)
 		if err != nil {
 			return nil, explained(err)
 		}
@@ -739,6 +754,7 @@ func (c *console) deleteItem(r *request) (*result, error) {
 	if err := c.Spaces.Delete(r.Context(), ws, p, held...); err != nil {
 		return nil, explained(err)
 	}
+	c.done(r, control.Event{Action: action, Path: p})
 	res := &result{redirect: filesLink(ws, parent(p)), notice: "« " + path.Base(p) + " » est supprimé. Il reste dans l'historique Git."}
 	for _, rt := range active.Roots() {
 		if rt.Provider != manifest.ProviderGit && rt.MCP != manifest.MCPOff && slices.Contains(held, rt.Path) {
@@ -786,7 +802,9 @@ func (c *console) createFolder(r *request) (*result, error) {
 				}
 				break
 			}
-			err = c.Spaces.CreateFolder(ctx, ws, p)
+			if err = c.Spaces.CreateFolder(ctx, ws, p); err == nil {
+				c.done(r, control.Event{Action: control.ActionCreateFolder, Path: p})
+			}
 			res.notice = "Dossier créé."
 		case manifest.ProviderRepository:
 			address := strings.TrimSpace(r.PostFormValue("url"))
@@ -795,7 +813,9 @@ func (c *console) createFolder(r *request) (*result, error) {
 				break
 			}
 			res.notice = "Sous-dépôt créé. Il suivra le partage de tout l'espace dès que vous l'aurez approuvé."
-			err = c.Spaces.AddRepository(ctx, ws, manifest.Mount{Path: p, URL: address})
+			if err = c.Spaces.AddRepository(ctx, ws, manifest.Mount{Path: p, URL: address}); err == nil {
+				c.done(r, control.Event{Action: control.ActionAddMount, Path: p, Detail: label(manifest.ProviderRepository)})
+			}
 		default:
 			return nil, userError{"Type de dossier inconnu."}
 		}
@@ -823,6 +843,7 @@ func (c *console) refreshMount(r *request) (*result, error) {
 	if err := c.Spaces.Refresh(r.Context(), ws, rt.Mount()); err != nil {
 		return nil, explained(err)
 	}
+	c.done(r, control.Event{Action: control.ActionRefreshMount, Path: p})
 	return &result{redirect: filesLink(ws, p), notice: "Copie à jour avec le dépôt distant."}, nil
 }
 
@@ -892,7 +913,7 @@ func openFolders(ws, mount string, trail []cloud.Item) (out []crumb) {
 // nav is the frame of the pages of a workspace.
 type nav struct {
 	Space, Section, Query string
-	Accounts              string // Address of the accounts, beside the open folder.
+	Accounts, Activity    string // Addresses that keep the open folder.
 	Spaces                []string
 	Tree                  navNode
 	Pending               bool
@@ -913,7 +934,8 @@ type navNode struct {
 const maxNav = 100
 
 func (c *console) nav(ctx context.Context, res *result) (*nav, error) {
-	n := &nav{Space: res.space, Section: res.section, Accounts: accountsLink(target{Space: res.space, In: res.path, Item: res.item})}
+	here := target{Space: res.space, In: res.path, Item: res.item}
+	n := &nav{Space: res.space, Section: res.section, Accounts: accountsLink(here), Activity: activityLink(here, false, "")}
 	var err error
 	if n.Spaces, err = c.Store.Workspaces(ctx); err != nil {
 		return nil, err

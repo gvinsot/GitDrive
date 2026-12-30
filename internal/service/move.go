@@ -39,6 +39,15 @@ type MoveStatus struct {
 	ID     string `json:"id,omitempty" jsonschema:"identifiant à destination, consulter list_files pour les versions"`
 }
 
+// Outcomes of a move.
+const (
+	StatusMoved       = "moved"
+	StatusCopied      = "copied"
+	StatusPartial     = "partial"
+	StatusUnconfirmed = "unconfirmed"
+	StatusSkipped     = "skipped"
+)
+
 const (
 	maxMoveEntries = 1000
 	maxMoveBytes   = 32 << 20
@@ -75,9 +84,16 @@ func (s *Service) MoveItems(ctx context.Context, conn *control.Connection, req M
 	step, cancel := context.WithTimeout(ctx, writeTime)
 	defer cancel()
 	b, err := s.moveTargets(step, conn, req)
+	trace := traceOf(ctx)
+	trace.moving()
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		for i := range trace.Items { // One per source, in the same order.
+			trace.Items[i].Status = b.out.Items[i].Status
+		}
+	}()
 	if err = b.prepare(step, s); err != nil {
 		return nil, moveError(err)
 	}
@@ -165,7 +181,7 @@ func (s *Service) moveTargets(ctx context.Context, conn *control.Connection, req
 		src := &moveSource{place: pl, folder: folder, version: it.Version}
 		src.Native = pl.root.Remote() && pl.root.Path == dst.root.Path
 		b.sources = append(b.sources, src)
-		b.out.Items = append(b.out.Items, MoveStatus{Status: "skipped"})
+		b.out.Items = append(b.out.Items, MoveStatus{Status: StatusSkipped})
 		targets = append(targets, pl)
 	}
 	for _, pl := range targets {
@@ -412,12 +428,12 @@ func (b *moveBatch) execute(ctx context.Context, s *Service, conn *control.Conne
 		change, err := b.volumes[src.root.Path].TrashMove(ctx, src.Tree, src.moveAllowed)
 		if err != nil {
 			if errors.Is(err, cloud.ErrUncertain) {
-				b.out.Items[i].Status = "unconfirmed"
+				b.out.Items[i].Status = StatusUnconfirmed
 			}
 			return err
 		}
 		b.changes[src.root.Path] = append(b.changes[src.root.Path], change)
-		b.out.Items[i].Status = "moved"
+		b.out.Items[i].Status = StatusMoved
 	}
 	return nil
 }
@@ -436,7 +452,7 @@ func (b *moveBatch) receive(ctx context.Context) error {
 			result.ID = b.dst.remote.RemoteID(changes[0].Item)
 			b.changes[root] = append(b.changes[root], changes...)
 			if src.Native {
-				result.Status = "moved"
+				result.Status = StatusMoved
 				continue
 			}
 			for j, c := range changes {
@@ -445,13 +461,13 @@ func (b *moveBatch) receive(ctx context.Context) error {
 				}
 			}
 			if len(changes) == len(src.Tree) {
-				result.Status = "copied"
+				result.Status = StatusCopied
 				continue
 			}
-			result.Status = "partial"
+			result.Status = StatusPartial
 		}
 		if errors.Is(err, cloud.ErrUncertain) {
-			result.Status = "unconfirmed"
+			result.Status = StatusUnconfirmed
 		}
 		break
 	}
@@ -520,11 +536,11 @@ func (b *moveBatch) commit(ctx context.Context, s *Service, conn *control.Connec
 		x := s.indexes(conn.Workspace)
 		for i, src := range b.sources {
 			p := manifest.Join(b.dst.path, src.Tree[0].Name)
-			b.out.Items[i] = MoveStatus{Status: "copied", ID: x.PathID(p, src.folder)}
+			b.out.Items[i] = MoveStatus{Status: StatusCopied, ID: x.PathID(p, src.folder)}
 		}
 	}
 	for _, i := range remove {
-		b.out.Items[i].Status = "moved"
+		b.out.Items[i].Status = StatusMoved
 	}
 	return nil
 }

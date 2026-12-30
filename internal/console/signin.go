@@ -143,7 +143,7 @@ func (c *console) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil || !slices.ContainsFunc(c.Owners, func(o string) bool { return strings.EqualFold(o, email) }) {
-		c.Logger.Warn("console login refused")
+		c.refuse(r, email)
 		c.loginPage(w, r, http.StatusForbidden, "Ce compte n'est pas autorisé à administrer ce serveur.")
 		return
 	}
@@ -152,7 +152,7 @@ func (c *console) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		c.internal(w, "GET "+callbackPath, err)
 		return
 	}
-	c.open(w, r, hash)
+	c.open(w, r, hash, email)
 }
 
 // accountCallback receives the authorization of a drive.

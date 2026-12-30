@@ -14,7 +14,7 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/extract` | Octets → fragments citables (texte, PDF, DOCX, XLSX) | `Document`, `ParserVersion` |
 | `internal/diff` | Différences entre deux textes, ligne par ligne, en temps et mémoire bornés | `Compare`, `Diff.String` |
 | `internal/gitrepo` | Dépôts des espaces et sous-dépôts, par l'exécutable `git` | `Repo.Files`, `Repo.History`, `Repo.Apply`, `Repo.Mirror` |
-| `internal/control` | Base privée : politiques, connexions, comptes, clé de console | `Store` |
+| `internal/control` | Base privée : politiques, connexions, comptes, clé de console, historique | `Store`, `Store.Record`, `Store.Events` |
 | `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector` (lecture, `Versions`), `Volume` (écriture), `Accounts` |
 | `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives), `Remote.Record` (écriture faite) |
 | `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte | `Store`, `Snapshot` |
@@ -94,6 +94,18 @@ les renommages ne sont pas suivis, car l'ancien chemin peut être hors du périm
 nommer d'autres fichiers ; la console les montre au propriétaire. `cloud.Version` contient un `Item` que `Read` et `Stream` acceptent tel quel :
 `Item.past` y désigne l'ancien contenu. Pour un document Google natif, le jeton n'est envoyé qu'à `cloud.GoogleExport`.
 
+**Historique de l'espace.** La table `events` de `control.db` garde qui a fait quoi, où et avec quel résultat, pour le propriétaire seulement
+(`console/activity.go`). Elle contient des chemins, jamais de requête, de texte ni de jeton, et le journal de la sortie standard reste sans nom.
+
+- Outil MCP : `addTool` place une `service.Trace` dans le contexte. Le service y note chaque chemin dès qu'un identifiant est résolu dans le périmètre
+  (`touch`, ou `settle` une fois connu le chemin d'un élément créé), y compris si l'appel est ensuite refusé. `Server.recordCall` écrit un événement par
+  chemin. `recordClient` note les connexions, `recordClosed` les jetons révoqués ou expirés.
+- Console : chaque action faite appelle `console.done`, ou `console.changed` dans un drive, qui garde aussi une écriture non confirmée. Ligne de
+  commande : `done`.
+- Un chemin de drive se construit avec `index.Path`, pour être le même des deux côtés et répondre au filtre par dossier.
+- Un événement `Repeats` (lecture, connexion) s'ajoute à celui de la même heure. `Server.runHistory` efface toutes les heures ce qui dépasse
+  `HistoryDays` ou `HistoryEvents`. Un échec d'enregistrement est journalisé et ne fait pas échouer l'action.
+
 **Lots.** `start_job` valide la demande et l'enregistre. `Server.runJobs` appelle `Service.StepJobs`, qui avance chaque lot d'un pas
 court : d'abord figer la sélection, puis traiter des documents. L'état d'un document et sa contribution sont écrits dans la même
 transaction, ce qui permet de reprendre après un arrêt sans doublon. Avant chaque pas et chaque lecture, `Service.refresh`
@@ -141,7 +153,7 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 
 | Emplacement | Contenu | Reconstructible |
 |---|---|---|
-| `GITDRIVE_DB_DIR/control.db` | Politiques approuvées, empreintes des jetons, comptes chiffrés | Non |
+| `GITDRIVE_DB_DIR/control.db` | Politiques approuvées, empreintes des jetons, comptes chiffrés, historique de 30 jours avec les chemins | Non |
 | `GITDRIVE_DB_DIR/index-ESPACE.db` | Noms, textes, positions de synchronisation | Oui |
 | `GITDRIVE_DB_DIR/jobs-ESPACE.db` | Lots et résultats, effacés après sept jours | Non, mais temporaires |
 | `GITDRIVE_REPOS_DIR/ESPACE` | Dépôt Git de l'espace, avec `.gitdrive.yaml` | Non |
@@ -156,6 +168,7 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 | Écriture dans un stockage | `internal/service/write.go`, `internal/cloud/write.go` (interface `writer`), `internal/workspace/files.go` |
 | Opération par lot | `internal/service/jobs.go` : `normalize`, `permits`, `examine` ; `results.go` pour les vues ; `schemaVersion` de `internal/jobs` |
 | Versions précédentes | `internal/service/versions.go`, `internal/console/history.go`, `internal/cloud/versions.go`, `internal/gitrepo/history.go` |
+| Historique de l'espace | `internal/control/events.go`, `internal/service/trace.go`, `internal/server/history.go`, `internal/console/activity.go`. Une nouvelle action de la console appelle `c.done`, et son nom s'ajoute à `actions` |
 | Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
 | Fournisseur de drive | `internal/cloud` : `Connector` et `Open` ; `internal/manifest` : constantes et validation ; `cmd/gitdrive/account.go` |
 | Clé du manifeste | `internal/manifest`, et l'exemple de la spécification §4.2, vérifié par un test |
@@ -169,4 +182,5 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 `internal/server` porte l'essentiel : `setup` crée un espace complet et un serveur HTTP, `connect` un vrai client MCP, `call`
 exécute un outil et vérifie la taille de la réponse. `bothProviders` rejoue un test sur Google et OneDrive simulés,
 `everyStorage` rejoue les écritures sur chaque stockage, `openConsole` pilote la console. `explorer_test.go` couvre les fichiers et les
-sous-dépôts, avec un vrai serveur HTTPS local, `versions_test.go` les versions précédentes. `control`, `index` et `jobs` n'ont pas de tests propres : ils sont couverts par là.
+sous-dépôts, avec un vrai serveur HTTPS local, `versions_test.go` les versions précédentes, `history_test.go`
+l'historique de l'espace. `index` et `jobs` n'ont pas de tests propres, et `control` n'en a que pour l'historique : le reste est couvert par là.

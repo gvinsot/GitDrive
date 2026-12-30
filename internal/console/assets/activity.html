@@ -1,0 +1,16 @@
+{{define "activity"}}{{template "top" .}}{{with .Data}}
+<div class="toolbar"><h1>Historique</h1>
+{{if .Folder}}<div class="actions"><a class="button quiet" href="{{.Toggle}}">{{if .Only}}{{icon "home"}}Voir tout l'espace{{else}}{{icon "folder"}}Seulement « {{.Name}} »{{end}}</a></div>{{end}}</div>
+<p class="hint">{{if .Only}}Actions sur <strong>{{.Folder}}</strong> et sur tout ce qu'il contient.{{else}}Connexions et actions, dans tout l'espace.{{if not .Folder}} Pour filtrer sur un dossier, l'ouvrir à gauche puis revenir ici.{{end}}{{end}}</p>
+{{if .Days}}<section class="panel flush"><table class="activity"><thead><tr><th>Heure</th><th>Qui</th><th>Action</th><th>Emplacement</th></tr></thead>
+{{range .Days}}<tbody><tr class="date"><th colspan="4" scope="rowgroup">{{.Date}}</th></tr>
+{{range .Deeds}}<tr><td>{{.Time}}</td><td>{{icon (or (and .Assistant "plug") "user")}} {{.Who}} <small>{{.Role}}</small></td>
+<td>{{.Action}}{{if gt .Count 1}} <span class="chip" title="{{.Count}} fois dans l'heure">×{{.Count}}</span>{{end}}{{with .Detail}} <small>{{.}}</small>{{end}}{{with .Failure}} <span class="chip bad">Échec : {{.}}</span>{{end}}{{with .Doubt}} <span class="chip pending">{{.}}</span>{{end}}</td>
+<td>{{template "place" .Path}}{{if .Target.Path}} → {{template "place" .Target}}{{end}}</td></tr>
+{{end}}</tbody>{{end}}</table></section>
+{{else}}<div class="empty">{{icon "history"}}<p>{{if .Only}}Aucune action enregistrée sur ce dossier.{{else}}Aucune action enregistrée.{{end}}</p></div>{{end}}
+{{with .Next}}<p><a class="button quiet" href="{{.}}">Plus ancien</a></p>{{end}}
+<p class="hint">Conservé {{.Kept}} jours, et 100 000 lignes au plus par espace. Dans une même heure, les lectures et connexions identiques forment une seule ligne. Vos consultations dans la console n'y figurent pas, ni ce qui est fait directement dans Git, Google Drive ou OneDrive.</p>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "place"}}{{$name := .Path}}{{if eq .Path "/"}}{{$name = "Tout l'espace"}}{{end}}{{with .URL}}<a href="{{.}}">{{$name}}</a>{{else}}{{$name}}{{end}}{{end}}

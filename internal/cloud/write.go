@@ -97,11 +97,12 @@ type Volume struct {
 // from the mounted folder.
 type Allow func(names []string, folder bool) bool
 
-// Change is the outcome of a change: the item, and the identifier of the
-// mounted folder.
+// Change is the outcome of a change: the item, the names that lead to it from
+// the mounted folder, and the identifier of that folder.
 type Change struct {
 	Folder string
 	Item   Item
+	Names  []string // Not set by moves.
 }
 
 // begin serializes the changes of an account, as Google has no way to make a
@@ -175,7 +176,7 @@ func (v *Volume) create(ctx context.Context, parent, name string, folder bool, a
 		return Change{}, err
 	}
 	it.ParentID = in
-	return Change{top.ID, it}, nil
+	return Change{top.ID, it, append(names, it.Name)}, nil
 }
 
 // find returns a file or a folder inside of the mounted folder, and the names
@@ -192,7 +193,7 @@ func (v *Volume) find(ctx context.Context, id string, folder bool, allow Allow) 
 	if it.Folder != folder || !allow(names, folder) {
 		return Change{}, nil, ErrNotFound
 	}
-	return Change{top.ID, it}, names, nil
+	return Change{top.ID, it, names}, names, nil
 }
 
 // file finds a file in its expected version.

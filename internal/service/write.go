@@ -110,7 +110,9 @@ func (s *Service) writeTarget(ctx context.Context, ss *session, id string, folde
 		pl.path, pl.root, err = ss.folder(ctx, id)
 	} else {
 		var root string
-		err = ss.tx.QueryRowContext(ctx, `SELECT path, root FROM documents WHERE id = ?`, id).Scan(&pl.path, &root)
+		if err = ss.tx.QueryRowContext(ctx, `SELECT path, root FROM documents WHERE id = ?`, id).Scan(&pl.path, &root); err == nil {
+			touch(ctx, pl.path)
+		}
 		ok := false
 		if pl.root, ok = ss.roots[root]; errors.Is(err, sql.ErrNoRows) || err == nil && (!ok || !pl.root.NamesVisible()) {
 			err = errNotFound
@@ -186,6 +188,7 @@ func (s *Service) create(ctx context.Context, conn *control.Connection, parent, 
 	if !cloud.ValidName(name) {
 		return nil, fail(CodeInvalidArgument, "nom invalide : 200 octets au plus, sans espace ni point final, et sans \" * : < > ? / \\ |")
 	}
+	settle(ctx, manifest.Join(pl.path, name))
 	if pl.root.Remote() {
 		return s.onDrive(ctx, pl, content, func(ctx context.Context, v *cloud.Volume) (cloud.Change, error) {
 			if folder {
@@ -383,6 +386,7 @@ func (s *Service) onDrive(ctx context.Context, pl *place, content []byte, do fun
 	if p != "" {
 		out.Path = p
 	}
+	settle(ctx, out.Path)
 	return out, nil
 }
 

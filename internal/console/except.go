@@ -193,6 +193,7 @@ func (c *console) saveExcept(r *request) (*result, error) {
 	if err := c.Spaces.ExcludeFolders(ctx, ws, rt.Path, folders); err != nil {
 		return nil, explained(err)
 	}
+	c.done(r, control.Event{Action: control.ActionExcludeFolders, Path: rt.Path})
 	return &result{redirect: filesLink(ws, rt.Path), notice: toApprove}, nil
 }
 

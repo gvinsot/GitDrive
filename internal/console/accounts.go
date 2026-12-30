@@ -101,9 +101,14 @@ func (c *console) trailTo(ctx context.Context, to target) []crumb {
 }
 
 func (c *console) removeAccount(r *request) (*result, error) {
-	if err := c.Store.RemoveAccount(r.Context(), r.PathValue("alias")); err != nil {
+	acc, err := c.Store.Account(r.Context(), r.PathValue("alias"))
+	if err == nil {
+		err = c.Store.RemoveAccount(r.Context(), acc.Alias)
+	}
+	if err != nil {
 		return nil, err
 	}
+	c.done(r, control.Event{Action: control.ActionRemoveAccount, Detail: acc.Title()})
 	return &result{redirect: accountsLink(accountsOf(r)), notice: "Compte retiré. Ses textes indexés seront effacés à la prochaine vérification."}, nil
 }
 

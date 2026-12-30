@@ -1,5 +1,5 @@
-// Package control stores private server state: approved policies and MCP
-// connections. None of it is ever written to a workspace repository.
+// Package control stores private server state: approved policies, MCP
+// connections and history. None of it is ever written to a workspace repository.
 package control
 
 import (
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS connections (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, workspace TEXT NOT NULL, scopes TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, expires INTEGER NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0
-) STRICT;` + accountsSchema + consoleSchema)
+) STRICT;` + accountsSchema + consoleSchema + eventsSchema)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open %s: %w", file, err)

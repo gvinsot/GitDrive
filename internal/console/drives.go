@@ -269,6 +269,7 @@ func (c *console) finish(r *request, address string) (*result, error) {
 	r.session.pending, r.session.target = nil, target{}
 	c.mu.Unlock()
 	c.Logger.Info("console account connected", "provider", z.Provider)
+	c.done(r, control.Event{Action: control.ActionConnectAccount, Detail: acc.Title()})
 	switch {
 	case to.Accounts:
 		return &result{redirect: accountsLink(to), notice: "Compte connecté. Aucun fichier n'est exposé tant qu'un dossier n'est pas ajouté à un espace."}, nil
@@ -549,6 +550,7 @@ func (c *console) mountDrive(r *request) (*result, error) {
 		}
 		return c.optionsOf(r, p, problem)
 	}
+	c.done(r, control.Event{Action: control.ActionAddMount, Path: m.Path, Detail: p.account.Title()})
 	notice := "« " + path.Base(m.Path) + " » est ajouté en lecture seule. "
 	if p.write {
 		notice = "« " + path.Base(m.Path) + " » est ajouté. "

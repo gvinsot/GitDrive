@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
+	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
 
@@ -49,9 +50,21 @@ func (a *app) accountAdd(ctx context.Context, kind, alias string, in io.Reader) 
 	if err != nil {
 		return err
 	}
+	a.done(ctx, control.Event{Action: control.ActionConnectAccount, Detail: acc.Title()})
 	fmt.Fprintf(a.out, "\nCompte %s connecté (%s). Aucun fichier n'est exposé tant qu'un dossier n'est pas monté.\n"+
 		"Lister ses dossiers : gitdrive account folders %s\n", acc.Alias, acc.Identity, acc.Alias)
 	return nil
+}
+
+func (a *app) accountRemove(ctx context.Context, alias string) error {
+	acc, err := a.store.Account(ctx, alias)
+	if err == nil {
+		err = a.store.RemoveAccount(ctx, alias)
+	}
+	if err == nil {
+		a.done(ctx, control.Event{Action: control.ActionRemoveAccount, Detail: acc.Title()})
+	}
+	return err
 }
 
 func (a *app) accountList(ctx context.Context) error {

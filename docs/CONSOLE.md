@@ -45,7 +45,8 @@ La colonne de droite liste uniquement les fichiers du dossier ouvert. Si le doss
 « Aucun fichier à ce niveau ».
 
 La page « Comptes », ouverte depuis un espace, garde cette colonne dépliée sur le dossier que vous consultiez, y compris pendant la connexion
-ou le retrait d'un compte. Cliquer sur un dossier ramène aux fichiers.
+ou le retrait d'un compte. Cliquer sur un dossier ramène aux fichiers. « Historique », juste en dessous, montre les connexions et les actions, voir
+[Historique de l'espace](#historique-de-lespace).
 
 - **Nouveau → Fichier** : Markdown, YAML, JSON, CSV, texte, ou toute autre extension donnée dans le nom.
 - **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des DOCX et XLSX.
@@ -110,6 +111,33 @@ Une image, un PDF, un document Word ou un tableur n'a que son contenu, sans comp
 L'historique suit le chemin du fichier : dans Git, il recommence après un déplacement ou un changement de nom. Dans un drive, il se limite à ce que
 le fournisseur conserve, voir [CONNECTEURS.md](CONNECTEURS.md#versions-précédentes). Les images d'une ancienne page Markdown ne sont pas affichées,
 car ce seraient celles d'aujourd'hui.
+
+### Historique de l'espace
+
+Le lien **Historique**, sous « Comptes » dans la colonne de gauche, montre qui s'est connecté à l'espace et ce qui y a été fait, du plus récent au
+plus ancien : l'heure, la personne ou l'assistant, l'action, l'emplacement et, le cas échéant, l'échec. Le bouton « Historique » d'un fichier est autre
+chose : il montre ses [versions précédentes](#versions-précédentes).
+
+Pour ne voir qu'un dossier et tout ce qu'il contient, l'ouvrir à gauche, puis **Historique** et **Seulement « Dossier »**. **Voir tout l'espace** retire
+le filtre.
+
+| Qui | Ce qui est enregistré |
+|---|---|
+| Assistant | Ses connexions, ce qu'il liste, lit, cherche, crée, modifie, déplace ou supprime, et ses demandes refusées |
+| Vous, dans la console | Vos connexions, et chaque modification : fichiers, dossiers, partage, connexions MCP, comptes. Pas vos consultations |
+| Ligne de commande | Approbation, connexions MCP, comptes, clé d'accès |
+| Autres | Connexion à la console refusée après Google ou Microsoft, avec l'adresse. Jeton MCP révoqué ou expiré qui sert encore |
+
+- **Jamais enregistrés** : les termes d'une recherche, les textes lus ou écrits, les jetons. Une recherche figure donc sans ce qui était cherché.
+- **Lignes regroupées** : dans une même heure, les lectures et connexions identiques forment une seule ligne, avec leur nombre (×12). Une modification
+  a toujours la sienne.
+- **Durée** : 30 jours, et 100 000 lignes au plus par espace. Le plus ancien est ensuite effacé. Le nom d'un fichier supprimé ou d'un drive retiré y
+  reste donc visible jusque-là, pour vous seulement.
+- **Ce qui touche tous les espaces**, comme les comptes et les connexions à la console, figure dans l'historique de chacun, sauf avec le filtre.
+- **Ce qui n'y est pas** : ce qui est fait directement dans Git, Google Drive ou OneDrive, et ce qui a précédé la mise en place de cet historique.
+
+L'historique suit le chemin : après un changement de nom ou un déplacement, les actions antérieures restent sous l'ancien. Dans Google Drive, deux
+dossiers de même nom au même endroit partagent le même.
 
 ## Tout l'espace, de façon uniforme
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gvinsot/GitDrive/internal/manifest"
@@ -23,6 +24,17 @@ type Account struct {
 	Alias, ID, Provider, Identity string
 	Sealed                        []byte
 	Created                       time.Time
+}
+
+// Title designates the account in the history, where it outlives its alias.
+func (a *Account) Title() string { return a.Provider + titleSeparator + a.Identity }
+
+const titleSeparator = " · "
+
+// SplitTitle returns the provider and the identity of an account title.
+func SplitTitle(title string) (provider, identity string) {
+	provider, identity, _ = strings.Cut(title, titleSeparator)
+	return provider, identity
 }
 
 // NewAccountID returns an identifier for SaveAccount.

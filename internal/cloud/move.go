@@ -254,7 +254,7 @@ func (v *Volume) Receive(ctx context.Context, parent string, allow Allow, batch 
 				src.Native && item.ID != t.ID || !src.Native && !t.Folder && item.Size != int64(len(t.Data)) {
 				return out, ErrUncertain
 			}
-			out[i] = append(out[i], Change{top, item})
+			out[i] = append(out[i], Change{Folder: top, Item: item})
 			if src.Native {
 				break
 			}

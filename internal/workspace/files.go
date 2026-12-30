@@ -248,6 +248,20 @@ func (s *Space) List(ctx context.Context, dir string) ([]Entry, error) {
 	return out, nil
 }
 
+// Shows reports whether the explorer has a page for a path, without reading
+// anything: a sub-repository is trusted to hold it. In a drive, only the mounted
+// folder is known by its path.
+func (s *Space) Shows(p string) bool {
+	if r, ok := s.Root(p); ok && r.Path == p {
+		return true
+	} else if ok && r.Provider != manifest.ProviderGit {
+		return !r.Remote()
+	}
+	rel := strings.TrimPrefix(p, "/")
+	_, file := s.tree.files[rel]
+	return file || s.tree.children[rel] != nil
+}
+
 // File returns a file, or ErrNotFound if the path is not one.
 func (s *Space) File(ctx context.Context, p string) (*Entry, error) {
 	pl, err := s.place(ctx, p)

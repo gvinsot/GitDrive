@@ -113,7 +113,8 @@ d'un fichier reste donc lisible dans son historique.** `list_versions` donne les
 
 Sans `compare_to`, la comparaison se fait avec la version d'avant. Les différences ne concernent que les fichiers texte, jusqu'à 2 Mio. Les versions
 de Google Drive et OneDrive sont celles que le fournisseur conserve, voir [CONNECTEURS.md](docs/CONNECTEURS.md#versions-précédentes).
-Dans la console, le bouton « Historique » d'un fichier montre la même chose.
+Dans la console, le bouton « Historique » d'un fichier montre la même chose. Le lien « Historique » de la colonne de gauche montre, lui, les
+connexions et les actions des 30 derniers jours, sur tout l'espace ou sur le dossier ouvert, voir [la console](docs/CONSOLE.md#historique-de-lespace).
 
 ### Laisser un assistant écrire
 

@@ -126,6 +126,7 @@ func (s *Server) Run(ctx context.Context) {
 	defer cancel()
 	s.running.Go(func() { s.runJobs(ctx) })
 	s.running.Go(func() { s.runMirrors(ctx) })
+	s.running.Go(func() { s.runHistory(ctx) })
 	for {
 		if err := s.Sync(ctx); err != nil && ctx.Err() == nil {
 			s.cfg.Logger.Error("synchronization failed", "error", err)
@@ -270,6 +271,7 @@ const connectionKey = "connection"
 func (s *Server) verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 	c, err := s.control.Authenticate(ctx, token)
 	if errors.Is(err, control.ErrNotFound) {
+		s.recordClosed(ctx, token)
 		return nil, auth.ErrInvalidToken
 	}
 	if err != nil {
@@ -295,6 +297,7 @@ func (s *Server) mcpServer(r *http.Request) *mcp.Server {
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "gitdrive", Title: "GitDrive", Version: Version},
 		&mcp.ServerOptions{Instructions: instructions, SchemaCache: schemas, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
+	srv.AddReceivingMiddleware(s.recordClient(conn))
 
 	if conn.Has(control.ScopeCatalog) {
 		addTool(s, srv, conn, "describe_workspace", "Décrire l'espace",
@@ -414,11 +417,13 @@ func addTool[In, Out any](s *Server, srv *mcp.Server, conn *control.Connection, 
 	}
 	mcp.AddTool(srv, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, *Out, error) {
 		start := time.Now()
-		out, err := call(ctx, in)
+		trace := &service.Trace{}
+		out, err := call(service.WithTrace(ctx, trace), in)
 		// Audit without arguments, texts or names, which may be sensitive.
 		attrs := []any{"connection", conn.ID, "workspace", conn.Workspace, "tool", name, "duration", time.Since(start)}
 		if err == nil {
 			s.cfg.Logger.Info("tool call", append(attrs, "result", "ok")...)
+			s.recordCall(ctx, conn, name, tool.Annotations.ReadOnlyHint, trace, "")
 			return nil, out, nil
 		}
 		reqID := "req_" + rid()
@@ -430,6 +435,7 @@ func addTool[In, Out any](s *Server, srv *mcp.Server, conn *control.Connection, 
 		reply := *known
 		reply.RequestID = reqID
 		s.cfg.Logger.Info("tool call", append(attrs, "result", reply.Code, "request_id", reqID)...)
+		s.recordCall(ctx, conn, name, tool.Annotations.ReadOnlyHint, trace, reply.Code)
 		text, _ := json.Marshal(reply)
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, nil, nil
 	})

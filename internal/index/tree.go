@@ -206,7 +206,7 @@ func (t *tree) layout() []placed {
 			}
 			kept[it.ID] = it
 			it.Name = clean(it.Name)
-			name := strings.ReplaceAll(it.Name, "/", "_")
+			name := segment(it.Name)
 			for base, n := name, 8; used[name]; n += 8 {
 				name = base + " (" + shortHash(it.ID, n) + ")"
 			}
@@ -220,6 +220,18 @@ func (t *tree) layout() []placed {
 	}
 	t.items = kept
 	return out
+}
+
+// segment is the name of an item in a path.
+func segment(name string) string { return strings.ReplaceAll(clean(name), "/", "_") }
+
+// Path returns the path of an item of a mount from its names in the drive. Only
+// a homonym may have another one, see layout.
+func Path(mount string, names ...string) string {
+	for _, name := range names {
+		mount += "/" + segment(name)
+	}
+	return mount
 }
 
 // clean removes control characters from a displayed name.

@@ -197,10 +197,13 @@ func (ss *session) selected(ctx context.Context, req *StartRequest) (cond string
 		args = append(args, from, to)
 	}
 	for _, id := range req.Selection.DocumentIDs {
-		var root string
-		err := ss.tx.QueryRowContext(ctx, `SELECT root FROM documents WHERE id = ?`, id).Scan(&root)
+		var p, root string
+		err := ss.tx.QueryRowContext(ctx, `SELECT path, root FROM documents WHERE id = ?`, id).Scan(&p, &root)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", nil, nil, err
+		}
+		if err == nil {
+			touch(ctx, p)
 		}
 		r, ok := ss.roots[root]
 		if err != nil || !ok || !r.NamesVisible() {
@@ -221,6 +224,9 @@ func (ss *session) selected(ctx context.Context, req *StartRequest) (cond string
 func (s *Service) Start(ctx context.Context, conn *control.Connection, req StartRequest) (*StartResult, error) {
 	if err := req.normalize(); err != nil {
 		return nil, err
+	}
+	if req.DryRun {
+		traceOf(ctx).Detail = "simulation"
 	}
 	key := req.IdempotencyKey
 	if !req.DryRun && (strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > maxKeyRunes) {
