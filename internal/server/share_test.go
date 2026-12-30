@@ -29,7 +29,6 @@ func sharedManifest(provider string) string {
 // One connection gives access to the whole workspace, wherever files are.
 func TestConnectionCoversTheWholeSpace(t *testing.T) {
 	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, search func(string) []string) {
-		connectAccountFor(t, e, provider, true)
 		e.approve(sharedManifest(provider))
 		e.steps()
 		cs, _ := e.connect(control.Scopes...)
@@ -180,35 +179,35 @@ func TestAddedDriveFollowsTheSpace(t *testing.T) {
 		b.post("/spaces/atlas/share-space", 200, "index", "fulltext", "mcp", "excerpts", "write", "1")
 		const pick = "/spaces/atlas/new-drive?account=a"
 		page := b.get(pick, 200)
-		contains(t, page, `value="excerpts" selected`, "Compte connecté en lecture seule")
+		contains(t, page, `value="excerpts" selected`)
+		lacks(t, page, "Compte connecté en lecture seule")
 
-		// Changes are only requested from the provider when the owner asks.
-		consent := func(address string) url.Values {
-			t.Helper()
-			u, err := url.Parse(extractOne(t, b.get(address, 200), `(https://login[^"]+)`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			return u.Query()
+		// An account connected when this right was optional gets it by connecting
+		// again, unless the owner refuses.
+		e.readOnly()
+		page = b.get(pick, 200)
+		contains(t, page, "Compte connecté en lecture seule")
+		page = b.get(html.UnescapeString(extractOne(t, page, `href="([^"]+)">Autoriser l'écriture`)), 200)
+		contains(t, page, "la lecture et l'écriture")
+		u, err := url.Parse(extractOne(t, page, `(https://login[^"]+)`))
+		if err != nil {
+			t.Fatal(err)
 		}
-		full := func(q url.Values) bool {
-			scopes := strings.Fields(q.Get("scope"))
-			return slices.Contains(scopes, "https://www.googleapis.com/auth/drive") || slices.Contains(scopes, "Files.ReadWrite")
-		}
-		renew := "/accounts/connect?alias=a&provider=" + provider
-		if full(consent(renew)) {
-			t.Error("changes requested without asking")
-		}
-		q := consent(html.UnescapeString(extractOne(t, page, `href="([^"]+)">Autoriser l'écriture`)))
-		if !full(q) {
+		q := u.Query()
+		if q.Get("scope") != consentScope[provider] {
 			t.Errorf("scope %q", q.Get("scope"))
 		}
-		page = b.post("/accounts/finish", 200, "address", q.Get("redirect_uri")+"?code=code&state="+q.Get("state"))
+		answer := q.Get("redirect_uri") + "?code=code&state=" + q.Get("state")
+		for _, scope := range []string{"https://www.googleapis.com/auth/drive.readonly", "https://graph.microsoft.com/Files.Read"} {
+			f.do(func() { f.scope = scope })
+			contains(t, b.post("/accounts/finish", 400, "address", answer), "n'a pas accordé la lecture et l'écriture")
+		}
+		f.do(func() {
+			f.scope = map[string]string{manifest.ProviderGoogleDrive: consentScope[provider], manifest.ProviderOneDrive: "https://graph.microsoft.com/Files.ReadWrite"}[provider]
+		})
+		page = b.post("/accounts/finish", 200, "address", answer)
 		contains(t, page, "Compte connecté", "Ajouter tout le drive")
 		lacks(t, page, "Compte connecté en lecture seule")
-		if !full(consent(renew)) {
-			t.Error("a renewal takes the changes away")
-		}
 
 		// A drive follows the workspace, unless the owner chooses otherwise.
 		contains(t, b.post("/spaces/atlas/new-drive", 200, "in", "", "account", "a", "folder", "sub"), "« 2025 » est ajouté. ")

@@ -114,7 +114,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 ### Écriture directe (code terminé, vérifié contre des serveurs simulés)
 
 - [x] Outils `create_file`, `update_file`, `create_folder` et `delete_file`, communs à Git, Google Drive et OneDrive
-- [x] Autorisations OAuth d'écriture séparées, activation par dossier (`write`), portée `content.write`
+- [x] Écriture demandée dès la connexion d'un compte, activation par dossier (`write`), portée `content.write`
 - [x] Conflit : version vérifiée avant chaque écriture. Suppression : corbeille du drive ou historique Git
 - [x] Création, édition et suppression dans les drives depuis la console
 - [x] Connexion valable pour tout un espace (`share`), droits propres possibles par dossier

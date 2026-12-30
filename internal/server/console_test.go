@@ -301,7 +301,8 @@ func TestConsoleAccounts(t *testing.T) {
 			contains(t, b.post("/spaces/atlas/new-drive", 400, "in", "/Contrats", "account", alias, "folder", "sub"), "déjà partagé")
 			page = add(200, "folder", "f", "name", "Drive", "mcp", "excerpts", "exclude", "/RH/**")
 			// The owner browses the drive at once, never above the mounted folder.
-			contains(t, page, "Relire et approuver", "2025", "note.txt", "Exclu du partage", "Lecture seule")
+			contains(t, page, "Relire et approuver", "2025", "note.txt", "Exclu du partage")
+			lacks(t, page, "Lecture seule", "lecture seule")
 			contains(t, b.get("/spaces/atlas/files/Drive?item=sub", 200), "bail.md", ">2025</a>")
 			contains(t, b.get("/spaces/atlas/files/Drive?item=bail", 200), "<h1>Bail</h1>", "Tacite reconduction")
 			b.get("/spaces/atlas/files/Drive?item=journal", 404)
@@ -335,7 +336,7 @@ func TestConsoleAccounts(t *testing.T) {
 			contains(t, page, "n'est pas connecté", "<main inert")
 			page = b.get(strings.ReplaceAll(extractOne(t, page, `href="(/accounts/connect[^"]+)" autofocus`), "&amp;", "&"), 200)
 			u, _ = url.Parse(extractOne(t, page, `(https://login[^"]+)`))
-			contains(t, b.post("/accounts/finish", 200, "address", back+u.Query().Get("state")), "Compte reconnecté", "2025", "Lecture seule")
+			contains(t, b.post("/accounts/finish", 200, "address", back+u.Query().Get("state")), "Compte reconnecté", "2025", "note.txt")
 		})
 	}
 }

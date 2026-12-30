@@ -103,7 +103,7 @@ Une connexion est en lecture seule par défaut. Pour qu'elle modifie des fichier
 1. `write: true` dans `share` ou sur un montage, dans le manifeste ou depuis « Partage » dans la console, puis l'approbation. C'est le
    cas d'un nouvel espace ;
 2. un jeton qui a la portée `content.write` : `gitdrive token create … -scopes catalog.read,content.read,jobs.run,content.write` ;
-3. pour un drive, un compte connecté en écriture, voir [CONNECTEURS.md](docs/CONNECTEURS.md#autoriser-lécriture).
+3. pour un drive, un compte connecté en écriture. C'est le cas de tout nouveau compte, voir [CONNECTEURS.md](docs/CONNECTEURS.md#écriture).
 
 Les changements d'un assistant s'appliquent aussitôt, sans relecture de votre part. Dans Git, chacun est un commit qui porte
 l'identifiant de la connexion. Les sorties (`outputs`), qui exigent une approbation, ne sont pas modifiables par ces outils.

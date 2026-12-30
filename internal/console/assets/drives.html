@@ -3,15 +3,14 @@
 {{define "account-tabs"}}{{/* Dict: Tabs, Connect. */}}{{if .Tabs}}<nav class="accounts" aria-label="Comptes">{{range .Tabs}}<a class="chip" href="{{.URL}}" title="Alias : {{.Alias}}"{{if .Current}} aria-current="true"{{end}}>{{icon "user"}}{{.Label}}</a>{{end}}
 <a class="chip" href="{{.Connect}}">{{icon "plus"}}Autre compte</a></nav>{{end}}{{end}}
 
-{{define "scope"}}{{/* Provider, Write. */}}<p class="hint">{{label .Provider}} accorde la lecture{{if .Write}} et l'écriture{{end}} de <strong>tout le drive</strong>{{if not .Write}}, jamais l'écriture{{end}}. C'est GitDrive qui se limite ensuite aux dossiers ajoutés.</p>{{end}}
+{{define "scope"}}<p class="hint">{{label .}} accorde la lecture et l'écriture de <strong>tout le drive</strong>. C'est GitDrive qui se limite ensuite aux dossiers ajoutés.</p>{{end}}
 
-{{define "connect"}}{{template "account-tabs" (dict "Tabs" .Tabs "Connect" .Other)}}{{template "scope" .}}
+{{define "connect"}}{{template "account-tabs" (dict "Tabs" .Tabs "Connect" .Other)}}{{template "scope" .Provider}}
 {{if .Configured}}<p><a class="button" href="{{.Connect}}" autofocus>{{icon .Provider}}{{if .Alias}}Reconnecter{{else}}Continuer avec {{label .Provider}}{{end}}</a></p>
-{{if not .Write}}<p>Pour créer, modifier ou supprimer des fichiers du drive : <a href="{{.Allow}}">autoriser aussi l'écriture</a>.</p>{{end}}
 {{else}}<p>Voir <code>docs/CONNECTEURS.md</code> pour configurer ce fournisseur sur le serveur.</p>{{end}}{{end}}
 
-{{define "address"}}{{template "scope" .}}
-<ol><li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">Autoriser l'accès en lecture{{if .Write}} et en écriture{{end}}</a>, dans un nouvel onglet.</li>
+{{define "address"}}{{template "scope" .Provider}}
+<ol><li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">Autoriser l'accès en lecture et en écriture</a>, dans un nouvel onglet.</li>
 <li>Le navigateur arrive sur une page inaccessible, dont l'adresse commence par <code>{{.Redirect}}</code> : c'est normal.</li>
 <li>Copier cette adresse complète et la coller ici.</li></ol>
 <form method="post" action="/accounts/finish" class="stack"><label>Adresse de la page <input name="address" required autocomplete="off"></label><button>Connecter le compte</button></form>{{end}}

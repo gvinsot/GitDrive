@@ -47,14 +47,14 @@ création, modification ou suppression y est un commit, donc rien n'est perdu.
 | Contenu | Effet |
 |---|---|
 | Dossier | Dossier vide du dépôt de l'espace |
-| Google Drive, OneDrive | Ajoute un dossier du drive, modifiable si le compte est [connecté en écriture](CONNECTEURS.md#autoriser-lécriture). Voir [Ajouter un dossier d'un drive](#ajouter-un-dossier-dun-drive) |
+| Google Drive, OneDrive | Ajoute un dossier du drive, modifiable, voir [Écriture](CONNECTEURS.md#écriture) et [Ajouter un dossier d'un drive](#ajouter-un-dossier-dun-drive) |
 | Sous-dépôt Git, sans adresse | Nouveau dépôt modifiable, avec son propre historique |
 | Sous-dépôt Git, avec une adresse | Copie en lecture seule de la branche par défaut d'un dépôt **public** en `https://`, actualisée toutes les deux minutes ou par « Actualiser » |
 
 Un montage ne peut pas se trouver dans un dossier déjà partagé ou monté. Un fichier `README.md` s'affiche sous le contenu de son
 dossier. La recherche porte sur les noms des dépôts Git, et sur les textes partagés avec les assistants.
 
-Dans un drive connecté en écriture, l'explorateur crée des fichiers et des dossiers, modifie les textes, et met les fichiers à la
+Dans un drive, l'explorateur crée des fichiers et des dossiers, modifie les textes, et met les fichiers à la
 corbeille du drive. Il ne supprime pas les dossiers. La case « Les assistants peuvent créer, modifier et supprimer des fichiers » d'un
 partage ne concerne que les assistants, pas la console.
 
@@ -84,8 +84,8 @@ Le dossier prend le nom qu'il a dans le drive et suit les droits de tout l'espac
 invisible pour les assistants (`off`). La fenêtre permet un autre choix. « Nom, exclusions, aperçu… » règle le reste et liste ce qui
 sera inclus, sans rien enregistrer.
 
-Le compte est d'abord connecté en lecture seule. « Autoriser l'écriture », dans la fenêtre ou sur la page « Comptes », demande un
-nouvel accord au fournisseur, nécessaire pour modifier des fichiers depuis la console ou un assistant.
+Le compte est connecté en lecture et en écriture. S'il l'a été en lecture seule par une version antérieure, « Autoriser l'écriture »,
+dans la fenêtre ou sur la page « Comptes », demande un nouvel accord au fournisseur.
 
 « Autre compte » en connecte un de plus. L'alias qui le désigne dans le manifeste est choisi automatiquement (`google-drive`,
 `google-drive-2`…). Si une autorisation expire, « Reconnecter » apparaît à l'ouverture du dossier et sur la page « Comptes », et

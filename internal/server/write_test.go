@@ -180,7 +180,7 @@ func everyStorage(t *testing.T, test func(t *testing.T, e *env, root string, f *
 		t.Run(provider, func(t *testing.T) {
 			f := newFakeCloud(t)
 			e := setup(t)
-			connectAccountFor(t, e, provider, true)
+			connectAccount(t, e, provider)
 			e.approve(writableManifest(provider))
 			e.steps()
 			test(t, e, "/Cloud", f)
@@ -291,6 +291,7 @@ func TestWriteRights(t *testing.T) {
 			}
 			return code
 		}
+		e.readOnly()
 		if code := try(control.Scopes...); code != service.CodePolicyDenied { // Neither the folder...
 			t.Error(code)
 		}
@@ -299,7 +300,7 @@ func TestWriteRights(t *testing.T) {
 		if code := try(control.Scopes...); code != service.CodePolicyDenied { // ...nor the account.
 			t.Error(code)
 		}
-		connectAccountFor(t, e, provider, true)
+		connectAccount(t, e, provider)
 		cs, _ := e.connect(control.DefaultScopes...)
 		if roots(t, cs)["/Cloud"].Writable {
 			t.Error("writable without the scope")
@@ -332,7 +333,6 @@ func (e *env) policyText() string {
 // The index may be late: the drive has the last word before each change.
 func TestWriteChecksTheDrive(t *testing.T) {
 	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, search func(string) []string) {
-		connectAccountFor(t, e, provider, true)
 		e.approve(writableManifest(provider))
 		e.steps()
 		cs, _ := e.connect(control.Scopes...)
@@ -436,7 +436,6 @@ func TestWriteGitPolicy(t *testing.T) {
 // A poll that started before a change must not undo it in the index.
 func TestWriteDuringPoll(t *testing.T) {
 	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, search func(string) []string) {
-		connectAccountFor(t, e, provider, true)
 		e.approve(writableManifest(provider))
 		e.steps()
 		cs, _ := e.connect(control.Scopes...)
@@ -484,11 +483,12 @@ func TestConsoleEditsDrives(t *testing.T) {
 		b := openConsole(e)
 		b.login(e)
 		const at = "/spaces/atlas/files/Cloud"
+		e.readOnly()
 		contains(t, b.get("/accounts", 200), "lecture seule", "Autoriser l'écriture")
 		contains(t, b.get(at, 200), "Lecture seule")
 		lacks(t, b.get(at+"?item=bail", 200), "Modifier</a>", "Supprimer")
 		contains(t, b.post("/spaces/atlas/new-file", 400, "in", "/Cloud", "item", "f", "name", "a", "type", "md"), "connecté qu'en lecture")
-		connectAccountFor(t, e, provider, true)
+		connectAccount(t, e, provider)
 		contains(t, b.get("/accounts", 200), "lecture et écriture")
 		lacks(t, b.get(at, 200), "Lecture seule")
 

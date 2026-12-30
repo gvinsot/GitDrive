@@ -32,7 +32,7 @@ const usage = `Usage :
   gitdrive workspace init NOM         crée un espace et approuve son manifeste initial
   gitdrive workspace show NOM         compare le manifeste commité à la politique active
   gitdrive workspace approve NOM      active le manifeste du commit courant
-  gitdrive account add google|onedrive ALIAS [-write]   connecte un compte (interactif), en lecture seule sans -write
+  gitdrive account add google|onedrive ALIAS   connecte un compte (interactif), en lecture et en écriture
   gitdrive account list
   gitdrive account folders ALIAS [ID]          liste les sous-dossiers et leurs identifiants
   gitdrive account remove ALIAS
@@ -112,8 +112,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch {
 	case command == "serve":
 		return a.serve(ctx)
-	case command == "account add" && (len(args) == 4 || len(args) == 5 && args[4] == "-write"):
-		return a.accountAdd(ctx, args[2], args[3], len(args) == 5, os.Stdin)
+	case command == "account add" && len(args) == 4:
+		return a.accountAdd(ctx, args[2], args[3], os.Stdin)
 	case command == "account list" && len(args) == 2:
 		return a.accountList(ctx)
 	case command == "account folders" && (len(args) == 3 || len(args) == 4):

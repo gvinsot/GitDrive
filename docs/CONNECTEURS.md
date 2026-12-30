@@ -1,10 +1,10 @@
 # Connecter Google Drive et OneDrive
 
-GitDrive demande un accès **en lecture seule**, sauf si vous [autorisez l'écriture](#autoriser-lécriture). Chaque installation utilise ses propres applications OAuth :
+GitDrive demande toujours un accès **en lecture et en écriture**. Chaque installation utilise ses propres applications OAuth :
 elles sont à créer une fois, puis servent à tous vos comptes.
 
-Google et Microsoft accordent la lecture de **tout le drive**. C'est GitDrive qui limite l'accès aux dossiers
-montés : rien d'autre n'est enregistré ni téléchargé.
+Google et Microsoft accordent cet accès à **tout le drive**. C'est GitDrive qui se limite aux dossiers montés : rien d'autre n'est
+enregistré, téléchargé ni modifié. Connecter un compte ne laisse pas les assistants écrire, voir [Écriture](#écriture).
 
 ## 1. Créer les applications
 
@@ -13,8 +13,7 @@ montés : rien d'autre n'est enregistré ni téléchargé.
 Dans la [console Google Cloud](https://console.cloud.google.com/) :
 
 1. Créer un projet et activer **Google Drive API**.
-2. Configurer l'écran de consentement avec la portée `https://www.googleapis.com/auth/drive.readonly`, et
-   `https://www.googleapis.com/auth/drive` pour écrire.
+2. Configurer l'écran de consentement avec la portée `https://www.googleapis.com/auth/drive`.
    - Compte Workspace : choisir le type **Internal**.
    - Compte personnel : choisir **External**, puis publier l'application (**In production**). En statut
      « Testing », l'autorisation expire après 7 jours. L'application n'étant pas validée par Google, un
@@ -31,8 +30,7 @@ Dans le [centre d'administration Entra](https://entra.microsoft.com/), **App reg
 
 1. Types de comptes : organisations et comptes personnels, selon vos besoins.
 2. Ajouter la plateforme **Mobile and desktop applications** avec l'adresse de redirection `http://localhost`.
-3. Dans **API permissions**, ajouter les permissions déléguées Microsoft Graph `Files.Read` et `offline_access`, et
-   `Files.ReadWrite` pour écrire.
+3. Dans **API permissions**, ajouter les permissions déléguées Microsoft Graph `Files.ReadWrite` et `offline_access`.
 4. Reporter l'identifiant de l'application dans `GITDRIVE_MICROSOFT_CLIENT_ID`. Aucun secret n'est nécessaire pour une console privée.
    Si la console est publiée, ajouter la plateforme **Web** avec `https://drive.vinsot.fr/oauth/callback`, créer un secret dans
    **Certificates & secrets** et le reporter dans `GITDRIVE_MICROSOFT_CLIENT_SECRET`.
@@ -61,20 +59,14 @@ l'ancien avec `gitdrive account remove ALIAS`.
 La première connexion crée `secrets/gitdrive.key`, qui chiffre les autorisations. **La sauvegarder à part** : sans
 elle, il faut reconnecter les comptes.
 
-### Autoriser l'écriture
+### Écriture
 
-Un compte est connecté en lecture seule par défaut. Pour créer, modifier ou supprimer des fichiers de ses drives, suivre « Autoriser
-l'écriture » sur la page « Comptes » ou dans la fenêtre d'ajout d'un drive, ou ajouter `-write` :
+L'écriture est demandée dès la connexion. **Un compte connecté en lecture seule par une version antérieure le reste** jusqu'à sa
+reconnexion : « Autoriser l'écriture » sur la page « Comptes » ou dans la fenêtre d'ajout d'un drive, ou `account add` avec le même
+alias. Vérifier d'abord que l'application a la portée ou la permission de l'étape 1.
 
-```sh
-docker compose exec gitdrive gitdrive account add google perso -write
-```
-
-**Un compte déjà connecté reste en lecture seule** tant que ce nouvel accord n'est pas donné. Ajouter d'abord la portée ou la permission à
-l'application (étape 1).
-
-Le fournisseur accorde l'écriture sur tout le drive ; GitDrive se limite aux dossiers montés, ce qu'il vérifie auprès de lui avant
-chaque modification. Les assistants n'écrivent que là où `write` est actif, pour tout l'espace (`share`) ou pour un
+GitDrive se limite aux dossiers montés, ce qu'il vérifie auprès du fournisseur avant chaque modification. Depuis la console, vous pouvez
+modifier leurs fichiers aussitôt. Les assistants n'écrivent que là où `write` est actif, pour tout l'espace (`share`) ou pour un
 montage, avec une connexion qui a la portée `content.write`.
 
 - Seuls les fichiers texte sont modifiables, pas les documents Google, Word, Excel ou PDF.

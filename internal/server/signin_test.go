@@ -108,6 +108,9 @@ func TestConsoleSignIn(t *testing.T) {
 			if got := u.Query().Get("redirect_uri"); u.Host != "login.example" || got != b.url+"/oauth/callback" {
 				t.Errorf("%s redirects to %s", u.Host, got)
 			}
+			if got := u.Query().Get("scope"); got != consentScope[provider] {
+				t.Errorf("scope %q", got)
+			}
 			return u.Query()
 		}
 		q := start(connect)

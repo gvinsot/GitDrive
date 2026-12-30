@@ -32,7 +32,8 @@ Les skills sont dans `.agents/skills/NOM/SKILL.md`. `.claude/skills/` n'en conti
 3. **Une connexion couvre un espace entier** quand le manifeste approuvé contient `share` (racine `/`, `Root.Space`). Un montage peut fixer ses
    propres droits : ce qui est `off` reste absent. Toujours chercher la racine d'un chemin avec `manifest.Find`.
 4. **Écrire exige trois accords** : `write: true` dans la politique approuvée, la portée `content.write`, et un compte connecté en
-   écriture. Un drive ne se modifie que par `cloud.Volume`, qui vérifie en direct le dossier et la version. Jamais de suppression définitive.
+   écriture. GitDrive demande toujours ce dernier accord ; seuls des comptes connectés avant cette règle restent en lecture. Un drive ne se
+   modifie que par `cloud.Volume`, qui vérifie en direct le dossier et la version. Jamais de suppression définitive.
    Les outils MCP sont les mêmes pour tous les stockages.
 5. **Git : contenu commité seulement**, jamais l'arbre de travail, lors de l'indexation.
 6. **Journaux sans données** : ni jeton, ni requête, ni nom de fichier, ni texte lu.

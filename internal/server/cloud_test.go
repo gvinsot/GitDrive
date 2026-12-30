@@ -39,6 +39,7 @@ type fakeCloud struct {
 	// Drive and name of the OneDrive account that consents. The refresh token
 	// "former" remains the one of the account "d1".
 	drive, name string
+	scope       string // Granted by the consent, if it is not what was requested.
 	t           *testing.T
 	sync.Mutex
 	nodes            map[string]*node
@@ -162,7 +163,11 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.refresh++
 		// Expires at once: every request refreshes, and must use the new token.
-		reply(200, args{"access_token": "access", "token_type": "Bearer", "expires_in": 1, "refresh_token": "refresh-" + strconv.Itoa(f.refresh), "id_token": f.idToken})
+		answer := args{"access_token": "access", "token_type": "Bearer", "expires_in": 1, "refresh_token": "refresh-" + strconv.Itoa(f.refresh), "id_token": f.idToken}
+		if f.scope != "" {
+			answer["scope"] = f.scope
+		}
+		reply(200, answer)
 		return
 	}
 	former := r.Header.Get("Authorization") == "Bearer former"
@@ -327,10 +332,41 @@ func (f *fakeCloud) graph(w http.ResponseWriter, r *http.Request, p string, repl
 	}
 }
 
-// connectAccount goes through the consent as the owner would.
-func connectAccount(t *testing.T, e *env, provider string) { connectAccountFor(t, e, provider, false) }
+// consentScope is what the owner is always asked for.
+var consentScope = map[string]string{
+	manifest.ProviderGoogleDrive: "https://www.googleapis.com/auth/drive",
+	manifest.ProviderOneDrive:    "Files.ReadWrite offline_access",
+}
 
-func connectAccountFor(t *testing.T, e *env, provider string, write bool) {
+// readOnly makes the account look like those connected when the right to change
+// files was optional.
+func (e *env) readOnly() {
+	e.t.Helper()
+	acc, err := e.store.Account(e.t.Context(), "a")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	box, err := secret.Load(e.srv.cfg.KeyFile)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	raw, err := box.Open(acc.Sealed, acc.ID)
+	var c args
+	if err != nil || json.Unmarshal(raw, &c) != nil || c["Write"] != true {
+		e.t.Fatalf("not connected for changes: %v", err)
+	}
+	delete(c, "Write")
+	raw, _ = json.Marshal(c)
+	previous := acc.ID
+	acc.ID = control.NewAccountID()
+	acc.Sealed = box.Seal(raw, acc.ID)
+	if err := e.store.SaveAccount(e.t.Context(), acc, previous); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// connectAccount goes through the consent as the owner would.
+func connectAccount(t *testing.T, e *env, provider string) {
 	t.Helper()
 	key := e.srv.cfg.KeyFile
 	if err := secret.Create(key); err != nil && !os.IsExist(err) {
@@ -355,15 +391,15 @@ func connectAccountFor(t *testing.T, e *env, provider string, write bool) {
 		}
 		u, _ := url.Parse(regexp.MustCompile(`https://login\S+`).FindString(shown.String()))
 		q := u.Query()
-		if scope := q.Get("scope"); write != (strings.HasSuffix(scope, "auth/drive") || strings.HasPrefix(scope, "Files.ReadWrite ")) {
-			t.Errorf("write %v, scope %q", write, scope)
+		if want := consentScope[provider]; q.Get("scope") != want {
+			t.Errorf("scope %q, want %q", q.Get("scope"), want)
 		}
 		if q.Get("code_challenge_method") != "S256" {
 			t.Error("PKCE is missing")
 		}
 		fmt.Fprintf(inW, "%s?code=code&state=%s\n", q.Get("redirect_uri"), q.Get("state"))
 	}()
-	acc, err := cloud.NewAccounts(e.store, box).Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, write, inR, outW)
+	acc, err := cloud.NewAccounts(e.store, box).Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, inR, outW)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -646,7 +682,7 @@ func TestConnectKeepsAliases(t *testing.T) {
 			t.Helper()
 			in, answer := io.Pipe()
 			defer in.Close()
-			_, err := accounts.Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, false, in, writerFunc(func(p []byte) (int, error) {
+			_, err := accounts.Connect(t.Context(), provider, "a", cloud.OAuthClient{ID: "id", Secret: "s", Tenant: "common"}, in, writerFunc(func(p []byte) (int, error) {
 				u, err := url.Parse(regexp.MustCompile(`https://login\S+`).FindString(string(p)))
 				if err != nil {
 					return 0, err

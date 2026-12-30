@@ -227,7 +227,7 @@ func TestExplorerFolderChoices(t *testing.T) {
 	contains(t, b.get("/spaces/atlas", 200), "/spaces/atlas/new-drive?provider=google_drive", "/accounts/connect?provider=onedrive")
 	contains(t, b.get("/spaces/atlas/new-drive?provider=google_drive", 200), "Mon Drive", "moi@example.org", "Autre compte")
 	contains(t, b.post("/spaces/atlas/new-drive", 200, "in", "", "account", "a", "folder", "out", "mcp", "off"),
-		"« Personnel » est ajouté en lecture seule. Il est invisible", "journal.txt")
+		"« Personnel » est ajouté. Il est invisible", "journal.txt")
 	b.post("/spaces/atlas/new-folder", 200, "in", "", "name", "Notes", "kind", "local")
 	contains(t, b.post("/spaces/atlas/new-drive", 200, "in", "/Notes", "account", "a", "folder", "root", "mcp", "excerpts"),
 		"« Google Drive » est ajouté", "votre approbation", "Mon Drive")

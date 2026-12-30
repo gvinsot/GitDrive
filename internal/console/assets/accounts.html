@@ -2,7 +2,7 @@
 <h1>Comptes</h1><p class="hint">Comptes Google Drive et OneDrive, utilisables dans tous les espaces. Pour ajouter un de leurs dossiers, ouvrir un <a href="/">espace</a> puis « Nouveau ».</p>
 <section class="panel">{{with .Data.Accounts}}<table>
 <thead><tr><th>Compte</th><th>Alias</th><th>Accès</th><th>Connecté le</th><th></th></tr></thead><tbody>
-{{range .}}<tr><td>{{icon .Provider}} {{.Identity}}<br><small>{{label .Provider}}</small></td><td>{{.Alias}}</td><td>{{if .Write}}lecture et écriture{{else}}lecture seule<br><a href="{{.Allow}}">Autoriser l'écriture</a>{{end}}</td><td>{{date .Created}}</td>
+{{range .}}<tr><td>{{icon .Provider}} {{.Identity}}<br><small>{{label .Provider}}</small></td><td>{{.Alias}}</td><td>{{if .Write}}lecture et écriture{{else}}lecture seule<br><a href="{{.Connect}}">Autoriser l'écriture</a>{{end}}</td><td>{{date .Created}}</td>
 <td><div class="row tight"><a class="button quiet small" href="{{.Connect}}">Reconnecter</a>
 <form method="post" action="/accounts/{{.Alias}}/remove"><button class="danger small">Retirer</button></form></div></td></tr>{{end}}
 </tbody></table>

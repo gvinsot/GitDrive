@@ -25,12 +25,12 @@ func (c *console) accounts(r *request) (*result, error) {
 	}
 	type line struct {
 		*control.Account
-		Write          bool
-		Connect, Allow string // Allow also asks for changes.
+		Write   bool
+		Connect string
 	}
 	var lines []line
 	for _, a := range accounts {
-		lines = append(lines, line{a, c.canWrite(r.Context(), a.Provider, a.Alias), connectLink(target{}, a.Provider, a.Alias), writeLink(target{}, a.Provider, a.Alias)})
+		lines = append(lines, line{a, c.canWrite(r.Context(), a.Provider, a.Alias), connectLink(target{}, a.Provider, a.Alias)})
 	}
 	return &result{page: "accounts", title: "Comptes", data: map[string]any{"Accounts": lines}}, nil
 }

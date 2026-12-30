@@ -69,13 +69,8 @@ func isDrive(provider string) bool {
 
 // connectLink leads to the consent of a provider. It must be the address of a
 // link: the content security policy forbids forms to end up on another site.
-func connectLink(to target, provider, alias string, query ...string) string {
-	return link([]string{"accounts", "connect"}, append([]string{"provider", provider, "alias", alias, "space", to.Space, "in", to.In, "open", to.Open}, query...)...)
-}
-
-// writeLink is a connectLink that also asks for the right to change files.
-func writeLink(to target, provider, alias string) string {
-	return connectLink(to, provider, alias, "write", "1")
+func connectLink(to target, provider, alias string) string {
+	return link([]string{"accounts", "connect"}, "provider", provider, "alias", alias, "space", to.Space, "in", to.In, "open", to.Open)
 }
 
 func pickLink(to target, alias string, query ...string) string {
@@ -134,10 +129,8 @@ func (c *console) askAccount(r *request, to target, provider, alias, problem str
 		title = "Reconnecter " + label(provider)
 	}
 	_, unconfigured := c.OAuthClient(provider)
-	write := alias != "" && c.canWrite(r.Context(), provider, alias)
 	res, err := c.over(r, to, &modal{View: "connect", Title: title, Icon: provider, Data: map[string]any{
 		"Provider": provider, "Alias": alias, "Connect": connectLink(to, provider, alias), "Other": connectLink(to, provider, ""),
-		"Write": write, "Allow": writeLink(to, provider, alias),
 		"Tabs": others, "Configured": unconfigured == nil}})
 	if err != nil {
 		return nil, err
@@ -168,9 +161,7 @@ func (c *console) connectAccount(r *request) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Connecting an account again must not take away what it allowed.
-	write := r.FormValue("write") != "" || alias != "" && c.canWrite(r.Context(), provider, alias)
-	z, err := cloud.Authorize(provider, alias, app, callback, alias == "" && len(same) > 0, write)
+	z, err := cloud.Authorize(provider, alias, app, callback, alias == "" && len(same) > 0)
 	if err != nil {
 		return nil, userError{err.Error()}
 	}
@@ -363,8 +354,8 @@ func (c *console) newDrive(r *request) (*result, error) {
 	}
 	m := p.rights(r)
 	allow := ""
-	if !p.write {
-		allow = writeLink(p.to, p.account.Provider, p.account.Alias)
+	if !p.write { // Connected when this right was optional.
+		allow = connectLink(p.to, p.account.Provider, p.account.Alias)
 	}
 	return c.over(r, p.to, &modal{View: "pick", Title: addTitle(p.account.Provider), Icon: p.account.Provider, Data: map[string]any{
 		"Space": p.to.Space, "In": p.to.In, "Account": p.account, "Tabs": p.tabs, "Connect": connectLink(p.to, p.account.Provider, ""),

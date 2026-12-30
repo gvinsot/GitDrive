@@ -26,7 +26,8 @@ import (
 // a refresh token only works with the client that obtained it.
 type credentials struct {
 	ClientID, ClientSecret, Tenant, RefreshToken string
-	// Write tells that the owner consented to changes.
+	// Write tells that the owner consented to changes. It is false for accounts
+	// connected when GitDrive could limit its request to reads.
 	Write bool
 	// Drive is the unique identifier of the main drive of a OneDrive account,
 	// empty if an earlier version connected it.
@@ -46,23 +47,20 @@ var Endpoint = func(provider, tenant string) oauth2.Endpoint {
 	return oauth2.Endpoint{AuthURL: base + "authorize", TokenURL: base + "token", AuthStyle: oauth2.AuthStyleInParams}
 }
 
-// writeScopes let an application change the drive, besides reading it.
-var writeScopes = map[string]string{
+// driveScopes are always requested: they let the application read and change the
+// whole drive. What GitDrive really changes depends on the approved policies.
+var driveScopes = map[string]string{
 	manifest.ProviderGoogleDrive: "https://www.googleapis.com/auth/drive",
 	manifest.ProviderOneDrive:    "Files.ReadWrite",
 }
 
-func config(provider string, c OAuthClient, write bool) *oauth2.Config {
-	cfg := &oauth2.Config{ClientID: c.ID, ClientSecret: c.Secret, Endpoint: Endpoint(provider, c.Tenant)}
+func config(provider string, c OAuthClient) *oauth2.Config {
+	cfg := &oauth2.Config{ClientID: c.ID, ClientSecret: c.Secret, Endpoint: Endpoint(provider, c.Tenant), Scopes: []string{driveScopes[provider]}}
 	if provider == manifest.ProviderGoogleDrive {
-		cfg.Scopes = []string{"https://www.googleapis.com/auth/drive.readonly"}
 		cfg.RedirectURL = "http://127.0.0.1:53682/"
 	} else {
-		cfg.Scopes = []string{"Files.Read", "offline_access"}
+		cfg.Scopes = append(cfg.Scopes, "offline_access")
 		cfg.RedirectURL = "http://localhost:53682/"
-	}
-	if write {
-		cfg.Scopes[0] = writeScopes[provider]
 	}
 	return cfg
 }
@@ -128,7 +126,6 @@ type Authorization struct {
 	// Reserved are aliases that a new account must not get, even if they are
 	// free: folders are still mounted from the accounts that had them.
 	Reserved []string
-	Write    bool // Changes are requested too.
 
 	app             OAuthClient
 	cfg             *oauth2.Config
@@ -138,16 +135,15 @@ type Authorization struct {
 // Authorize prepares the connection of an account. callback is the address of
 // the console that receives the answer. If empty, the owner copies the address
 // of an unreachable local page. choose makes the provider ask which account to
-// use, even if the browser is signed in to a single one. Without write, the
-// consent is limited to reads.
-func Authorize(provider, alias string, app OAuthClient, callback string, choose, write bool) (*Authorization, error) {
+// use, even if the browser is signed in to a single one.
+func Authorize(provider, alias string, app OAuthClient, callback string, choose bool) (*Authorization, error) {
 	if alias != "" && !manifest.ValidAlias(alias) {
 		return nil, fmt.Errorf("alias de compte invalide %q (minuscules, chiffres, - et _)", alias)
 	}
 	if callback == "" && provider == manifest.ProviderOneDrive {
 		app.Secret = "" // Microsoft refuses it for the address of a desktop application.
 	}
-	z := &Authorization{Provider: provider, Alias: alias, Write: write, app: app, cfg: config(provider, app, write),
+	z := &Authorization{Provider: provider, Alias: alias, app: app, cfg: config(provider, app),
 		state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier()}
 	if callback != "" {
 		z.cfg.RedirectURL = callback
@@ -194,11 +190,11 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 		return nil, errors.New("aucun jeton d'actualisation reçu")
 	}
 	// The owner may refuse a part of what is requested.
-	if granted, _ := tok.Extra("scope").(string); z.Write && granted != "" &&
+	if granted, _ := tok.Extra("scope").(string); granted != "" &&
 		!slices.ContainsFunc(strings.Fields(granted), func(s string) bool {
-			return strings.HasSuffix(strings.ToLower(s), strings.ToLower(writeScopes[z.Provider]))
+			return strings.HasSuffix(strings.ToLower(s), strings.ToLower(driveScopes[z.Provider]))
 		}) {
-		return nil, errors.New("le fournisseur n'a pas accordé l'écriture : recommencer en l'acceptant, ou se limiter à la lecture")
+		return nil, errors.New("le fournisseur n'a pas accordé la lecture et l'écriture du drive : recommencer en acceptant tout ce qui est demandé")
 	}
 	c, err := Open(z.Provider, oauth2.StaticTokenSource(tok), "")
 	if err != nil {
@@ -219,7 +215,7 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 		return nil, err
 	}
 	acc := &control.Account{Alias: alias, ID: control.NewAccountID(), Provider: z.Provider, Identity: owner}
-	acc.Sealed = a.seal(acc.ID, credentials{z.app.ID, z.app.Secret, z.app.Tenant, tok.RefreshToken, z.Write, drive})
+	acc.Sealed = a.seal(acc.ID, credentials{z.app.ID, z.app.Secret, z.app.Tenant, tok.RefreshToken, true, drive})
 	if err := a.store.SaveAccount(ctx, acc, previous); errors.Is(err, control.ErrAccountChanged) {
 		// The console and the command line are different processes.
 		return nil, errors.New("un autre compte vient d'être connecté sous cet alias, recommencer")
@@ -320,22 +316,18 @@ func (a *Accounts) checkSame(ctx context.Context, old *control.Account, provider
 }
 
 // Connect asks the owner to authorize an account from a terminal.
-func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAuthClient, write bool, in io.Reader, out io.Writer) (*control.Account, error) {
-	z, err := Authorize(provider, alias, app, "", false, write)
+func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAuthClient, in io.Reader, out io.Writer) (*control.Account, error) {
+	z, err := Authorize(provider, alias, app, "", false)
 	if err != nil {
 		return nil, err
 	}
-	access := "lecture"
-	if write {
-		access = "lecture et en écriture"
-	}
-	fmt.Fprintf(out, `1. Ouvrir cette adresse dans un navigateur et autoriser l'accès en %s :
+	fmt.Fprintf(out, `1. Ouvrir cette adresse dans un navigateur et autoriser l'accès en lecture et en écriture :
 
 %s
 
 2. Le navigateur affiche ensuite une page inaccessible, dont l'adresse commence par
    %s : c'est normal. Copier cette adresse complète et la coller ici :
-`, access, z.URL, z.Redirect)
+`, z.URL, z.Redirect)
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && (line == "" || !errors.Is(err, io.EOF)) {
 		return nil, fmt.Errorf("lecture de l'adresse : %w", err)
@@ -366,7 +358,7 @@ func (a *Accounts) CanWrite(ctx context.Context, provider, alias string) (bool, 
 }
 
 // Volume opens the folder of a mount for changes. It returns ErrReadOnly if
-// the owner only consented to reads.
+// the account was connected for reads only.
 func (a *Accounts) Volume(ctx context.Context, m *manifest.Mount) (*Volume, error) {
 	src, err := a.source(ctx, m.Provider, m.Account)
 	if err != nil {
@@ -404,7 +396,7 @@ func (a *Accounts) source(ctx context.Context, provider, alias string) (*source,
 		}
 		src = &source{write: c.Write, lock: make(chan struct{}, 1),
 			TokenSource: oauth2.ReuseTokenSource(nil, &rotating{accounts: a, id: acc.ID, cred: c,
-				cfg: config(provider, OAuthClient{c.ClientID, c.ClientSecret, c.Tenant}, c.Write)})}
+				cfg: config(provider, OAuthClient{c.ClientID, c.ClientSecret, c.Tenant})})}
 		a.sources[acc.ID] = src
 	}
 	return src, nil
