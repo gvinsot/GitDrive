@@ -94,6 +94,7 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `create_file`, `create_folder` | `content.write` | Créer un fichier texte ou un dossier |
 | `update_file` | `content.write` | Remplacer un fichier texte, si sa version est celle qui a été lue |
 | `delete_file` | `content.write` | Supprimer un fichier, récupérable dans l'historique Git ou la corbeille du drive |
+| `delete_folder` | `content.write` | Supprimer un dossier vide ou, avec `recursive`, tout son contenu, récupérable de la même façon |
 
 Les outils sont les mêmes pour Git, Google Drive et OneDrive.
 

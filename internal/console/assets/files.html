@@ -28,9 +28,7 @@
 {{if and .IsRoot .Root.Mount (ne .Root.Provider "git")}}<button class="quiet" popovertarget="pop-remove">{{icon "trash"}}Retirer</button>
 <div popover id="pop-remove" class="dialog"><h2>Retirer ce dossier de l'espace ?</h2><p>{{template "removal" .Root.Mount}}</p>
 <form method="post" action="/spaces/{{$ws}}/root/remove" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Retirer de l'espace</button><button type="button" class="quiet" popovertarget="pop-remove" popovertargetaction="hide">Annuler</button></form></div>{{end}}
-{{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer ce dossier" title="Supprimer ce dossier">{{icon "trash"}}</button>
-<div popover id="pop-delete" class="dialog"><h2>Supprimer ce dossier ?</h2><p>Tous ses fichiers sont supprimés. Ils restent dans l'historique Git.</p>
-<form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
+{{with .Delete}}{{template "delete" .}}{{end}}
 </div></div>
 <div class="facts">
 {{if .Root}}{{if ne .Root.Provider "git"}}<span class="chip source">{{icon .Root.Provider}}{{label .Root.Provider}}</span>{{end}}{{if .Root.Output}}<span class="chip">Livrables</span>{{end}}{{end}}
@@ -40,11 +38,11 @@
 {{if .Root}}{{with .Root.Mount}}{{with .URL}}<small>Copie de {{.}}</small>{{end}}{{end}}{{end}}</div>
 
 {{if .Folders}}<h2 class="group">Dossiers</h2><div class="cards folders">
-{{range .Folders}}<a class="card{{if .Hidden}} muted{{end}}" href="{{.URL}}">{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}
+{{range .Folders}}<div class="card{{if .Hidden}} muted{{end}}"><a href="{{.URL}}">{{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}
 <span class="card-text"><strong>{{.Name}}</strong><small>{{if .Hidden}}Exclu du partage{{else if and .Provider (ne .Provider "git")}}{{label .Provider}}{{else if ge .Items 0}}{{plural .Items "élément" "éléments"}}{{end}}</small></span>
-{{with .Sharing}}{{if .Pending}}<span class="dot" title="Partage à approuver"></span>{{else if ne .Mode "off"}}<span class="seen" title="Assistants : {{mode .Mode}}">{{icon "eye"}}</span>{{end}}{{end}}</a>{{end}}</div>{{end}}
-{{if .Files}}<h2 class="group">Fichiers</h2><table class="listing"><thead><tr><th>Nom</th><th>Modifié</th><th>Taille</th></tr></thead><tbody>
-{{range .Files}}<tr{{if .Hidden}} class="muted"{{end}}><td><a href="{{.URL}}"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span><span>{{.Name}}</span>{{if .Hidden}}<small>exclu du partage</small>{{end}}</a></td><td>{{day .Modified}}</td><td>{{size .Size}}</td></tr>{{end}}
+{{with .Sharing}}{{if .Pending}}<span class="dot" title="Partage à approuver"></span>{{else if ne .Mode "off"}}<span class="seen" title="Assistants : {{mode .Mode}}">{{icon "eye"}}</span>{{end}}{{end}}</a>{{with .Delete}}{{template "delete" .}}{{end}}</div>{{end}}</div>{{end}}
+{{if .Files}}<h2 class="group">Fichiers</h2><table class="listing"><thead><tr><th>Nom</th><th>Modifié</th><th>Taille</th>{{if not .ReadOnly}}<th></th>{{end}}</tr></thead><tbody>
+{{range .Files}}<tr{{if .Hidden}} class="muted"{{end}}><td><a href="{{.URL}}"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span><span>{{.Name}}</span>{{if .Hidden}}<small>exclu du partage</small>{{end}}</a></td><td>{{day .Modified}}</td><td>{{size .Size}}</td>{{if not $.Data.ReadOnly}}<td>{{with .Delete}}{{template "delete" .}}{{end}}</td>{{end}}</tr>{{end}}
 </tbody></table>{{end}}
 {{if not (or .Files .Folders)}}<div class="empty">{{icon "folder"}}<p>Ce dossier est vide.</p>{{if not .ReadOnly}}<p><button popovertarget="pop-file">{{icon "plus"}}Créer un fichier</button></p>{{end}}</div>{{end}}
 {{with .Next}}<p><a class="button quiet" href="{{.}}">Éléments suivants</a></p>{{end}}
@@ -57,15 +55,17 @@
 {{if .Preview.Pretty}}<div class="tabs"><a href="{{.Here}}"{{if not .Source}} aria-current="true"{{end}}>Mis en forme</a><a href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}view=source"{{if .Source}} aria-current="true"{{end}}>Source</a></div>{{end}}
 {{with .Original}}<a class="button quiet" href="{{.}}" target="_blank" rel="noopener noreferrer">{{icon "external"}}Ouvrir l'original</a>{{end}}
 {{with .Download}}<a class="button quiet icon-only" href="{{.}}" download aria-label="Télécharger" title="Télécharger">{{icon "download"}}</a>{{end}}
-{{if .CanDelete}}<button class="quiet icon-only" popovertarget="pop-delete" aria-label="Supprimer" title="Supprimer">{{icon "trash"}}</button>
-<div popover id="pop-delete" class="dialog"><h2>Supprimer {{.Name}} ?</h2><p>{{if .Item}}Le fichier part dans la corbeille du drive.{{else}}Le fichier reste dans l'historique Git.{{end}}</p>
-<form method="post" action="/spaces/{{$ws}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}">{{with .Item}}<input type="hidden" name="item" value="{{.}}">{{end}}<input type="hidden" name="blob" value="{{.Blob}}"><button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="pop-delete" popovertargetaction="hide">Annuler</button></form></div>{{end}}
+{{with .Delete}}{{template "delete" .}}{{end}}
 {{if .CanEdit}}<a class="button" href="{{.Here}}{{if .Item}}&amp;{{else}}?{{end}}edit=1">{{icon "edit"}}Modifier</a>{{end}}
 </div></div>
 <div class="facts"><span class="ext ext-{{badge .Name}}">{{ext .Name}}</span>{{template "share" (dict "Sharing" .Sharing "Space" $ws "Path" .Path)}}
 <small>{{size .Size}} · modifié le {{day .Modified}}</small></div>
 {{template "preview" .}}
 {{end}}{{template "bottom" .}}{{end}}
+
+{{define "delete"}}{{$id := print "pop-delete" .Key}}<button class="{{if .Key}}ghost{{else}}quiet{{end}} icon-only" popovertarget="{{$id}}" aria-label="Supprimer {{.Name}}" title="Supprimer">{{icon "trash"}}</button>
+<div popover id="{{$id}}" class="dialog"><h2>Supprimer {{.Name}} ?</h2><p>{{if .Folder}}Le dossier et tout son contenu {{if .Item}}partent dans la corbeille du drive{{else}}sont supprimés. Ils restent dans l'historique Git{{end}}.{{else if .Item}}Le fichier part dans la corbeille du drive.{{else}}Le fichier reste dans l'historique Git.{{end}}</p>
+<form method="post" action="/spaces/{{.Space}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}">{{with .Item}}<input type="hidden" name="item" value="{{.}}">{{end}}{{with .Blob}}<input type="hidden" name="blob" value="{{.}}">{{end}}{{if .Folder}}<input type="hidden" name="folder" value="1">{{end}}<button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="{{$id}}" popovertargetaction="hide">Annuler</button></form></div>{{end}}
 
 {{define "preview"}}{{$image := .Image}}{{$name := .Name}}{{with .Preview}}
 {{with .Problem}}<p class="problem">{{icon "warning"}}<span>{{.}}</span></p>{{end}}{{with .Notice}}<p class="notice">{{.}}</p>{{end}}

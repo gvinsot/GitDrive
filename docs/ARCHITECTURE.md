@@ -18,7 +18,7 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives), `Remote.Record` (écriture faite) |
 | `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte | `Store`, `Snapshot` |
 | `internal/workspace` | Actions du propriétaire sur un espace, arborescence et édition des fichiers | `Manager.Approve`, `Manager.AddMount`, `Manager.Open`, `Space.List` |
-| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `Start`, `StepJobs`, `Result`, `CreateFile`, `UpdateFile` |
+| `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `Start`, `StepJobs`, `Result`, `CreateFile`, `UpdateFile`, `DeleteFolder` |
 | `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
 | `internal/console` | Interface web du propriétaire, HTML rendu par le serveur | `New`, `assets/` |
 | `cmd/gitdrive` | Commandes et configuration par variables d'environnement | `run`, `serve` |
@@ -66,6 +66,10 @@ choisit :
 - drive : `cloud.Volume`, qui remonte les parents chez le fournisseur jusqu'au dossier monté, compare la version, puis écrit.
   `Remote.Record` indexe le résultat sans attendre le flux de changements. Un `Poll` commencé avant relit les éléments
   ainsi modifiés (`catchUp`) au lieu de les effacer.
+
+`delete_folder` refuse un dossier qui contient ce que la connexion ne voit pas : `Space.Below` le vérifie dans Git, `Volume.TrashFolder`
+chez le fournisseur. La console montre au propriétaire tout sauf `exclude_folders` : `Volume.TrashTree` ne contrôle que ces dossiers, en
+remontant leurs parents.
 
 Une écriture n'est répétée que si le fournisseur dit n'avoir rien fait. Sans réponse, l'erreur est `WRITE_UNCONFIRMED`.
 

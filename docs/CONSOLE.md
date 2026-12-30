@@ -43,6 +43,10 @@ création, modification ou suppression y est un commit, donc rien n'est perdu.
 - **Lecture mise en forme** : Markdown rendu, JSON et YAML en arborescence repliable, CSV en tableau, texte des PDF, DOCX et XLSX,
   images. L'onglet « Source » montre le texte brut.
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
+- **Supprimer** : l'icône de corbeille, dans la liste ou dans la page ouverte, supprime après confirmation un fichier, ou un dossier avec tout
+  son contenu. Il reste dans l'historique Git ou la corbeille du drive. Un dossier partagé ou monté, ou qui en contient un, doit d'abord être
+  retiré du partage. Dans un drive, un dossier qui contient un [dossier exclu](#exclure-des-dossiers) n'est pas supprimé : il l'emporterait sans
+  que la console le montre.
 - **Nouveau → Dossier, Google Drive, OneDrive ou Sous-dépôt Git** ajoute un dossier à celui qui est ouvert, sans le quitter :
 
 | Contenu | Effet |
@@ -55,8 +59,8 @@ création, modification ou suppression y est un commit, donc rien n'est perdu.
 Un montage ne peut pas se trouver dans un dossier déjà partagé ou monté. Un fichier `README.md` s'affiche sous le contenu de son
 dossier. La recherche porte sur les noms des dépôts Git, et sur les textes partagés avec les assistants.
 
-Dans un drive, l'explorateur crée des fichiers et des dossiers, modifie les textes, et met les fichiers à la
-corbeille du drive. Il ne supprime pas les dossiers. La case « Les assistants peuvent créer, modifier et supprimer des fichiers » d'un
+Dans un drive, l'explorateur crée des fichiers et des dossiers, modifie les textes, et met les fichiers et les dossiers à la
+corbeille du drive. La case « Les assistants peuvent créer, modifier et supprimer des fichiers » d'un
 partage ne concerne que les assistants, pas la console.
 
 Chaque dossier indique ce qu'en voient les assistants (« Invisible », « Noms visibles », « Textes lisibles »). Cliquer sur cette

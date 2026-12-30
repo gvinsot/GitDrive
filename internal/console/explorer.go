@@ -96,6 +96,15 @@ type item struct {
 	Modified            time.Time
 	Items               int
 	Sharing             *sharing
+	Delete              *deletion // Nil if it cannot be deleted here.
+}
+
+// deletion is what the form that deletes an item needs.
+type deletion struct {
+	Space, Path, Name string
+	Item, Blob        string // In a drive only: the item, and its version if it is a file.
+	Folder            bool
+	Key               string // Distinguishes the dialogs of a page.
 }
 
 // folderData is what the page of a folder shows.
@@ -108,7 +117,7 @@ type folderData struct {
 	Root              *manifest.Root // The mount or output holding the folder.
 	IsRoot            bool
 	ReadOnly          bool
-	CanDelete         bool
+	Delete            *deletion
 	Original          string
 	Readme            *preview
 	Drives            []driveLink // Set if a source can be mounted here.
@@ -126,7 +135,7 @@ type fileData struct {
 	Source            bool
 	Here              string // Address of the page.
 	CanEdit           bool
-	CanDelete         bool
+	Delete            *deletion
 	Image, Download   string
 	Original          string
 	Text, Blob        string
@@ -182,6 +191,16 @@ func (c *console) folderAt(r *request, to target, p string) (*result, error) {
 	return c.folder(ctx, active, sp, p, 0)
 }
 
+// deletable describes how to delete an item of the repositories, or returns nil
+// if it cannot be: it is read-only, or holds a mount.
+func deletable(sp *workspace.Space, p string, folder bool, key string) *deletion {
+	if p == "" || sp.ReadOnly(p) || manifest.ValidatePath(p) != nil ||
+		folder && slices.ContainsFunc(sp.Roots(), func(r manifest.Root) bool { return manifest.Within(p, r.Path) }) {
+		return nil
+	}
+	return &deletion{Space: sp.Name, Path: p, Name: path.Base(p), Folder: folder, Key: key}
+}
+
 // folder shows a folder of the repositories, starting from an entry.
 func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *workspace.Space, p string, from int) (*result, error) {
 	ws := sp.Name
@@ -200,8 +219,7 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 			return nil, err
 		}
 	}
-	data.CanDelete = p != "" && !data.ReadOnly && !data.IsRoot && manifest.ValidatePath(p) == nil &&
-		!slices.ContainsFunc(sp.Roots(), func(rt manifest.Root) bool { return manifest.Within(p, rt.Path) })
+	data.Delete = deletable(sp, p, true, "")
 	from = min(max(from, 0), len(entries))
 	if len(entries) > from+pageSize {
 		data.Next = filesLink(ws, p, "from", strconv.Itoa(from+pageSize))
@@ -223,7 +241,8 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 		if i < from || i >= from+pageSize {
 			continue
 		}
-		it := item{Name: e.Name, URL: filesLink(ws, e.Path), Folder: e.Folder, Size: e.Size, Modified: e.Modified, Items: e.Items}
+		it := item{Name: e.Name, URL: filesLink(ws, e.Path), Folder: e.Folder, Size: e.Size, Modified: e.Modified, Items: e.Items,
+			Delete: deletable(sp, e.Path, e.Folder, strconv.Itoa(i))}
 		if e.Folder {
 			if e.Mount != nil {
 				it.Provider = e.Mount.Provider
@@ -250,7 +269,7 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 	here := filesLink(ws, e.Path)
 	data := &fileData{Space: ws, Path: e.Path, Name: e.Name, Crumbs: crumbs(ws, e.Path), Sharing: s, Size: e.Size, Modified: e.Modified,
 		Source: r.FormValue("view") == "source", Here: here, Download: spaceLink(ws, "raw", e.Path), Blob: e.Blob}
-	data.CanDelete = !sp.ReadOnly(e.Path) && manifest.ValidatePath(e.Path) == nil
+	data.Delete = deletable(sp, e.Path, false, "")
 	res := &result{page: "file", title: e.Name, space: ws, section: "files", path: e.Path, data: data}
 	if imageTypes[format] != "" {
 		data.Image, data.Preview.Kind = data.Download, "image"
@@ -264,7 +283,7 @@ func (c *console) file(r *request, sp *workspace.Space, e *workspace.Entry, s sh
 	if err != nil {
 		return nil, err
 	}
-	data.CanEdit = data.CanDelete && editable(raw)
+	data.CanEdit = data.Delete != nil && editable(raw)
 	if r.FormValue("edit") != "" {
 		if !data.CanEdit {
 			return nil, userError{"Ce fichier ne peut pas être modifié ici."}
@@ -302,6 +321,16 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		p += "/" + t.Name
 		trailCrumbs = append(trailCrumbs, crumb{t.Name, filesLink(ws, root.Path, "item", t.ID)})
 	}
+	trashable := func(it cloud.Item, key string) *deletion {
+		if !writable {
+			return nil
+		}
+		d := &deletion{Space: ws, Path: root.Path, Name: it.Name, Item: it.ID, Folder: it.Folder, Key: key}
+		if !it.Folder {
+			d.Blob = it.Revision()
+		}
+		return d
+	}
 	original := ""
 	if strings.HasPrefix(it.URL, "https://") {
 		original = it.URL
@@ -309,7 +338,7 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 	res := &result{title: path.Base(p), space: ws, section: "files", path: root.Path}
 	if !it.Folder {
 		data := &fileData{Space: ws, Path: root.Path, Name: it.Name, Crumbs: trailCrumbs, Sharing: s, Size: it.Size, Modified: it.Modified,
-			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), CanDelete: writable}
+			Source: r.FormValue("view") == "source", Here: filesLink(ws, root.Path, "item", it.ID), Original: original, Item: it.ID, Blob: it.Revision(), Delete: trashable(it, "")}
 		res.page, res.data = "file", data
 		reason := extract.Precheck(it.Format, it.Size)
 		if it.Format == "" {
@@ -346,15 +375,18 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		return nil, err
 	}
 	data := &folderData{Space: ws, Path: root.Path, Crumbs: trailCrumbs, Sharing: s, Root: &root, IsRoot: len(trail) == 0, ReadOnly: !writable, Item: it.ID, Original: original}
+	if len(trail) > 0 { // The mounted folder itself is only removed from the space.
+		data.Delete = trashable(it, "")
+	}
 	if full {
 		res.problem = fmt.Sprintf("Dossier très grand : seuls %d éléments sont affichés.", maxBrowse)
 	}
-	for _, ch := range items {
+	for i, ch := range items {
 		if m.Skips(ch.ID) {
 			continue // The page tells how many folders are left out.
 		}
 		e := item{Name: ch.Name, URL: filesLink(ws, root.Path, "item", ch.ID), Folder: ch.Folder, Size: ch.Size, Modified: ch.Modified,
-			Items: -1, Hidden: index.Hidden(root, p+"/"+ch.Name, ch.Folder)}
+			Items: -1, Hidden: index.Hidden(root, p+"/"+ch.Name, ch.Folder), Delete: trashable(ch, strconv.Itoa(i))}
 		if ch.Folder {
 			data.Folders = append(data.Folders, e)
 		} else {
@@ -638,6 +670,7 @@ func (c *console) saveFile(r *request) (*result, error) {
 			Here: filesLink(ws, p), Text: text, Blob: blob}}, nil
 }
 
+// deleteItem deletes a file, or a folder with all it holds.
 func (c *console) deleteItem(r *request) (*result, error) {
 	ws, p := r.PathValue("ws"), r.PostFormValue("path")
 	if _, err := c.Store.Policy(r.Context(), ws); err != nil {
@@ -648,7 +681,12 @@ func (c *console) deleteItem(r *request) (*result, error) {
 		if err != nil {
 			return nil, explained(err)
 		}
-		ch, err := v.Trash(r.Context(), id, r.PostFormValue("blob"), anything)
+		var ch cloud.Change
+		if r.PostFormValue("folder") != "" {
+			ch, err = v.TrashTree(r.Context(), id)
+		} else {
+			ch, err = v.Trash(r.Context(), id, r.PostFormValue("blob"), anything)
+		}
 		if err != nil {
 			return nil, explained(err)
 		}

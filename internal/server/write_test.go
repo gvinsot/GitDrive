@@ -8,7 +8,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -250,6 +252,58 @@ func TestWriteEverywhere(t *testing.T) {
 			t.Errorf("%s %+v", code, list)
 		}
 
+		// A folder is deleted alone if it is empty, with all it holds if asked.
+		sub := write("", "create_folder", args{"folder_id": dir.ID, "name": "a"})
+		deep := write("", "create_file", args{"folder_id": sub.ID, "name": "girolle.md", "content": "girolle\n"})
+		void := write("", "create_folder", args{"folder_id": sub.ID, "name": "vide"})
+		if out := write("", "delete_folder", args{"folder_id": void.ID}); out.ID != void.ID || out.Path != void.Path || out.Version != "" {
+			t.Errorf("%+v, want %+v", out, void)
+		}
+		write(service.CodeNotFound, "delete_folder", args{"folder_id": void.ID})
+		write(service.CodeInvalidArgument, "delete_folder", args{"folder_id": dir.ID})
+		if _, code := fetch(deep.ID); code != "" {
+			t.Errorf("refused, but %s", code)
+		}
+		// Nothing tells that a folder holds what is hidden, but it is kept.
+		if f != nil {
+			f.takeChanges()
+			parent := lastID(f, "a")
+			f.set("cache", func(n *node) { n.parent, n.name, n.content = parent, ".env", "x" })
+		} else {
+			e.commitIn(sub.Path+"/.env", "x")
+		}
+		for _, id := range []string{sub.ID, dir.ID} {
+			write(service.CodePolicyDenied, "delete_folder", args{"folder_id": id, "recursive": true})
+		}
+		write(service.CodePolicyDenied, "delete_folder", args{"folder_id": r.ID, "recursive": true})
+		write(service.CodeNotFound, "delete_folder", args{"folder_id": "fld_x", "recursive": true})
+		write(service.CodeNotFound, "delete_folder", args{"folder_id": deep.ID, "recursive": true})
+		if f != nil {
+			if c := f.takeChanges(); len(c) > 0 {
+				t.Errorf("refused requests changed the drive: %v", c)
+			}
+			f.set("cache", func(n *node) { n.removed = true })
+		} else {
+			e.commitIn(sub.Path+"/.env", "")
+		}
+		write("", "delete_folder", args{"folder_id": dir.ID, "recursive": true})
+		if f != nil {
+			if c := f.takeChanges(); len(c) != 1 {
+				t.Errorf("changes %v", c)
+			}
+		}
+		for range 2 {
+			if _, code := fetch(deep.ID); code != service.CodeNotFound {
+				t.Errorf("file of a deleted folder: %q", code)
+			}
+			for _, id := range []string{dir.ID, sub.ID} {
+				if _, code := call[service.ListResult](t, cs, "list_files", args{"folder_id": id}); code != service.CodeNotFound {
+					t.Errorf("deleted folder: %q", code)
+				}
+			}
+			e.steps()
+		}
+
 		// An empty text is a text.
 		write("", "create_file", args{"folder_id": r.ID, "name": "vide.txt", "content": ""})
 		if f != nil {
@@ -268,6 +322,10 @@ func TestWriteEverywhere(t *testing.T) {
 		write(service.CodeLimitExceeded, "create_file", args{"folder_id": r.ID, "name": "x.md", "content": strings.Repeat("a", service.MaxWriteBytes+1)})
 		write(service.CodeNotFound, "create_file", args{"folder_id": "fld_x", "name": "x.md", "content": "x"})
 		write(service.CodeNotFound, "create_file", args{"folder_id": next.ID, "name": "x.md", "content": "x"})
+		dir = write("", "create_folder", args{"folder_id": r.ID, "name": "Autre"})
+		if f != nil {
+			f.takeChanges()
+		}
 		write(service.CodeNotFound, "update_file", args{"id": dir.ID, "version": "x", "content": "x"})
 		write(service.CodeNotFound, "delete_file", args{"id": dir.ID, "version": "x"})
 		if f != nil {
@@ -305,7 +363,7 @@ func TestWriteRights(t *testing.T) {
 		if roots(t, cs)["/Cloud"].Writable {
 			t.Error("writable without the scope")
 		}
-		for _, tool := range []string{"create_file", "update_file", "create_folder", "delete_file"} {
+		for _, tool := range []string{"create_file", "update_file", "create_folder", "delete_file", "delete_folder"} {
 			if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args{}}); err == nil {
 				t.Errorf("%s callable without content.write", tool)
 			}
@@ -397,6 +455,97 @@ func TestWriteChecksTheDrive(t *testing.T) {
 	})
 }
 
+// lastID returns the identifier of the only item of the drive with this name.
+func lastID(f *fakeCloud, name string) (id string) {
+	f.t.Helper()
+	f.do(func() {
+		for _, n := range f.nodes {
+			if n.name == name && !n.removed {
+				if id != "" {
+					f.t.Errorf("several items named %s", name)
+				}
+				id = n.id
+			}
+		}
+	})
+	return id
+}
+
+// Before a folder is deleted, the drive tells what it really holds.
+func TestDeleteFolderChecksTheDrive(t *testing.T) {
+	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, search func(string) []string) {
+		e.approve(writableManifest(provider))
+		e.steps()
+		cs, _ := e.connect(control.Scopes...)
+		list, _ := call[service.ListResult](t, cs, "list_files", args{"folder_id": roots(t, cs)["/Cloud"].ID})
+		at := slices.IndexFunc(list.Entries, func(en service.Entry) bool { return en.Name == "2025" })
+		if at < 0 {
+			t.Fatalf("%+v", list)
+		}
+		want := func(code string) {
+			t.Helper()
+			if _, got := call[service.WriteResult](t, cs, "delete_folder", args{"folder_id": list.Entries[at].ID, "recursive": true}); got != code {
+				t.Errorf("%q, want %q", got, code)
+			}
+		}
+		for _, parent := range []string{"out", "rh"} { // Outside of the mount, then excluded.
+			f.do(func() { f.nodes["sub"].parent = parent })
+			want(service.CodeNotFound)
+		}
+		f.do(func() { f.nodes["sub"].parent = "f" })
+		// Added since the last synchronization.
+		f.do(func() { f.nodes["cle"] = &node{id: "cle", parent: "sub", name: "id_rsa", content: "x"} })
+		want(service.CodePolicyDenied)
+		f.do(func() { delete(f.nodes, "cle") })
+		f.do(func() {
+			for i := range 100 {
+				id := fmt.Sprintf("many%d", i)
+				f.nodes[id] = &node{id: id, parent: "sub", name: id, folder: true}
+			}
+		})
+		want(service.CodeLimitExceeded)
+		f.do(func() { delete(f.nodes, "many0") })
+		for status, code := range map[int]string{403: service.CodePolicyDenied, 412: service.CodeVersionConflict,
+			423: service.CodeSourceUnavailable, 500: service.CodeUnconfirmed} {
+			f.do(func() { f.refuse = status })
+			want(code)
+		}
+		if c := f.takeChanges(); len(c) > 0 {
+			t.Errorf("changes %v", c)
+		}
+		expect(t, search("tacite"), "/Cloud/2025/bail.md")
+		want("")
+		if c := f.takeChanges(); len(c) != 1 || !strings.HasSuffix(c[0], "/sub") {
+			t.Errorf("changes %v", c)
+		}
+		expect(t, search("tacite"))
+	})
+}
+
+// A folder that leads to another root is kept, and an excluded one is unknown.
+func TestDeleteFolderKeepsRoots(t *testing.T) {
+	e := setup(t)
+	e.commitIn("/Dossier/Prive/secret.md", "x")
+	e.commitIn("/Dossier/note.md", "x")
+	e.approve("version: 1\nworkspace: atlas\nshare: {mcp: excerpts, write: true}\nmounts:\n  - {path: /Dossier/Prive, provider: git, mcp: \"off\"}\n")
+	e.sync()
+	cs, _ := e.connect(control.Scopes...)
+	list, _ := call[service.ListResult](t, cs, "list_files", args{"folder_id": roots(t, cs)["/"].ID})
+	at := slices.IndexFunc(list.Entries, func(en service.Entry) bool { return en.Name == "Dossier" })
+	if at < 0 {
+		t.Fatalf("%+v", list)
+	}
+	head := e.git("rev-parse", "HEAD")
+	for _, recursive := range []bool{false, true} {
+		if _, code := call[service.WriteResult](t, cs, "delete_folder", args{"folder_id": list.Entries[at].ID, "recursive": recursive}); code != service.CodePolicyDenied {
+			t.Errorf("%q", code)
+		}
+	}
+	if e.git("rev-parse", "HEAD") != head {
+		t.Error("a refused deletion made a commit")
+	}
+}
+
 func TestWriteGitPolicy(t *testing.T) {
 	e := setup(t)
 	// A committed manifest widens nothing before its approval.
@@ -474,6 +623,15 @@ func TestWriteDuringPoll(t *testing.T) {
 		if code := note(made.ID); code != service.CodeNotFound {
 			t.Errorf("deleted file: %q", code)
 		}
+		during("create_folder", args{"folder_id": folder, "name": "Dossier"})
+		parent := made
+		during("create_file", args{"folder_id": parent.ID, "name": "b.md", "content": "pleurote"})
+		expect(t, search("pleurote"), "/Cloud/Dossier/b.md")
+		file := made
+		during("delete_folder", args{"folder_id": parent.ID, "recursive": true})
+		if code := note(file.ID); code != service.CodeNotFound {
+			t.Errorf("file of a deleted folder: %q", code)
+		}
 	})
 }
 
@@ -508,12 +666,27 @@ func TestConsoleEditsDrives(t *testing.T) {
 		page = b.get(at+"?item="+id, 200)
 		contains(t, b.post("/spaces/atlas/delete", 200, "path", "/Cloud", "item", id, "blob", extractOne(t, page, `name="blob" value="(\w+)"`)), "corbeille du drive")
 
+		// A folder leaves with all it holds, even what assistants do not see.
+		page = b.get(at, 200)
+		contains(t, page, `aria-label="Supprimer 2025"`, `aria-label="Supprimer RH"`, `aria-label="Supprimer note.txt"`)
+		lacks(t, page, `aria-label="Supprimer Cloud"`)
+		contains(t, b.get(at+"?item=rh", 200), `aria-label="Supprimer RH"`, "corbeille du drive")
+		f.takeChanges()
+		contains(t, b.post("/spaces/atlas/delete", 200, "path", "/Cloud", "item", "rh", "folder", "1"), "« RH » est dans la corbeille du drive")
+		if c := f.takeChanges(); len(c) != 1 || !strings.HasSuffix(c[0], "/rh") {
+			t.Errorf("changes %v", c)
+		}
+		lacks(t, b.get(at, 200), "RH")
+
 		// The forms do not reach what is outside of the mounted folder.
 		f.takeChanges()
 		b.post("/spaces/atlas/new-file", 404, "in", "/Cloud", "item", "out", "name", "a", "type", "md")
 		b.post("/spaces/atlas/save", 404, "path", "/Cloud", "item", "journal", "blob", "x", "text", "x")
 		b.post("/spaces/atlas/delete", 404, "path", "/Cloud", "item", "journal", "blob", "x")
 		b.post("/spaces/atlas/delete", 404, "path", "/Cloud", "item", "f", "blob", "x")
+		for _, id := range []string{"f", "out", "top", "bail"} { // Not even the mounted folder, nor a file.
+			b.post("/spaces/atlas/delete", 404, "path", "/Cloud", "item", id, "folder", "1")
+		}
 		if c := f.takeChanges(); len(c) > 0 {
 			t.Errorf("changes %v", c)
 		}
@@ -522,6 +695,29 @@ func TestConsoleEditsDrives(t *testing.T) {
 		contains(t, page, "modifiable par les assistants")
 		contains(t, b.get("/spaces/atlas/root?path="+url.QueryEscape("/Cloud"), 200), `value="1" checked`)
 	})
+}
+
+// commitIn commits a file given by its virtual path, wherever it is stored. An
+// empty content deletes it.
+func (e *env) commitIn(p, content string) {
+	e.t.Helper()
+	dir := e.repo.Dir
+	if below, ok := strings.CutPrefix(p, "/Sub/"); ok {
+		dir, p = e.repo.Sub("abcdefgh").Dir, "/"+below
+	}
+	name := filepath.Join(dir, filepath.FromSlash(p))
+	err := os.MkdirAll(filepath.Dir(name), 0o750)
+	if content == "" {
+		err = os.Remove(name)
+	} else if err == nil {
+		err = os.WriteFile(name, []byte(content), 0o600)
+	}
+	if err == nil {
+		err = gitrepo.Repo{Dir: dir}.CommitAll(e.t.Context(), "essai")
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *env) git(arguments ...string) string {

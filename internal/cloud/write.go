@@ -25,13 +25,18 @@ import (
 var (
 	ErrReadOnly = errors.New("ce compte n'est connecté qu'en lecture : le propriétaire doit le reconnecter en autorisant l'écriture")
 	ErrExists   = errors.New("un élément porte déjà ce nom")
-	ErrConflict = errors.New("le fichier a changé depuis sa lecture")
+	ErrConflict = errors.New("cet élément a changé depuis sa lecture")
 	ErrLocked   = errors.New("ce fichier est verrouillé, probablement ouvert dans une application")
 	ErrName     = errors.New("ce nom n'est pas permis dans ce dossier")
 	ErrNotText  = errors.New("seul un fichier texte peut être modifié")
 	ErrDenied   = errors.New("le fournisseur refuse cette modification : droits insuffisants sur cet élément")
 	ErrRejected = errors.New("le fournisseur refuse cette demande, probablement à cause du nom")
 	ErrQuota    = errors.New("l'espace de stockage du drive est plein")
+	ErrNotEmpty = errors.New("ce dossier n'est pas vide")
+	ErrTooMany  = errors.New("ce dossier contient trop de sous-dossiers pour être vérifié : les supprimer d'abord, un par un")
+	// ErrHolds means that a folder holds something that the caller cannot see.
+	// Assistants are not told so; for the owner, it is a folder left out of the mount.
+	ErrHolds = errors.New("ce dossier contient un dossier exclu de l'espace, qui serait supprimé avec lui : le supprimer depuis le drive, ou changer d'abord les dossiers exclus")
 	// ErrUncertain means that the request was sent, but not its outcome received.
 	ErrUncertain = errors.New("le fournisseur n'a pas confirmé la modification : vérifier le dossier avant de recommencer")
 )
@@ -171,23 +176,33 @@ func (v *Volume) create(ctx context.Context, parent, name string, folder bool, a
 	return Change{top.ID, it}, nil
 }
 
+// find returns a file or a folder inside of the mounted folder, and the names
+// that lead to it.
+func (v *Volume) find(ctx context.Context, id string, folder bool, allow Allow) (Change, []string, error) {
+	top, below, err := Trail(ctx, v.w, v.mount, id)
+	if err != nil {
+		return Change{}, nil, err
+	}
+	if len(below) == 0 {
+		return Change{}, nil, ErrNotFound
+	}
+	it, names := below[len(below)-1], namesOf(below)
+	if it.Folder != folder || !allow(names, folder) {
+		return Change{}, nil, ErrNotFound
+	}
+	return Change{top.ID, it}, names, nil
+}
+
 // file finds a file in its expected version.
 func (v *Volume) file(ctx context.Context, id, revision string, allow Allow) (Change, error) {
-	top, below, err := Trail(ctx, v.w, v.mount, id)
+	c, _, err := v.find(ctx, id, false, allow)
 	if err != nil {
 		return Change{}, err
 	}
-	if len(below) == 0 {
-		return Change{}, ErrNotFound
-	}
-	it := below[len(below)-1]
-	if it.Folder || !allow(namesOf(below), false) {
-		return Change{}, ErrNotFound
-	}
-	if it.Revision() != revision {
+	if c.Item.Revision() != revision {
 		return Change{}, ErrConflict
 	}
-	return Change{top.ID, it}, nil
+	return c, nil
 }
 
 // Replace gives a text file the content that edit returns for the current one.
@@ -247,6 +262,104 @@ func (v *Volume) Trash(ctx context.Context, id, revision string, allow Allow) (C
 	}
 	c.Item.Removed = true
 	return c, nil
+}
+
+// TrashTree moves a folder to the trash of the drive, with all it holds, for the
+// owner. Its content is not read, but it returns ErrHolds if a folder left out
+// of the mount, which the owner does not see here either, is inside.
+func (v *Volume) TrashTree(ctx context.Context, id string) (Change, error) {
+	return v.trashFolder(ctx, id, func([]string, bool) bool { return true }, func(it Item, _ []string) error {
+		for _, f := range v.mount.ExcludeFolders {
+			// From the folder up: there are few of them, not always inside.
+			at := f.ID
+			for depth := 0; at != "" && depth < maxDepth; depth++ {
+				up, err := v.w.Get(ctx, at)
+				if errors.Is(err, ErrNotFound) || err == nil && up.Removed {
+					break
+				}
+				if err != nil {
+					return err
+				}
+				if at = up.ParentID; strings.EqualFold(at, it.ID) {
+					return ErrHolds
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// TrashFolder moves a folder to the trash of the drive. It returns ErrHolds if
+// something in it is left out of the mount or refused by allow and, unless
+// recursive is true, ErrNotEmpty if it holds anything.
+func (v *Volume) TrashFolder(ctx context.Context, id string, recursive bool, allow Allow) (Change, error) {
+	return v.trashFolder(ctx, id, allow, func(_ Item, names []string) error {
+		if err := v.inspect(ctx, id, names, recursive, allow); err != nil {
+			return err
+		}
+		// Reading took time: the folder may have been moved meanwhile.
+		_, _, err := v.find(ctx, id, true, allow)
+		return err
+	})
+}
+
+func (v *Volume) trashFolder(ctx context.Context, id string, allow Allow, check func(it Item, names []string) error) (Change, error) {
+	end, err := v.begin(ctx)
+	if err != nil {
+		return Change{}, err
+	}
+	defer end()
+	c, names, err := v.find(ctx, id, true, allow)
+	if err != nil {
+		return Change{}, err
+	}
+	if err := check(c.Item, names); err != nil {
+		return Change{}, err
+	}
+	if err := v.w.trash(ctx, c.Item); err != nil {
+		return Change{}, err
+	}
+	c.Item.Removed = true
+	return c, nil
+}
+
+// maxInspected bounds the folders read before one is deleted, to answer in time.
+const maxInspected = 100
+
+// inspect checks all that a folder holds. Shortcuts are not followed.
+func (v *Volume) inspect(ctx context.Context, id string, names []string, recursive bool, allow Allow) error {
+	type dir struct {
+		id    string
+		names []string
+	}
+	empty, queue := true, []dir{{id, names}}
+	for read := 0; len(queue) > 0; read++ {
+		if read == maxInspected {
+			return ErrTooMany
+		}
+		d := queue[0]
+		queue = queue[1:]
+		err := v.w.Children(ctx, d.id, func(items []Item) error {
+			for _, it := range items {
+				empty = false
+				below := append(slices.Clone(d.names), it.Name)
+				if v.mount.Skips(it.ID) || !allow(below, it.Folder) {
+					return ErrHolds
+				}
+				if it.Folder && !it.Removed {
+					queue = append(queue, dir{it.ID, below})
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !empty && !recursive {
+			return ErrNotEmpty
+		}
+	}
+	return nil
 }
 
 // Editable reports whether a file may be a text. Google documents are not:

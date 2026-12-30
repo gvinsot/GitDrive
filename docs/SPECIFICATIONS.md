@@ -115,7 +115,7 @@ outputs:
 - `provider: git_repository` monte un dépôt Git séparé, rangé à côté de celui de l’espace. `repository` est son identifiant, attribué par la console. `url`, facultative, est l’adresse `https://` publique dont il est la copie en lecture seule. Sans elle, le dépôt est local et modifiable.
 - Les sorties portent aussi un mode `index` et un mode `mcp`, `off` par défaut. Sans cela, un rapport approuvé ne pourrait pas être relu par un assistant.
 - `share`, facultatif, ouvre tout l’espace à ses connexions : `index` (`fulltext` par défaut), `mcp` (`metadata` ou `excerpts`) et `write`. La racine `/` couvre alors les fichiers Git qui n’appartiennent à aucun montage ni à aucune sortie. Un montage ou une sortie suit ces droits, sauf pour les clés qu’il fixe lui-même. Un espace neuf est créé avec `share`. Un ancien manifeste sans `share` ne montre que ses montages et ses sorties : la console propose de l’ouvrir en entier, avec les mêmes droits partout, sans étendre `write`. Rien ne change avant l’approbation.
-- `write: true`, absent par défaut, permet aux assistants de créer, modifier et supprimer des fichiers du montage. Il exige `mcp: metadata` ou `mcp: excerpts`, et est refusé sur la copie d’une `url`. Il n’existe pas sur les sorties, qui exigent une approbation.
+- `write: true`, absent par défaut, permet aux assistants de créer, modifier et supprimer des fichiers et des dossiers du montage. Il exige `mcp: metadata` ou `mcp: excerpts`, et est refusé sur la copie d’une `url`. Il n’existe pas sur les sorties, qui exigent une approbation.
 - Le serveur interdit les chevauchements de montages, les collisions avec les sorties et les chemins ambigus. Il conserve les noms originaux et différencie les homonymes par identifiant.
 - Un renommage distant conserve l’identité du document dans le même drive. Un déplacement hors du périmètre retire le document de la vue. Les raccourcis externes sont ignorés par défaut.
 - L’indexation `metadata` conserve les attributs utiles. Le mode `fulltext` ajoute le texte extrait. Le traitement temporaire du contenu pour calculer des agrégats nécessite une autorisation distincte, accordée ici par `mcp: aggregates`.
@@ -167,6 +167,7 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 | `update_file` | `id, version, content` | Nouvelle version. Échoue si `version` n’est plus la version courante |
 | `create_folder` | `folder_id, name` | Identifiant et chemin du dossier |
 | `delete_file` | `id, version` | Fichier mis à la corbeille du drive, ou retiré par un commit |
+| `delete_folder` | `folder_id, recursive?` | Dossier mis à la corbeille du drive, ou retiré par un commit. Sans `recursive`, un dossier non vide est refusé. Une racine, ou un dossier qui contient un élément invisible pour la connexion, l’est toujours |
 | `propose_change` | `path, base_commit, content, source_refs, idempotency_key` | Identifiant du brouillon, aperçu du diff et état de validation |
 | `get_change` | `change_id` | État du brouillon et identifiant du commit après approbation |
 

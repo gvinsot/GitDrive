@@ -65,6 +65,12 @@ type DeleteFileRequest struct {
 	Version string `json:"version" jsonschema:"version à supprimer, donnée par fetch, list_files ou search"`
 }
 
+// DeleteFolderRequest is the input of delete_folder.
+type DeleteFolderRequest struct {
+	FolderID  string `json:"folder_id" jsonschema:"dossier à supprimer, sauf une racine"`
+	Recursive bool   `json:"recursive,omitempty" jsonschema:"true pour supprimer aussi tout le contenu ; sinon, seul un dossier vide est supprimé"`
+}
+
 // WriteResult is the output of the tools that change files.
 type WriteResult struct {
 	ID       string    `json:"id"`
@@ -120,9 +126,14 @@ func (s *Service) writable(ctx context.Context, conn *control.Connection, id str
 	return pl, err
 }
 
-// allow hides from a drive what assistants cannot see.
+// shown reports whether assistants may see an item of a drive.
+func (pl *place) shown(names []string, folder bool) bool {
+	return !index.Hidden(pl.root, pl.root.Path+"/"+strings.Join(names, "/"), folder)
+}
+
+// allow hides from a drive what assistants cannot see, or name.
 func (pl *place) allow(names []string, folder bool) bool {
-	return names[len(names)-1] != workspace.Keep && !index.Hidden(pl.root, pl.root.Path+"/"+strings.Join(names, "/"), folder)
+	return names[len(names)-1] != workspace.Keep && pl.shown(names, folder)
 }
 
 func checkContent(content string) error {
@@ -271,6 +282,46 @@ func (s *Service) DeleteFile(ctx context.Context, conn *control.Connection, req 
 	})
 }
 
+// DeleteFolder implements delete_folder. A folder holding something that the
+// connection cannot see is refused: nobody would know that it is lost.
+func (s *Service) DeleteFolder(ctx context.Context, conn *control.Connection, req DeleteFolderRequest) (*WriteResult, error) {
+	pl, err := s.writable(ctx, conn, req.FolderID, true)
+	if err != nil {
+		return nil, err
+	}
+	if pl.path == pl.root.Path {
+		return nil, fail(CodePolicyDenied, "une racine ne peut pas être supprimée ; seul le propriétaire peut la retirer du partage")
+	}
+	if pl.root.Remote() {
+		return s.onDrive(ctx, pl, nil, func(ctx context.Context, v *cloud.Volume) (cloud.Change, error) {
+			return v.TrashFolder(ctx, pl.item, req.Recursive, pl.shown)
+		})
+	}
+	return s.inRepository(ctx, conn, pl, pl.path, true, func(ctx context.Context, sp *workspace.Space) error {
+		for _, r := range sp.Roots() {
+			if manifest.Within(pl.path, r.Path) {
+				return cloud.ErrHolds
+			}
+		}
+		files, err := sp.Below(ctx, pl.path)
+		if err != nil {
+			return err
+		}
+		empty := true
+		for _, p := range files {
+			// Names that no path may have are not indexed either.
+			if index.Hidden(pl.root, p, false) || manifest.ValidatePath(p) != nil {
+				return cloud.ErrHolds
+			}
+			empty = empty && p == pl.path+"/"+workspace.Keep
+		}
+		if !empty && !req.Recursive {
+			return cloud.ErrNotEmpty
+		}
+		return sp.Delete(ctx, pl.path)
+	})
+}
+
 // current returns a file of a repository in its expected version.
 func current(ctx context.Context, sp *workspace.Space, p, version string) (*workspace.Entry, error) {
 	e, err := sp.File(ctx, p)
@@ -355,7 +406,7 @@ func refusal(err error) error {
 		CodeAlreadyExists:     {cloud.ErrExists, gitrepo.ErrExists},
 		CodePolicyDenied:      {cloud.ErrReadOnly, cloud.ErrDenied, workspace.ErrReadOnly},
 		CodeInvalidArgument:   {cloud.ErrName, cloud.ErrNotText, cloud.ErrRejected},
-		CodeLimitExceeded:     {cloud.ErrQuota},
+		CodeLimitExceeded:     {cloud.ErrQuota, cloud.ErrTooMany},
 		CodeSourceUnavailable: {cloud.ErrLocked, gitrepo.ErrUncommitted},
 		CodeUnconfirmed:       {cloud.ErrUncertain},
 	} {
@@ -371,6 +422,10 @@ func refusal(err error) error {
 	switch {
 	case errors.Is(err, cloud.ErrNotFound), errors.Is(err, workspace.ErrNotFound):
 		return errNotFound
+	case errors.Is(err, cloud.ErrHolds): // Without telling what it holds.
+		return fail(CodePolicyDenied, "cette connexion ne peut pas supprimer ce dossier ; le propriétaire peut le faire")
+	case errors.Is(err, cloud.ErrNotEmpty):
+		return fail(CodeInvalidArgument, "ce dossier n’est pas vide ; relire son contenu avec list_files, puis passer recursive à true pour tout supprimer")
 	case errors.Is(err, cloud.ErrRevoked), errors.Is(err, control.ErrNotFound):
 		return fail(CodeSourceUnavailable, "le compte de ce dossier n’est plus connecté")
 	case errors.As(err, &limited):

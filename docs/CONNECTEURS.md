@@ -78,7 +78,7 @@ montage, avec une connexion qui a la portée `content.write`.
 - Seuls les fichiers texte sont modifiables, pas les documents Google, Word, Excel ou PDF.
 - Un fichier modifié entre-temps n'est jamais remplacé. Google n'offre pas de contrôle atomique : la version y est vérifiée juste
   avant l'écriture, et l'ancienne reste dans l'historique des versions du fichier.
-- Une suppression met le fichier à la corbeille du drive.
+- Une suppression met le fichier, ou le dossier avec tout son contenu, à la corbeille du drive.
 
 ## 3. Choisir un dossier
 

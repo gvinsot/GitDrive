@@ -24,6 +24,7 @@ const Keep = ".gitkeep"
 var (
 	ErrNotFound = errors.New("élément introuvable")
 	ErrReadOnly = errors.New("ce dossier est en lecture seule")
+	ErrMounted  = errors.New("ce dossier est partagé ou monté, ou en contient un qui l'est : le retirer d'abord du partage")
 )
 
 // Tree is the content of one commit.
@@ -437,6 +438,25 @@ func (s *Space) SaveFile(ctx context.Context, p, blob string, content []byte, me
 	return s.apply(ctx, parentOf(p), cmp.Or(message, "Modifie "+path.Base(p)), gitrepo.Edit{Path: p, Blob: blob, Content: content})
 }
 
+// Below lists the paths of all the files of a folder, hidden ones included.
+// Mounts are not read.
+func (s *Space) Below(ctx context.Context, dir string) ([]string, error) {
+	pl, err := s.place(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range pl.tree.files {
+		if below, ok := strings.CutPrefix(f.Path, pl.rel+"/"); ok {
+			out = append(out, dir+"/"+below)
+		}
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return out, nil
+}
+
 // Delete commits the removal of a file or folder.
 func (s *Space) Delete(ctx context.Context, p string) error {
 	if err := manifest.ValidatePath(p); err != nil {
@@ -447,7 +467,7 @@ func (s *Space) Delete(ctx context.Context, p string) error {
 	}
 	for _, r := range s.Roots() {
 		if manifest.Within(p, r.Path) {
-			return errors.New("ce dossier est partagé ou monté : le retirer d'abord du partage")
+			return ErrMounted
 		}
 	}
 	pl, err := s.place(ctx, p)

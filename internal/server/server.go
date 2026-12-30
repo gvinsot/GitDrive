@@ -358,9 +358,14 @@ func (s *Server) mcpServer(r *http.Request) *mcp.Server {
 				return s.service.CreateFolder(ctx, conn, in)
 			}, creates)
 		addTool(s, srv, conn, "delete_file", "Supprimer un fichier",
-			"Supprime un fichier Git, Google Drive ou OneDrive, dans la version indiquée. Le propriétaire peut le retrouver dans l'historique Git ou la corbeille du drive. Ne supprime pas les dossiers.",
+			"Supprime un fichier Git, Google Drive ou OneDrive, dans la version indiquée. Le propriétaire peut le retrouver dans l'historique Git ou la corbeille du drive. Pour un dossier, utiliser delete_folder.",
 			func(ctx context.Context, in service.DeleteFileRequest) (*service.WriteResult, error) {
 				return s.service.DeleteFile(ctx, conn, in)
+			}, replaces)
+		addTool(s, srv, conn, "delete_folder", "Supprimer un dossier",
+			"Supprime un dossier Git, Google Drive ou OneDrive. Un dossier non vide n'est supprimé, avec tout son contenu, que si recursive est vrai : lire d'abord ce contenu avec list_files et le faire confirmer par l'utilisateur. Le propriétaire peut le retrouver dans l'historique Git ou la corbeille du drive.",
+			func(ctx context.Context, in service.DeleteFolderRequest) (*service.WriteResult, error) {
+				return s.service.DeleteFolder(ctx, conn, in)
 			}, replaces)
 	}
 	return srv

@@ -114,10 +114,11 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 
 ### Écriture directe (code terminé, vérifié contre des serveurs simulés)
 
-- [x] Outils `create_file`, `update_file`, `create_folder` et `delete_file`, communs à Git, Google Drive et OneDrive
+- [x] Outils `create_file`, `update_file`, `create_folder`, `delete_file` et `delete_folder`, communs à Git, Google Drive et OneDrive
 - [x] Écriture demandée dès la connexion d'un compte, activation par dossier (`write`), portée `content.write`
 - [x] Conflit : version vérifiée avant chaque écriture. Suppression : corbeille du drive ou historique Git
 - [x] Création, édition et suppression dans les drives depuis la console
+- [x] Suppression d'un dossier et de son contenu, par MCP et depuis la console, sur tous les stockages
 - [x] Connexion valable pour tout un espace (`share`), droits propres possibles par dossier
 - [x] Fin du partage dossier par dossier : l'ouverture d'un ancien espace est préparée, il reste à l'approuver
 - [ ] Essai avec de vrais comptes Google et Microsoft
@@ -128,7 +129,10 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 
 ## Limites connues de l'écriture
 
-- Fichiers texte UTF-8 de 256 Kio au plus par MCP, 1 Mio dans la console. Ni renommage, ni déplacement, ni suppression de dossier.
+- Fichiers texte UTF-8 de 256 Kio au plus par MCP, 1 Mio dans la console. Ni renommage, ni déplacement.
+- Un assistant ne peut pas supprimer un dossier qui contient un élément exclu ou une autre racine. Le refus ne dit pas pourquoi, mais peut
+  laisser deviner qu'un élément est caché. Dans un drive, ce contrôle lit chaque sous-dossier : 100 au plus par suppression. La console
+  n'a pas ces limites, mais refuse aussi un dossier de drive qui contient un dossier de `exclude_folders`, qu'elle ne montre pas.
 - `update_file` remplace tout le fichier : il n'y a pas de modification partielle.
 - Google Drive n'a pas d'écriture conditionnelle : une modification faite par ailleurs dans l'instant qui sépare le contrôle de
   l'écriture est recouverte. Elle reste dans l'historique des versions du fichier. `If-Match` est envoyé à OneDrive ; Microsoft
@@ -155,7 +159,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - Sous-dépôt copié : dépôts publics seulement, branche par défaut, première copie en 45 secondes au plus. Si le dépôt distant
   disparaît, la dernière copie reste servie jusqu'à son retrait.
 - Un sous-dépôt retiré reste sur le disque, dans `.repositories`, mais la console ne permet pas de le remonter.
-- L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique, ni supprimer un dossier d'un drive. Un drive monté y est lu en direct : sa
+- L'explorateur ne sait ni téléverser, ni renommer, ni déplacer, ni montrer l'historique. Un drive monté y est lu en direct : sa
   navigation dépend de la réponse du fournisseur, et sa recherche se limite aux textes partagés.
 - La fenêtre d'ajout d'un drive se ferme par sa croix, pas par Échap : la console n'a pas de script.
 - Un compte OneDrive connecté avant que l'identifiant de son drive soit enregistré ne peut plus être vérifié une fois son autorisation

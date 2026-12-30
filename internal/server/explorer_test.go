@@ -22,7 +22,10 @@ func TestExplorerFiles(t *testing.T) {
 	b := openConsole(e)
 	b.login(e)
 	// The owner sees the whole repository, shared or not.
-	contains(t, b.get("/spaces/atlas", 200), "ailleurs.md", "Contrats", "Prive", "Google Drive")
+	page := b.get("/spaces/atlas", 200)
+	contains(t, page, "ailleurs.md", "Contrats", "Prive", "Google Drive", `aria-label="Supprimer ailleurs.md"`)
+	lacks(t, page, `aria-label="Supprimer Contrats"`) // Mounted: removed from the sharing first.
+	contains(t, b.get("/spaces/atlas/files/Contrats", 200), `aria-label="Supprimer RH"`, "historique Git")
 	contains(t, b.get("/spaces/atlas/files/Contrats", 200), "RH", "Exclu du partage", "Textes lisibles")
 	contains(t, b.get("/spaces/atlas/files/Contrats/atlas.md", 200), "<h2>Durée</h2>")
 	contains(t, b.get("/spaces/atlas/files/Contrats/atlas.md?view=source", 200), "## Durée")
@@ -33,7 +36,7 @@ func TestExplorerFiles(t *testing.T) {
 	contains(t, b.post("/spaces/atlas/new-folder", 200, "in", "", "name", "Équipe & co", "kind", "local"), "Dossier créé", "Ce dossier est vide")
 	in := "/Équipe & co"
 	contains(t, b.post("/spaces/atlas/new-folder", 400, "in", "", "name", "équipe & CO", "kind", "local"), "porte déjà ce nom")
-	page := b.post("/spaces/atlas/new-file", 200, "in", in, "name", "plan", "type", "json")
+	page = b.post("/spaces/atlas/new-file", 200, "in", in, "name", "plan", "type", "json")
 	contains(t, page, "Enregistrer", "{}")
 	blob := extractOne(t, page, `name="blob" value="(\w+)"`)
 	file := "/spaces/atlas/files/" + url.PathEscape("Équipe & co") + "/plan.json"

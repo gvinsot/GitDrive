@@ -194,6 +194,48 @@ func TestChangeExcludedFolders(t *testing.T) {
 	})
 }
 
+// Deleting a folder must not take away one that nobody sees in it.
+func TestDeleteFolderKeepsExcludedOnes(t *testing.T) {
+	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, _ func(string) []string) {
+		f.do(func() {
+			f.nodes["deep"] = &node{id: "deep", parent: "sub", name: "Baux", folder: true}
+			f.nodes["kept"] = &node{id: "kept", parent: "deep", name: "Gardé", folder: true}
+		})
+		text := strings.Replace(writableManifest(provider), "write: true", "write: true, exclude_folders: [{id: kept, path: /2025/Baux/Gardé}]", 1)
+		e.commit(manifest.FileName, text)
+		e.approve(text)
+		e.steps()
+		b := openConsole(e)
+		b.login(e)
+		cs, _ := e.connect(control.Scopes...)
+		list, _ := call[service.ListResult](t, cs, "list_files", args{"folder_id": roots(t, cs)["/Cloud"].ID})
+		at := slices.IndexFunc(list.Entries, func(en service.Entry) bool { return en.Name == "2025" })
+		if at < 0 {
+			t.Fatalf("%+v", list)
+		}
+		in := args{"folder_id": list.Entries[at].ID, "recursive": true}
+		if _, code := call[service.WriteResult](t, cs, "delete_folder", in); code != service.CodePolicyDenied {
+			t.Errorf("%q", code)
+		}
+		for _, id := range []string{"sub", "deep"} {
+			contains(t, b.post("/spaces/atlas/delete", 400, "path", "/Cloud", "item", id, "folder", "1"), "contient un dossier exclu")
+		}
+		b.post("/spaces/atlas/delete", 404, "path", "/Cloud", "item", "kept", "folder", "1")
+		if c := f.takeChanges(); len(c) > 0 {
+			t.Errorf("changes %v", c)
+		}
+		// Once it is elsewhere, nothing holds the others back.
+		f.do(func() { f.nodes["kept"].parent = "out" })
+		b.post("/spaces/atlas/delete", 200, "path", "/Cloud", "item", "deep", "folder", "1")
+		if _, code := call[service.WriteResult](t, cs, "delete_folder", in); code != "" {
+			t.Error(code)
+		}
+		if c := f.takeChanges(); len(c) != 2 {
+			t.Errorf("changes %v", c)
+		}
+	})
+}
+
 func TestRemoveDrive(t *testing.T) {
 	bothProviders(t, func(t *testing.T, provider string, e *env, f *fakeCloud, search func(string) []string) {
 		e.commit(manifest.FileName, cloudManifest(provider, ""))
@@ -211,7 +253,7 @@ func TestRemoveDrive(t *testing.T) {
 		contains(t, page, "« Personnel » est retiré de l'espace", "Ce dossier est vide")
 		lacks(t, page, "jusqu'à votre approbation")
 		b.get("/spaces/atlas/files/Notes/Personnel", 404)
-		// Inside of the drive, only its files can be deleted.
+		// Inside of the drive, a folder is deleted, not removed from the workspace.
 		lacks(t, b.get("/spaces/atlas/files/Cloud?item=sub", 200), "Retirer ce dossier")
 
 		// Approved: assistants lose it with the approval.
