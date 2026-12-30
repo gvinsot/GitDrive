@@ -30,8 +30,9 @@ Derrière un proxy HTTPS privé, ajouter son nom d'hôte à `GITDRIVE_CONSOLE_HO
 
 La page d'accueil propose alors « Continuer avec Google » et « Continuer avec Microsoft ». Se connecter ne donne pas accès au
 drive : il se connecte ensuite, au moment d'ajouter un dossier. Côté Microsoft, sont admis les comptes personnels (Hotmail, Outlook) et,
-si `GITDRIVE_MICROSOFT_TENANT` désigne une organisation, ceux de cette organisation. La clé d'accès reste valable en secours.
-En créer une nouvelle ferme toutes les sessions.
+si `GITDRIVE_MICROSOFT_TENANT` désigne une organisation, ceux de cette organisation. Un OneDrive personnel se connecte dans les deux cas.
+
+La clé d'accès reste valable en secours. En créer une nouvelle ferme toutes les sessions.
 
 ## Travailler avec les fichiers
 

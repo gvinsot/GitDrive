@@ -158,6 +158,8 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - La fenêtre d'ajout d'un drive se ferme par sa croix, pas par Échap : la console n'a pas de script.
 - Un compte OneDrive connecté avant que l'identifiant de son drive soit enregistré ne peut plus être vérifié une fois son autorisation
   expirée : il faut le retirer avant de le reconnecter.
+- Un compte invité d'une autre organisation n'est pas redirigé vers la sienne, seuls les comptes personnels le sont : il faut
+  `GITDRIVE_MICROSOFT_TENANT=common`.
 - Un alias retiré n'a plus de compte d'origine : « Reconnecter » accepte alors n'importe quel compte. Les dossiers montés restent liés à
   leur `drive_id` ou à leur `folder_id`.
 - L'aperçu avant montage s'arrête à 500 éléments et le signale.

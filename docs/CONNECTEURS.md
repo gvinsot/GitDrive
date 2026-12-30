@@ -28,13 +28,19 @@ Dans la [console Google Cloud](https://console.cloud.google.com/) :
 
 Dans le [centre d'administration Entra](https://entra.microsoft.com/), **App registrations → New registration** :
 
-1. Types de comptes : organisations et comptes personnels, selon vos besoins.
+1. Types de comptes : organisations et comptes personnels, selon vos besoins. Un OneDrive personnel (Hotmail, Outlook) exige un choix
+   qui inclut les comptes personnels.
 2. Ajouter la plateforme **Mobile and desktop applications** avec l'adresse de redirection `http://localhost`.
 3. Dans **API permissions**, ajouter les permissions déléguées Microsoft Graph `Files.ReadWrite` et `offline_access`.
 4. Reporter l'identifiant de l'application dans `GITDRIVE_MICROSOFT_CLIENT_ID`. Aucun secret n'est nécessaire pour une console privée.
    Si la console est publiée, ajouter la plateforme **Web** avec `https://drive.vinsot.fr/oauth/callback`, créer un secret dans
    **Certificates & secrets** et le reporter dans `GITDRIVE_MICROSOFT_CLIENT_SECRET`.
-   Si l'application est réservée à une organisation, indiquer son identifiant dans `GITDRIVE_MICROSOFT_TENANT`.
+5. Laisser `GITDRIVE_MICROSOFT_TENANT` à `common`, sauf si l'application est réservée à une organisation, ou si les adresses de cette
+   organisation doivent ouvrir la console : indiquer alors son identifiant.
+
+Un compte personnel n'est qu'un invité dans une organisation, où il n'a pas de OneDrive : Microsoft répond `401 accessDenied`, quelles que
+soient les permissions. Si `GITDRIVE_MICROSOFT_TENANT` désigne une organisation, GitDrive le détecte et redemande l'accord hors d'elle : deux
+passages chez Microsoft au lieu d'un. Pour le compte d'une **autre** organisation, il faut `common`.
 
 Relancer ensuite `docker compose up -d`.
 

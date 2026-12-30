@@ -59,7 +59,8 @@ func config(provider string, c OAuthClient) *oauth2.Config {
 	if provider == manifest.ProviderGoogleDrive {
 		cfg.RedirectURL = "http://127.0.0.1:53682/"
 	} else {
-		cfg.Scopes = append(cfg.Scopes, "offline_access")
+		// openid tells where the account comes from, see personalGuest.
+		cfg.Scopes = append(cfg.Scopes, "offline_access", "openid")
 		cfg.RedirectURL = "http://localhost:53682/"
 	}
 	return cfg
@@ -132,6 +133,16 @@ type Authorization struct {
 	state, verifier string
 }
 
+// PersonalAccountError means that the owner chose a personal Microsoft account
+// while the application is set to use an organization. The account is only a
+// guest there: its OneDrive is out of reach. Next asks for the same consent
+// where personal accounts belong.
+type PersonalAccountError struct{ Next *Authorization }
+
+func (*PersonalAccountError) Error() string {
+	return "ce compte Microsoft est personnel : l'autoriser une seconde fois, hors de l'organisation désignée par GITDRIVE_MICROSOFT_TENANT"
+}
+
 // Authorize prepares the connection of an account. callback is the address of
 // the console that receives the answer. If empty, the owner copies the address
 // of an unreachable local page. choose makes the provider ask which account to
@@ -143,8 +154,7 @@ func Authorize(provider, alias string, app OAuthClient, callback string, choose 
 	if callback == "" && provider == manifest.ProviderOneDrive {
 		app.Secret = "" // Microsoft refuses it for the address of a desktop application.
 	}
-	z := &Authorization{Provider: provider, Alias: alias, app: app, cfg: config(provider, app),
-		state: oauth2.GenerateVerifier(), verifier: oauth2.GenerateVerifier()}
+	z := &Authorization{Provider: provider, Alias: alias, app: app, cfg: config(provider, app)}
 	if callback != "" {
 		z.cfg.RedirectURL = callback
 	}
@@ -155,13 +165,30 @@ func Authorize(provider, alias string, app OAuthClient, callback string, choose 
 			prompt = "select_account consent"
 		}
 	}
-	z.URL = z.cfg.AuthCodeURL(z.state, oauth2.S256ChallengeOption(z.verifier), oauth2.AccessTypeOffline,
-		oauth2.SetAuthURLParam("prompt", prompt))
-	z.Redirect = z.cfg.RedirectURL
+	z.request(oauth2.SetAuthURLParam("prompt", prompt))
 	return z, nil
 }
 
-// Finish stores the account authorized by the owner.
+// request sets the address to open, with new secrets.
+func (z *Authorization) request(opts ...oauth2.AuthCodeOption) {
+	z.state, z.verifier = oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+	z.URL = z.cfg.AuthCodeURL(z.state, append(opts, oauth2.S256ChallengeOption(z.verifier), oauth2.AccessTypeOffline)...)
+	z.Redirect = z.cfg.RedirectURL
+}
+
+// personal returns the same request for a personal Microsoft account. The owner
+// has just signed in with it, so nothing makes them choose it again.
+func (z *Authorization) personal() *Authorization {
+	next, cfg := *z, *z.cfg
+	next.app.Tenant = consumers
+	cfg.Endpoint = Endpoint(z.Provider, consumers)
+	next.cfg = &cfg
+	next.request()
+	return &next
+}
+
+// Finish stores the account authorized by the owner. After a
+// PersonalAccountError, the owner must be sent to its Next address.
 func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string) (*control.Account, error) {
 	u, err := url.Parse(strings.TrimSpace(address))
 	if err != nil {
@@ -202,6 +229,14 @@ func (a *Accounts) Finish(ctx context.Context, z *Authorization, address string)
 	}
 	owner, drive, err := c.Identity(ctx)
 	if err != nil {
+		var refused *apiError
+		if z.Provider == manifest.ProviderOneDrive && oneOrganization(z.app.Tenant) && errors.As(err, &refused) && refused.status < 500 {
+			if id, _ := tok.Extra("id_token").(string); personalGuest(id) {
+				return nil, &PersonalAccountError{Next: z.personal()}
+			}
+			return nil, fmt.Errorf("compte autorisé, mais il n'a pas de OneDrive lisible dans l'organisation désignée par GITDRIVE_MICROSOFT_TENANT. "+
+				"S'il vient d'ailleurs, donner à ce réglage la valeur « common » : %w", err)
+		}
 		return nil, fmt.Errorf("compte autorisé, mais son drive est illisible (API activée ? accès accordé ?) : %w", err)
 	}
 	unique := uniqueID(z.Provider, owner, drive)
@@ -321,6 +356,21 @@ func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAut
 	if err != nil {
 		return nil, err
 	}
+	lines := bufio.NewReader(in)
+	for {
+		acc, err := a.ask(ctx, z, lines, out)
+		var personal *PersonalAccountError
+		if !errors.As(err, &personal) {
+			return acc, err
+		}
+		message := err.Error()
+		fmt.Fprintf(out, "\n%s%s.\n\n", strings.ToUpper(message[:1]), message[1:])
+		z = personal.Next // Of the tenant of personal accounts, so this happens once.
+	}
+}
+
+// ask shows a request in a terminal and reads the answer.
+func (a *Accounts) ask(ctx context.Context, z *Authorization, in *bufio.Reader, out io.Writer) (*control.Account, error) {
 	fmt.Fprintf(out, `1. Ouvrir cette adresse dans un navigateur et autoriser l'accès en lecture et en écriture :
 
 %s
@@ -328,7 +378,7 @@ func (a *Accounts) Connect(ctx context.Context, provider, alias string, app OAut
 2. Le navigateur affiche ensuite une page inaccessible, dont l'adresse commence par
    %s : c'est normal. Copier cette adresse complète et la coller ici :
 `, z.URL, z.Redirect)
-	line, err := bufio.NewReader(in).ReadString('\n')
+	line, err := in.ReadString('\n')
 	if err != nil && (line == "" || !errors.Is(err, io.EOF)) {
 		return nil, fmt.Errorf("lecture de l'adresse : %w", err)
 	}

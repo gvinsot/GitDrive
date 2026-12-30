@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
@@ -29,7 +30,7 @@ func openPublic(e *env, secret string, owners ...string) *browser {
 	srv.Config.Handler = console.New(console.Config{Store: e.store, Service: e.srv.Service(), Accounts: e.srv.Accounts,
 		Spaces: workspace.New(filepath.Dir(e.repo.Dir), e.store),
 		OAuthClient: func(string) (cloud.OAuthClient, error) {
-			return cloud.OAuthClient{ID: "id", Secret: secret, Tenant: "common"}, nil
+			return cloud.OAuthClient{ID: "id", Secret: secret, Tenant: cmp.Or(e.tenant, "common")}, nil
 		},
 		PublicURL: public, Owners: owners, Logger: slog.New(slog.DiscardHandler)})
 	srv.StartTLS()
@@ -238,6 +239,69 @@ func TestConsoleReconnectLookalike(t *testing.T) {
 	page := consent(404, "d2", "Moi", again+"&space=atlas&open=/Drive")
 	contains(t, page, "n'existe plus")
 	lacks(t, page, "note.txt")
+}
+
+// A personal account is only a guest of the organization of the application,
+// which has no drive for it: GitDrive asks again where the account belongs.
+func TestConsolePersonalAccountInOrganization(t *testing.T) {
+	f := newFakeCloud(t)
+	f.nodes["root"] = &node{id: "root", name: "Racine", folder: true}
+	e := setup(t)
+	e.tenant = organization
+	b := openPublic(e, "s", "moi@example.org")
+	b.login(e)
+	const connect = "/accounts/connect?provider=onedrive&space=atlas&in=/"
+	account := func() string {
+		a, err := e.store.Account(t.Context(), "onedrive")
+		if err != nil {
+			return ""
+		}
+		return a.ID
+	}
+
+	// Without proof that the account is a personal one, only the owner can tell.
+	f.do(func() { f.guest, f.idToken = true, idToken(args{"tid": organization}) })
+	q := b.leave(connect).Query()
+	contains(t, b.get("/oauth/callback?code=code&state="+q.Get("state"), 400), "GITDRIVE_MICROSOFT_TENANT", "« common »", "HTTP 401 accessDenied")
+
+	f.do(func() { f.idToken = idToken(args{"tid": organization, "idp": "live.com"}) })
+	for _, address := range []string{connect, connect + "&alias=onedrive"} {
+		before := account()
+		first := b.leave(address)
+		if first.Path != "/"+organization {
+			t.Errorf("first request to %s", first.Path)
+		}
+		next := b.leave("/oauth/callback?code=code&state=" + first.Query().Get("state"))
+		q := next.Query()
+		if next.Path != "/consumers" || q.Get("redirect_uri") != b.url+"/oauth/callback" || q.Get("scope") != consentScope[manifest.ProviderOneDrive] ||
+			q.Get("code_challenge") == first.Query().Get("code_challenge") {
+			t.Errorf("second request %s", next)
+		}
+		if account() != before {
+			t.Error("connected as a guest")
+		}
+		contains(t, b.get("/oauth/callback?code=code&state="+first.Query().Get("state"), 400), "ne correspond pas") // Used once.
+		// The folders are read with a refreshed token, from the right tenant.
+		contains(t, b.get("/oauth/callback?code=code&state="+q.Get("state"), 200), "Compte connecté", "Racine", "<main inert")
+		if account() == before {
+			t.Error("not connected")
+		}
+	}
+
+	// When the owner copies addresses, they get a second one.
+	b = openConsole(e)
+	b.login(e)
+	copied := func(page string) string {
+		t.Helper()
+		u, err := url.Parse(extractOne(t, page, `(https://login[^"]+)`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.Query().Get("redirect_uri") + "?code=code&state=" + u.Query().Get("state")
+	}
+	page := b.post("/accounts/finish", 400, "address", copied(b.get(connect, 200)))
+	contains(t, page, "Ce compte Microsoft est personnel", "https://login.example/consumers?")
+	contains(t, b.post("/accounts/finish", 200, "address", copied(page)), "Compte connecté", "Racine")
 }
 
 func TestConsoleSignInNotConfigured(t *testing.T) {

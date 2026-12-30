@@ -9,6 +9,28 @@ import (
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
 
+func TestPersonalGuest(t *testing.T) {
+	const other = "11111111-2222-3333-4444-555555555555"
+	for name, tc := range map[string]struct {
+		tid, idp string
+		want     bool
+	}{
+		"guest":              {other, "live.com", true},
+		"guest, long form":   {other, "https://sts.windows.net/" + consumerTenant + "/", true},
+		"member":             {other, "", false},
+		"other organization": {other, "https://sts.windows.net/22222222-2222-3333-4444-555555555555/", false},
+		"at home":            {consumerTenant, "", false},
+	} {
+		raw, _ := json.Marshal(map[string]string{"tid": tc.tid, "idp": tc.idp})
+		if got := personalGuest("e30." + base64.RawURLEncoding.EncodeToString(raw) + ".x"); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if personalGuest("") {
+		t.Error("empty token")
+	}
+}
+
 func TestIdentity(t *testing.T) {
 	const other = "11111111-2222-3333-4444-555555555555"
 	ms := func(tid string) string { return "https://login.microsoftonline.com/" + tid + "/v2.0" }

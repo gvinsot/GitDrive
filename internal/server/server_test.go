@@ -38,6 +38,8 @@ type env struct {
 	store *control.Store
 	srv   *Server
 	http  *httptest.Server
+	// Tenant of the Microsoft application given to the consoles opened later.
+	tenant string
 }
 
 func setup(t *testing.T) *env {

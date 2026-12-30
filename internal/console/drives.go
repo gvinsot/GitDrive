@@ -224,13 +224,25 @@ func (c *console) finish(r *request, address string) (*result, error) {
 	if err == nil {
 		acc, err = accounts.Finish(r.Context(), z, address)
 	}
+	published := c.PublicURL != nil && z.Redirect == c.callback()
+	var personal *cloud.PersonalAccountError
+	if errors.As(err, &personal) {
+		c.mu.Lock()
+		r.session.pending = personal.Next
+		c.mu.Unlock()
+		c.Logger.Info("console account asked again as a personal one", "provider", z.Provider)
+		if published {
+			return &result{redirect: personal.Next.URL}, nil
+		}
+		z = personal.Next
+	}
 	if err != nil {
 		problem, other := refused(err)
 		if other != nil {
 			_, problem = c.explain(r.Pattern, other)
 		}
 		var res *result
-		if c.PublicURL != nil && z.Redirect == c.callback() {
+		if published {
 			res, err = c.askAccount(r, to, z.Provider, z.Alias, problem, nil)
 		} else {
 			res, err = c.askAddress(r, to, z)

@@ -78,6 +78,10 @@ n'importe qui peut prendre. Deux comptes se comparent par `cloud.uniqueID`, l'ad
 conservé avec les jetons dans `accounts.sealed`. `Accounts.Finish` le vérifie pour la console comme pour la ligne de commande, et
 `Store.SaveAccount` ne remplace un compte que si l'appelant nomme celui qu'il a vérifié : ce sont deux processus.
 
+**Compte personnel dans une organisation.** Si l'application Microsoft est réglée sur une organisation, un compte personnel y est un
+invité sans OneDrive. Quand Graph refuse le drive, `Accounts.Finish` lit `idp` dans le jeton d'identité (`cloud.personalGuest`) et renvoie
+`PersonalAccountError`, avec une seconde demande adressée à `consumers`. Ce tenant est conservé avec les jetons, pour les actualiser.
+
 **Console.** « Vue des assistants » appelle les mêmes méthodes de `service` : elle montre exactement ce que voit un assistant.
 L'explorateur montre au contraire tout ce que voit le propriétaire : les fichiers commités (`workspace.Space`), et les drives montés,
 lus en direct chez le fournisseur (`console.drive`). Il suit le manifeste commité, approuvé ou non.

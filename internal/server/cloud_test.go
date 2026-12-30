@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,7 +36,8 @@ type node struct {
 
 // fakeCloud serves one drive through both the Google and the Graph API.
 type fakeCloud struct {
-	idToken string // Returned with the tokens, for sign-in.
+	idToken string // Returned with the tokens.
+	guest   bool   // The account is a personal one, without drive in an organization.
 	// Drive and name of the OneDrive account that consents. The refresh token
 	// "former" remains the one of the account "d1".
 	drive, name string
@@ -104,8 +106,8 @@ func newFakeCloud(t *testing.T) *fakeCloud {
 		cloud.GoogleAPI, cloud.GraphAPI, cloud.Endpoint, cloud.RetryUnit = google, graph, endpoint, unit
 	})
 	cloud.GoogleAPI, cloud.GraphAPI, cloud.RetryUnit = f.api.URL+"/google", f.api.URL+"/graph", time.Millisecond
-	cloud.Endpoint = func(string, string) oauth2.Endpoint {
-		return oauth2.Endpoint{AuthURL: "https://login.example/auth", TokenURL: f.api.URL + "/token", AuthStyle: oauth2.AuthStyleInParams}
+	cloud.Endpoint = func(_, tenant string) oauth2.Endpoint {
+		return oauth2.Endpoint{AuthURL: "https://login.example/" + tenant, TokenURL: f.api.URL + "/token?tenant=" + tenant, AuthStyle: oauth2.AuthStyleInParams}
 	}
 	return f
 }
@@ -167,7 +169,14 @@ func (f *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		if f.scope != "" {
 			answer["scope"] = f.scope
 		}
+		if f.guest && r.Form.Get("tenant") == organization {
+			answer["access_token"] = "guest"
+		}
 		reply(200, answer)
+		return
+	}
+	if r.Header.Get("Authorization") == "Bearer guest" { // As SharePoint answers.
+		reply(401, args{"error": args{"code": "accessDenied"}})
 		return
 	}
 	former := r.Header.Get("Authorization") == "Bearer former"
@@ -335,7 +344,15 @@ func (f *fakeCloud) graph(w http.ResponseWriter, r *http.Request, p string, repl
 // consentScope is what the owner is always asked for.
 var consentScope = map[string]string{
 	manifest.ProviderGoogleDrive: "https://www.googleapis.com/auth/drive",
-	manifest.ProviderOneDrive:    "Files.ReadWrite offline_access",
+	manifest.ProviderOneDrive:    "Files.ReadWrite offline_access openid",
+}
+
+// organization is the tenant of a Microsoft application reserved for it.
+const organization = "11111111-2222-3333-4444-555555555555"
+
+func idToken(claims args) string {
+	raw, _ := json.Marshal(claims)
+	return "e30." + base64.RawURLEncoding.EncodeToString(raw) + ".x"
 }
 
 // readOnly makes the account look like those connected when the right to change
@@ -731,6 +748,31 @@ func TestConnectKeepsAliases(t *testing.T) {
 		}
 		refused(provider, "alors que autre@example.org est attendu")
 	})
+}
+
+// From a terminal, a personal account is asked for again in the same command.
+func TestConnectPersonalAccountInOrganization(t *testing.T) {
+	f := newFakeCloud(t)
+	e := setup(t)
+	f.guest, f.idToken = true, idToken(args{"tid": organization, "idp": "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/"})
+	accounts, _, err := cloud.LoadAccounts(t.Context(), e.store, e.srv.cfg.KeyFile, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, answer := io.Pipe()
+	defer in.Close()
+	var asked []string
+	app := cloud.OAuthClient{ID: "id", Tenant: organization}
+	acc, err := accounts.Connect(t.Context(), manifest.ProviderOneDrive, "perso", app, in, writerFunc(func(p []byte) (int, error) {
+		if u, _ := url.Parse(regexp.MustCompile(`https://login\S+`).FindString(string(p))); u != nil && u.Host != "" {
+			asked = append(asked, u.Path)
+			go fmt.Fprintf(answer, "%s?code=code&state=%s\n", u.Query().Get("redirect_uri"), u.Query().Get("state"))
+		}
+		return len(p), nil
+	}))
+	if err != nil || acc.Alias != "perso" || !slices.Equal(asked, []string{"/" + organization, "/consumers"}) {
+		t.Errorf("%+v, %v after %q", acc, err, asked)
+	}
 }
 
 type writerFunc func([]byte) (int, error)

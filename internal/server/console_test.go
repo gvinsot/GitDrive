@@ -32,9 +32,11 @@ type browser struct {
 func openConsole(e *env) *browser {
 	e.t.Helper()
 	h := console.New(console.Config{Store: e.store, Service: e.srv.Service(), Accounts: e.srv.Accounts,
-		Spaces:      workspace.New(filepath.Dir(e.repo.Dir), e.store),
-		OAuthClient: func(string) (cloud.OAuthClient, error) { return cloud.OAuthClient{ID: "id", Secret: "s"}, nil },
-		Hosts:       []string{"console.example"}, Logger: slog.New(slog.DiscardHandler)})
+		Spaces: workspace.New(filepath.Dir(e.repo.Dir), e.store),
+		OAuthClient: func(string) (cloud.OAuthClient, error) {
+			return cloud.OAuthClient{ID: "id", Secret: "s", Tenant: e.tenant}, nil
+		},
+		Hosts: []string{"console.example"}, Logger: slog.New(slog.DiscardHandler)})
 	srv := httptest.NewServer(h)
 	e.t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
