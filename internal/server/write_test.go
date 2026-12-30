@@ -684,8 +684,8 @@ func TestConsoleEditsDrives(t *testing.T) {
 
 		// A folder leaves with all it holds, even what assistants do not see.
 		page = b.get(at, 200)
-		contains(t, page, `aria-label="Supprimer 2025"`, `aria-label="Supprimer RH"`, `aria-label="Supprimer note.txt"`)
-		lacks(t, page, `aria-label="Supprimer Cloud"`)
+		contains(t, page, `aria-label="Supprimer note.txt"`, `action="/spaces/atlas/root/remove"`)
+		lacks(t, page, `aria-label="Supprimer 2025"`, `aria-label="Supprimer RH"`, `aria-label="Supprimer Cloud"`)
 		contains(t, b.get(at+"?item=rh", 200), `aria-label="Supprimer RH"`, "corbeille du drive")
 		f.takeChanges()
 		contains(t, b.post("/spaces/atlas/delete", 200, "path", "/Cloud", "item", "rh", "folder", "1"), "« RH » est dans la corbeille du drive")

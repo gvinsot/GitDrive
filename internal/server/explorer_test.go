@@ -33,8 +33,8 @@ func TestExplorerFolderTree(t *testing.T) {
 	b.login(e)
 	const at = "/spaces/atlas/files/"
 	left, right := explorerColumns(t, b.get(at+"Contrats", 200))
-	contains(t, left, `href="`+at+`Contrats" aria-current="page"`, at+"Contrats/RH", "Exclu du partage", "Supprimer RH")
-	lacks(t, left, "atlas.md")
+	contains(t, left, `href="`+at+`Contrats" aria-current="page"`, at+"Contrats/RH", "Exclu du partage")
+	lacks(t, left, "atlas.md", "Supprimer", "Retirer")
 	contains(t, right, "atlas.md")
 	lacks(t, right, "Contrats/RH", "Supprimer RH", "Contrats/sub", "Contrats/lot")
 
@@ -55,8 +55,8 @@ func TestExplorerDriveTree(t *testing.T) {
 		b.login(e)
 		const at = "/spaces/atlas/files/Cloud"
 		left, right := explorerColumns(t, b.get(at, 200))
-		contains(t, left, "i-"+provider, at+"?item=sub", "Supprimer 2025", "Exclu du partage")
-		lacks(t, left, "note.txt", "Archives", "Personnel")
+		contains(t, left, "i-"+provider, at+"?item=sub", "Exclu du partage")
+		lacks(t, left, "note.txt", "Archives", "Personnel", "Supprimer", "Retirer")
 		contains(t, right, "note.txt")
 		lacks(t, right, "?item=sub", "Supprimer 2025", "?item=rh")
 
@@ -112,9 +112,10 @@ func TestExplorerFiles(t *testing.T) {
 	// The owner sees the whole repository, shared or not.
 	page := b.get("/spaces/atlas", 200)
 	contains(t, page, "ailleurs.md", "Contrats", "Prive", "Google Drive", `aria-label="Supprimer ailleurs.md"`)
-	contains(t, page, `aria-label="Supprimer Contrats"`, "droits propres") // Shared on its own.
-	contains(t, b.get("/spaces/atlas/files/Contrats", 200), `aria-label="Supprimer RH"`, "historique Git")
-	contains(t, b.get("/spaces/atlas/files/Contrats", 200), "RH", "Exclu du partage", "Textes lisibles")
+	lacks(t, page, `aria-label="Supprimer Contrats"`) // A folder is only deleted once open.
+	page = b.get("/spaces/atlas/files/Contrats", 200)
+	contains(t, page, "RH", "Exclu du partage", "Textes lisibles", `aria-label="Supprimer Contrats"`, "droits propres") // Shared on its own.
+	contains(t, b.get("/spaces/atlas/files/Contrats/RH", 200), `aria-label="Supprimer RH"`, "historique Git")
 	contains(t, b.get("/spaces/atlas/files/Contrats/atlas.md", 200), "<h2>Durée</h2>")
 	contains(t, b.get("/spaces/atlas/files/Contrats/atlas.md?view=source", 200), "## Durée")
 	b.get("/spaces/atlas/files/absent", 404)
@@ -198,10 +199,13 @@ func TestDeleteFolderHoldingMounts(t *testing.T) {
 	}
 
 	const held = `name="held" value="/Travail/Baux"><input type="hidden" name="held" value="/Travail/Code">`
-	for _, at := range []string{"", "/files/Travail"} { // In the list, and once opened.
-		contains(t, b.get("/spaces/atlas"+at, 200), `aria-label="Supprimer Travail"`, held, "<strong>Baux</strong>, <strong>Code</strong>", "ne permet pas de le remonter")
+	lacks(t, b.get("/spaces/atlas", 200), "Supprimer Travail")
+	page := b.get("/spaces/atlas/files/Travail", 200)
+	contains(t, page, `aria-label="Supprimer Travail"`, held, "<strong>Baux</strong>, <strong>Code</strong>", "ne permet pas de le remonter")
+	lacks(t, page, "Retirer ce dossier")
+	for _, p := range []string{"/Travail/Baux", "/Travail/Code"} {
+		contains(t, b.get("/spaces/atlas/files"+p, 200), `action="/spaces/atlas/root/remove" class="row"><input type="hidden" name="path" value="`+p+`"`)
 	}
-	contains(t, b.get("/spaces/atlas/files/Travail", 200), `aria-label="Retirer /Travail/Baux de l'espace"`, `aria-label="Retirer /Travail/Code de l'espace"`)
 	// What the owner has not seen is not taken away.
 	head := e.git("rev-parse", "HEAD")
 	for _, seen := range [][]string{nil, {"/Travail/Baux"}, {"/Travail/Baux", "/Travail/Code", "/Travail/Code"}, {"/Travail/Baux", "/Contrats"}} {
@@ -216,7 +220,7 @@ func TestDeleteFolderHoldingMounts(t *testing.T) {
 	}
 	e.readOnly() // The right to change the drive is not needed: nothing is deleted there.
 	f.takeChanges()
-	page := b.post("/spaces/atlas/delete", 200, "path", "/Travail", "folder", "1", "held", "/Travail/Baux", "held", "/Travail/Code")
+	page = b.post("/spaces/atlas/delete", 200, "path", "/Travail", "folder", "1", "held", "/Travail/Baux", "held", "/Travail/Code")
 	contains(t, page, "« Travail » est supprimé", "jusqu'à votre approbation ci-dessous", "Approuver ces droits")
 	if c := f.takeChanges(); len(c) > 0 {
 		t.Errorf("changes %v", c)

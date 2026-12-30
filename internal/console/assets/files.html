@@ -65,9 +65,9 @@
 {{if .Own}}<p>Les droits propres à ce dossier, ou à ceux qu'il contient, sont aussi retirés.</p>{{end}}
 <form method="post" action="/spaces/{{.Space}}/delete" class="row"><input type="hidden" name="path" value="{{.Path}}">{{with .Item}}<input type="hidden" name="item" value="{{.}}">{{end}}{{with .Blob}}<input type="hidden" name="blob" value="{{.}}">{{end}}{{if .Folder}}<input type="hidden" name="folder" value="1">{{end}}{{range .Held}}<input type="hidden" name="held" value="{{.}}">{{end}}<button class="danger">Supprimer</button><button type="button" class="quiet" popovertarget="{{$id}}" popovertargetaction="hide">Annuler</button></form></div>{{end}}
 
-{{define "remove"}}{{$id := print "pop-remove" .Key}}<button class="{{if .Key}}ghost icon-only{{else}}quiet{{end}}" popovertarget="{{$id}}"{{if .Key}} aria-label="Retirer {{.Path}} de l'espace" title="Retirer de l'espace"{{end}}>{{icon "trash"}}{{if not .Key}}Retirer{{end}}</button>
-<div popover id="{{$id}}" class="dialog"><h2>Retirer ce dossier de l'espace ?</h2><p>{{template "removal" .Mount}}</p>
-<form method="post" action="/spaces/{{.Space}}/root/remove" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Retirer de l'espace</button><button type="button" class="quiet" popovertarget="{{$id}}" popovertargetaction="hide">Annuler</button></form></div>{{end}}
+{{define "remove"}}<button class="quiet" popovertarget="pop-remove">{{icon "trash"}}Retirer</button>
+<div popover id="pop-remove" class="dialog"><h2>Retirer ce dossier de l'espace ?</h2><p>{{template "removal" .Mount}}</p>
+<form method="post" action="/spaces/{{.Space}}/root/remove" class="row"><input type="hidden" name="path" value="{{.Path}}"><button class="danger">Retirer de l'espace</button><button type="button" class="quiet" popovertarget="pop-remove" popovertargetaction="hide">Annuler</button></form></div>{{end}}
 
 {{define "preview"}}{{$raw := .Raw}}{{$name := .Name}}{{$media := .Media}}{{with .Preview}}
 {{with .Problem}}<p class="problem">{{icon "warning"}}<span>{{.}}</span></p>{{end}}{{with .Notice}}<p class="notice">{{.}}</p>{{end}}

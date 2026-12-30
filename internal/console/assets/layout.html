@@ -42,8 +42,7 @@
 {{define "tree"}}{{if .Children}}<ul>{{range .Children}}<li>
 <div class="branch"><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}{{if .Hidden}} class="muted"{{end}} title="{{.Name}}{{if .Hidden}} · Exclu du partage{{else if and .Provider (ne .Provider "git")}} · {{label .Provider}}{{else if .Items}} · {{plural .Items "élément" "éléments"}}{{end}}">
 {{if and .Provider (ne .Provider "git")}}{{icon .Provider}}{{else}}{{icon "folder"}}{{end}}<span>{{.Name}}</span>
-{{with .Sharing}}{{if .Pending}}<span class="dot" title="Partage à approuver"></span>{{else if ne .Mode "off"}}<span class="seen" title="Assistants · {{mode .Mode}}">{{icon "eye"}}</span>{{end}}{{end}}</a>
-{{with .Delete}}{{template "delete" .}}{{end}}{{with .Remove}}{{template "remove" .}}{{end}}</div>
+{{with .Sharing}}{{if .Pending}}<span class="dot" title="Partage à approuver"></span>{{else if ne .Mode "off"}}<span class="seen" title="Assistants · {{mode .Mode}}">{{icon "eye"}}</span>{{end}}{{end}}</a></div>
 {{template "tree" .}}</li>{{end}}
 {{if .More}}<li><a class="more" href="{{.More}}">{{if .Current}}Dossiers suivants{{else}}Voir tous les dossiers{{end}}</a></li>{{end}}</ul>{{end}}{{end}}
 

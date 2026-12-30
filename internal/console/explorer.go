@@ -101,8 +101,8 @@ type item struct {
 
 // removal is what the form that takes a mount out of the space needs.
 type removal struct {
-	Space, Path, Key string
-	Mount            *manifest.Mount
+	Space, Path string
+	Mount       *manifest.Mount
 }
 
 // deletion is what the form that deletes an item needs.
@@ -277,17 +277,12 @@ func (c *console) folder(ctx context.Context, active *manifest.Manifest, sp *wor
 	if n > folders+pageSize {
 		data.NextFolders = filesLink(ws, p, "from", offset(from), "folders", offset(folders+pageSize))
 	}
-	for i, e := range entries[folders:min(n, folders+pageSize)] {
-		key := "folder" + strconv.Itoa(i)
-		node := &navNode{Name: e.Name, URL: filesLink(ws, e.Path), Items: e.Items,
-			Hidden: inRoot && index.Hidden(root, e.Path, true), Delete: deletable(sp, e.Path, true, key)}
+	for _, e := range entries[folders:min(n, folders+pageSize)] {
+		node := &navNode{Name: e.Name, URL: filesLink(ws, e.Path), Items: e.Items, Hidden: inRoot && index.Hidden(root, e.Path, true)}
 		if e.Mount != nil {
 			node.Provider = e.Mount.Provider
 			s := sharingOf(active, sp, e.Path)
 			node.Sharing = &s
-			if e.Mount.Provider != manifest.ProviderGit {
-				node.Remove = &removal{Space: ws, Path: e.Path, Key: key, Mount: e.Mount.Mount()}
-			}
 		}
 		data.Folders = append(data.Folders, node)
 	}
@@ -465,11 +460,10 @@ func (c *console) drive(r *request, root manifest.Root, s sharing) (*result, err
 		}
 		url := filesLink(ws, root.Path, "item", ch.ID)
 		hidden := index.Hidden(root, p+"/"+ch.Name, ch.Folder)
-		del := trashable(ch, strconv.Itoa(i))
 		if ch.Folder {
-			data.Folders = append(data.Folders, &navNode{Name: ch.Name, URL: url, Hidden: hidden, Delete: del})
+			data.Folders = append(data.Folders, &navNode{Name: ch.Name, URL: url, Hidden: hidden})
 		} else {
-			data.Files = append(data.Files, item{Name: ch.Name, URL: url, Size: ch.Size, Modified: ch.Modified, Hidden: hidden, Delete: del})
+			data.Files = append(data.Files, item{Name: ch.Name, URL: url, Size: ch.Size, Modified: ch.Modified, Hidden: hidden, Delete: trashable(ch, strconv.Itoa(i))})
 		}
 	}
 	res.page, res.data = "folder", data
@@ -893,6 +887,7 @@ type nav struct {
 	Problem               bool
 }
 
+// navNode is a folder of the tree. It is only deleted once open, from its page.
 type navNode struct {
 	Name, URL, Provider string
 	Current, Hidden     bool
@@ -900,8 +895,6 @@ type navNode struct {
 	More                string
 	Items               int
 	Sharing             *sharing
-	Delete              *deletion
-	Remove              *removal
 }
 
 const maxNav = 100

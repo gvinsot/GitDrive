@@ -49,10 +49,10 @@ La colonne de droite liste uniquement les fichiers du dossier ouvert. Si le doss
   L'onglet « Source » montre le texte brut.
 - **Aperçu par le navigateur** : images, son, vidéo, PDF et pages web, voir [Formats affichés](#formats-affichés).
 - **Modifier** : jusqu'à 1 Mio. Si le fichier a changé entre-temps, l'enregistrement est refusé et votre texte vous est rendu.
-- **Supprimer** : l'icône de corbeille dans l'arborescence, dans la liste des fichiers ou sur la page ouverte supprime après
-  confirmation un fichier ou un dossier avec tout son contenu. Il reste dans l'historique Git ou la corbeille du drive.
+- **Supprimer** : l'icône de corbeille supprime, après confirmation, un fichier depuis la liste ou sa page. Pour un dossier et tout
+  son contenu, l'ouvrir d'abord : la corbeille est en haut à droite. L'élément reste dans l'historique Git ou la corbeille du drive.
   Les drives et sous-dépôts ajoutés dans ce dossier sont seulement retirés de l'espace, sans perdre de fichiers.
-  La confirmation les nomme. Sur un drive ou un sous-dépôt, la même icône propose de le retirer.
+  La confirmation les nomme. Sur un drive ou un sous-dépôt ouvert, le bouton « Retirer » la remplace.
   Dans un drive, un dossier qui contient un [dossier exclu](#exclure-des-dossiers) n'est pas supprimé : il l'emporterait sans
   que la console le montre.
 - **Nouveau → Dossier, Google Drive, OneDrive ou Sous-dépôt Git** ajoute un dossier à celui qui est ouvert, sans le quitter :
