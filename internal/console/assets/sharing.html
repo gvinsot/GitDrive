@@ -30,7 +30,7 @@
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "connections"}}{{template "top" .}}{{with .Data}}{{$ws := .Name}}
-<h1>Connexions</h1><p class="hint">Chaque assistant se connecte avec son propre jeton, révocable à tout moment.</p>
+<h1>Connexions MCP</h1><p class="hint">Chaque assistant se connecte avec son propre jeton, révocable à tout moment.</p>
 {{if .Whole}}<p class="notice">Une connexion donne accès à tout l'espace, selon les droits cochés à sa création.</p>{{else}}<p class="notice warn">Les connexions ne voient que les dossiers partagés un par un. <a href="/spaces/{{$ws}}/sharing">Ouvrir tout l'espace</a></p>{{end}}
 <section class="panel">{{if .Connections}}<table><thead><tr><th>Nom</th><th>Droits</th><th>Expire le</th><th>État</th><th></th></tr></thead><tbody>
 {{range .Connections}}<tr><td><strong>{{.Name}}</strong><br><small class="tight">{{.ID}}</small></td><td>{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{label $s}}{{end}}</td><td class="tight">{{date .Expires}}</td><td class="tight">{{.State}}</td>

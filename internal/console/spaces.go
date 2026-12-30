@@ -278,7 +278,7 @@ func (c *console) connections(r *request) (*result, error) {
 		}
 		data.Connections = append(data.Connections, connection{cn, state})
 	}
-	return &result{page: "connections", title: "Connexions", space: ws, section: "connections", data: data}, nil
+	return &result{page: "connections", title: "Connexions MCP", space: ws, section: "connections", data: data}, nil
 }
 
 func (c *console) approve(r *request) (*result, error) {

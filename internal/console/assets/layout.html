@@ -26,7 +26,7 @@
 {{template "tree" .Tree}}</div>
 <div class="links">
 <a href="/spaces/{{.Space}}/sharing"{{if eq .Section "sharing"}} aria-current="page"{{end}}>{{icon "shield"}}<span>Partage et droits</span>{{if .Pending}}<span class="dot" title="Changements à approuver"></span>{{end}}</a>
-<a href="/spaces/{{.Space}}/connections"{{if eq .Section "connections"}} aria-current="page"{{end}}>{{icon "plug"}}<span>Connexions</span></a>
+<a href="/spaces/{{.Space}}/connections"{{if eq .Section "connections"}} aria-current="page"{{end}}>{{icon "plug"}}<span>Connexions MCP</span></a>
 <a href="/spaces/{{.Space}}/explore"{{if eq .Section "explore"}} aria-current="page"{{end}}>{{icon "eye"}}<span>Vue des assistants</span></a>
 <a href="/accounts">{{icon "user"}}<span>Comptes</span></a>
 </div></nav>{{end}}
