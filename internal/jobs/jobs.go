@@ -1,6 +1,7 @@
 // Package jobs stores the batch jobs of one workspace: their frozen selection,
 // their progress and their results. It holds identifiers, counts and positions,
-// but neither names nor texts of documents.
+// but neither names nor texts of documents. Jobs that read keep a row for each
+// document, those that change files one for each item, see items.go.
 package jobs
 
 import (
@@ -55,8 +56,10 @@ var (
 	ErrNotActive = errors.New("the job is no longer active")
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
+// schema is the first version. The later ones are added to it, so that the jobs
+// and the idempotency keys of an earlier version remain.
 const schema = `
 CREATE TABLE jobs (
   id TEXT PRIMARY KEY, connection TEXT NOT NULL, idem_key TEXT, body_hash TEXT NOT NULL,
@@ -79,6 +82,11 @@ CREATE INDEX documents_state ON documents (job_id, state);`
 
 const active = `('queued', 'running', 'paused')`
 
+// additions brings version 1 to version 2.
+const additions = `
+ALTER TABLE jobs ADD COLUMN resume INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN unsynced INTEGER NOT NULL DEFAULT 0;` + itemsSchema
+
 // Job is a batch job.
 type Job struct {
 	ID, Connection, Operation string
@@ -92,6 +100,11 @@ type Job struct {
 	Engine     string // What produced the texts already examined.
 	Checked    string // Index state for which the accesses were last checked.
 	Revision   int64  // Changes with the results.
+	Failures   int    // In a row.
+	// Resume is when a paused job that changes files may go on.
+	Resume time.Time
+	// Unsynced is set if changes made by the job could not be indexed at once.
+	Unsynced bool
 }
 
 // Active reports whether the job may still progress.
@@ -136,11 +149,16 @@ func Open(file string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("open %s: %w", file, err)
 	}
-	return &Store{db: db, now: time.Now}, nil
+	s := &Store{db: db, now: time.Now}
+	if err := s.settle(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open %s: %w", file, err)
+	}
+	return s, nil
 }
 
-// prepare creates the schema. Jobs are temporary, so those of another schema
-// are dropped.
+// prepare creates the schema, or completes that of version 1. Jobs are
+// temporary, so those of any other schema are dropped.
 func prepare(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -151,8 +169,11 @@ func prepare(db *sql.DB) error {
 	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version == schemaVersion {
 		return err
 	}
-	if _, err := tx.Exec(`DROP TABLE IF EXISTS documents; DROP TABLE IF EXISTS jobs;` + schema +
-		fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+	change := `DROP TABLE IF EXISTS items;` + additions
+	if version != 1 {
+		change = `DROP TABLE IF EXISTS items; DROP TABLE IF EXISTS documents; DROP TABLE IF EXISTS jobs;` + schema + additions
+	}
+	if _, err := tx.Exec(change + fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -162,23 +183,25 @@ func prepare(db *sql.DB) error {
 func (s *Store) Close() error { return s.db.Close() }
 
 const columns = `SELECT id, connection, operation, request, state, reason, created, updated, expires,
-selected, as_of, generation, engine, checked, revision FROM jobs `
+selected, as_of, generation, engine, checked, revision, failures, resume, unsynced FROM jobs `
 
 func scan(row interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
-	var created, updated, expires, asOf int64
+	var created, updated, expires, asOf, resume int64
 	err := row.Scan(&j.ID, &j.Connection, &j.Operation, &j.Request, &j.State, &j.Reason, &created, &updated, &expires,
-		&j.Selected, &asOf, &j.Generation, &j.Engine, &j.Checked, &j.Revision)
+		&j.Selected, &asOf, &j.Generation, &j.Engine, &j.Checked, &j.Revision, &j.Failures, &resume, &j.Unsynced)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, control.ErrNotFound
 	}
 	j.Created, j.Updated, j.Expires, j.AsOf = time.Unix(created, 0), time.Unix(updated, 0), time.Unix(expires, 0), time.Unix(asOf, 0)
+	j.Resume = time.Unix(resume, 0)
 	return &j, err
 }
 
 // Create records a job, or returns the one already created with the same key
 // and the same body. maxActive bounds the unfinished jobs of the workspace.
-func (s *Store) Create(ctx context.Context, conn, key, hash, operation string, request []byte, maxActive int) (*Job, bool, error) {
+// items are what a job changes, none if it only reads.
+func (s *Store) Create(ctx context.Context, conn, key, hash, operation string, request []byte, maxActive int, items ...Item) (*Job, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
@@ -206,6 +229,9 @@ func (s *Store) Create(ctx context.Context, conn, key, hash, operation string, r
 		if _, err := tx.ExecContext(ctx, `INSERT INTO jobs (id, connection, idem_key, body_hash, operation, request, state, created, updated, expires)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, conn, key, hash, operation, string(request), Queued,
 			now.Unix(), now.Unix(), now.Add(Retention).Unix()); err != nil {
+			return nil, false, err
+		}
+		if err := addItems(ctx, tx, id, items); err != nil {
 			return nil, false, err
 		}
 	case err != nil:
@@ -257,9 +283,11 @@ func (s *Store) Expire(ctx context.Context) error {
 }
 
 func expire(ctx context.Context, tx *sql.Tx, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM documents WHERE job_id IN
+	for _, table := range []string{"documents", "items"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE job_id IN
 (SELECT id FROM jobs WHERE expires <= ? AND state <> ?)`, now.Unix(), Expired); err != nil {
-		return err
+			return err
+		}
 	}
 	// The request may hold searched terms: it goes with the results.
 	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = ?1, reason = '', request = '', body_hash = '', idem_key = NULL,
@@ -358,15 +386,17 @@ WHERE job_id = ? AND doc_id = ? AND state = ?`, d.State, d.Reason, d.Matched, d.
 	}, `state = ?, reason = '', failures = 0`, Running)
 }
 
-// Finish ends a job whose documents are all processed.
+// Finish ends a job whose documents or items are all processed. An item skipped
+// as the request asked is not missing.
 func (s *Store) Finish(ctx context.Context, id string) error {
-	return s.update(ctx, id, nil, `reason = '', state = CASE WHEN EXISTS
-(SELECT 1 FROM documents WHERE job_id = jobs.id AND state <> ?) THEN ? ELSE ? END`, DocDone, Partial, Completed)
+	return s.update(ctx, id, nil, `reason = '', state = CASE WHEN EXISTS (SELECT 1 FROM documents WHERE job_id = jobs.id AND state <> ?)
+OR EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id AND state <> ? AND state <> ?) THEN ? ELSE ? END`,
+		DocDone, ItemDone, ItemSkipped, Partial, Completed)
 }
 
-// Stop ends a job early.
+// Stop ends a job early. The items not tried yet will not be.
 func (s *Store) Stop(ctx context.Context, id, state, reason string) error {
-	return s.update(ctx, id, nil, `state = ?, reason = ?`, state, reason)
+	return s.update(ctx, id, func(tx *sql.Tx) error { return skipRest(ctx, tx, id) }, `state = ?, reason = ?`, state, reason)
 }
 
 // Pause suspends a job until its source is available again.
@@ -379,7 +409,7 @@ func (s *Store) Pause(ctx context.Context, j *Job, reason string) error {
 
 // Failure counts an internal error, and gives up after several in a row.
 func (s *Store) Failure(ctx context.Context, id string) error {
-	return s.update(ctx, id, nil, `failures = failures + 1, state = CASE WHEN failures + 1 >= ? THEN ? ELSE state END,
+	return s.update(ctx, id, func(tx *sql.Tx) error { return skipRest(ctx, tx, id) }, `failures = failures + 1, state = CASE WHEN failures + 1 >= ? THEN ? ELSE state END,
 reason = CASE WHEN failures + 1 >= ? THEN 'INTERNAL' ELSE reason END`, maxFailures, Failed, maxFailures)
 }
 
@@ -476,9 +506,9 @@ func (s *Store) Snapshot(ctx context.Context, conn, id string) (*Snapshot, error
 // Close ends the view.
 func (v *Snapshot) Close() { _ = v.tx.Rollback() }
 
-// Totals counts the documents of a job by state.
+// Totals counts the documents or the items of a job by state.
 type Totals struct {
-	Selected, Done, Failed, Withdrawn, Matched, Occurrences int
+	Selected, Done, Failed, Skipped, Withdrawn, Matched, Occurrences int
 }
 
 // Totals returns the counters of the job.
@@ -486,6 +516,11 @@ func (v *Snapshot) Totals(ctx context.Context) (t Totals, err error) {
 	err = v.tx.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE state = 'done'), count(*) FILTER (WHERE state = 'failed'),
 count(*) FILTER (WHERE state = 'withdrawn'), coalesce(sum(matched), 0), coalesce(sum(occurrences), 0) FROM documents WHERE job_id = ?`, v.ID).
 		Scan(&t.Selected, &t.Done, &t.Failed, &t.Withdrawn, &t.Matched, &t.Occurrences)
+	if err != nil || t.Selected > 0 {
+		return t, err
+	}
+	err = v.tx.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE state = 'done'), count(*) FILTER (WHERE state = 'failed'),
+count(*) FILTER (WHERE state = 'skipped') FROM items WHERE job_id = ?`, v.ID).Scan(&t.Selected, &t.Done, &t.Failed, &t.Skipped)
 	return t, err
 }
 
@@ -495,9 +530,11 @@ type Reason struct {
 	Files int
 }
 
-// Reasons counts the failed documents by cause.
+// Reasons counts the failed documents or items by cause.
 func (v *Snapshot) Reasons(ctx context.Context) ([]Reason, error) {
-	rows, err := v.tx.QueryContext(ctx, `SELECT reason, count(*) FROM documents WHERE job_id = ? AND state = ? GROUP BY reason ORDER BY reason`, v.ID, DocFailed)
+	rows, err := v.tx.QueryContext(ctx, `SELECT reason, count(*) FROM (
+SELECT reason FROM documents WHERE job_id = ?1 AND state = ?2 UNION ALL SELECT reason FROM items WHERE job_id = ?1 AND state = ?3)
+GROUP BY reason ORDER BY reason`, v.ID, DocFailed, ItemFailed)
 	if err != nil {
 		return nil, err
 	}

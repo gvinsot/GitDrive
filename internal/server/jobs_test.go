@@ -22,11 +22,15 @@ import (
 // step advances the jobs once, as the background task does.
 func (e *env) step() bool {
 	e.t.Helper()
-	more, err := e.srv.service.StepJobs(e.t.Context(), "atlas")
+	reading, err := e.srv.service.StepJobs(e.t.Context(), "atlas")
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return more
+	writing, err := e.srv.service.StepWrites(e.t.Context(), "atlas")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return reading || writing
 }
 
 func (e *env) finish() {

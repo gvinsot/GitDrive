@@ -52,7 +52,7 @@ const (
 	CodeVersionConflict    = "VERSION_CONFLICT"
 	CodeAlreadyExists      = "ALREADY_EXISTS"
 	CodeRateLimited        = "RATE_LIMITED"
-	CodeUnconfirmed        = "WRITE_UNCONFIRMED"
+	CodeUnconfirmed        = jobs.ReasonUnconfirmed
 	CodeInternal           = "INTERNAL"
 )
 
@@ -78,11 +78,12 @@ type Service struct {
 	control   *control.Store
 	indexes   func(workspace string) *index.Index
 	jobs      func(workspace string) *jobs.Store
-	wake      chan struct{} // Signals a new job.
 	cursorKey []byte
 	storage   Storage
 	accessTTL time.Duration
 	now       func() time.Time
+	// Signal a new job, that only reads or that changes files.
+	wake, wakeWrites chan struct{}
 }
 
 // New creates a Service. indexes and jobStores return nil for a workspace not yet loaded.
@@ -92,7 +93,8 @@ func New(c *control.Store, indexes func(string) *index.Index, jobStores func(str
 	// The key is per process: a restart merely expires pending cursors.
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
-	return &Service{control: c, indexes: indexes, jobs: jobStores, wake: make(chan struct{}, 1), cursorKey: key, storage: storage, accessTTL: accessTTL, now: time.Now}
+	return &Service{control: c, indexes: indexes, jobs: jobStores, cursorKey: key, storage: storage, accessTTL: accessTTL, now: time.Now,
+		wake: make(chan struct{}, 1), wakeWrites: make(chan struct{}, 1)}
 }
 
 // Filters restricts files on their metadata.

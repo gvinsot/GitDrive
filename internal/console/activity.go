@@ -74,7 +74,7 @@ var actions = map[string]string{
 	"get_job":                       "Suivi d'un lot",
 	"read_result":                   "Lecture du résultat d'un lot",
 	"cancel_job":                    "Arrêt d'un lot",
-	"move_items":                    "Déplacement",
+	control.ActionMoveItems:         "Déplacement",
 	control.ActionCreateFile:        "Création d'un fichier",
 	control.ActionUpdateFile:        "Modification d'un fichier",
 	control.ActionDeleteFile:        "Suppression d'un fichier",
@@ -115,6 +115,7 @@ var failures = map[string]string{
 	service.CodeRateLimited:        "limité par le fournisseur",
 	service.CodeInternal:           "erreur du serveur",
 	service.StatusSkipped:          "lot interrompu avant",
+	service.ReasonInPlace:          "déjà dans ce dossier",
 }
 
 // doubts are outcomes that the owner may have to check.
@@ -123,6 +124,9 @@ var doubts = map[string]string{
 	service.StatusUnconfirmed: "Non confirmé, à vérifier",
 	service.StatusCopied:      "Copié, original conservé",
 	service.StatusPartial:     "Copie incomplète",
+
+	service.ReasonOriginalKept: "Copié, original conservé",
+	service.ReasonPartialCopy:  "Copie incomplète",
 }
 
 // place is a path, with its address if the explorer still shows it.

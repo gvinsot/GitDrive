@@ -40,6 +40,7 @@ const (
 	ActionDeleteFile        = "delete_file"
 	ActionCreateFolder      = "create_folder"
 	ActionDeleteFolder      = "delete_folder"
+	ActionMoveItems         = "move_items"
 	ActionCreateSpace       = "create_space"
 	ActionApprove           = "approve"
 	ActionSetRights         = "set_rights"

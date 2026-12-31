@@ -20,10 +20,12 @@ import (
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
 
-// Operations of a job.
+// Operations of a job. The last two change files, see batch.go.
 const (
 	OpInventory = "inventory"
 	OpFindTerms = "find_terms"
+	OpMove      = "move"
+	OpDelete    = "delete"
 )
 
 // Limits of jobs.
@@ -59,19 +61,35 @@ type Selection struct {
 
 // Operation is what a job computes.
 type Operation struct {
-	Type          string   `json:"type" jsonschema:"inventory (compter les fichiers) ou find_terms (chercher des expressions dans chaque texte)"`
+	Type          string   `json:"type" jsonschema:"inventory (compter les fichiers), find_terms (chercher des expressions dans chaque texte), move (déplacer) ou delete (supprimer) ; les deux derniers exigent content.write"`
 	GroupBy       []string `json:"group_by,omitempty" jsonschema:"inventory : une ou plusieurs dimensions parmi extension, modified_month et provider"`
 	Terms         []string `json:"terms,omitempty" jsonschema:"find_terms : 1 à 20 expressions littérales, cherchées aussi à l'intérieur des mots ; les accents comptent"`
 	CaseSensitive bool     `json:"case_sensitive,omitempty" jsonschema:"find_terms : distinguer majuscules et minuscules, faux par défaut"`
 	Match         string   `json:"match,omitempty" jsonschema:"find_terms : any (au moins une expression, par défaut) ou all (toutes)"`
+
+	DestinationFolderID string `json:"destination_folder_id,omitempty" jsonschema:"move : dossier de destination, obligatoire"`
+	Conflict            string `json:"conflict,omitempty" jsonschema:"move, si le nom est déjà pris à destination : error (l'élément échoue, par défaut) ou skip (il est ignoré) ; rien n'est jamais écrasé"`
+}
+
+// writes reports whether a job changes files.
+func writes(operation string) bool { return operation == OpMove || operation == OpDelete }
+
+// JobItem is a file or a folder that a job changes.
+type JobItem struct {
+	ID      string `json:"id" jsonschema:"identifiant du fichier ou du dossier, qui est traité avec tout son contenu"`
+	Version string `json:"version,omitempty" jsonschema:"version attendue, facultative en simulation seulement : donnée par list_files pour un fichier, et par la simulation pour un fichier ou un dossier"`
+	Kind    string `json:"kind,omitempty" jsonschema:"file ou folder ; vérifié s'il est donné"`
 }
 
 // StartRequest is the input of start_job.
 type StartRequest struct {
-	Selection      Selection `json:"selection"`
-	Operation      Operation `json:"operation"`
+	Selection      Selection `json:"selection,omitzero" jsonschema:"inventory et find_terms ; move accepte document_ids, dans leur version indexée au lancement"`
+	Items          []JobItem `json:"items,omitempty" jsonschema:"move et delete : 1 à 100 éléments, à la place de selection ; obligatoire pour supprimer"`
+	Operation      Operation `json:"operation,omitzero" jsonschema:"obligatoire, sauf avec retry_of"`
+	RetryOf        string    `json:"retry_of,omitempty" jsonschema:"lot move ou delete terminé dont il faut reprendre les seuls éléments non traités, à la place de selection, items et operation"`
+	Confirm        bool      `json:"confirm,omitempty" jsonschema:"true obligatoire pour supprimer, après accord explicite de l'utilisateur sur la liste"`
 	IdempotencyKey string    `json:"idempotency_key,omitempty" jsonschema:"obligatoire sauf simulation ; rejouer la même demande avec la même clé renvoie le même lot"`
-	DryRun         bool      `json:"dry_run,omitempty" jsonschema:"estimer sans créer de lot"`
+	DryRun         bool      `json:"dry_run,omitempty" jsonschema:"estimer ou simuler, sans créer de lot ni rien modifier"`
 }
 
 // Estimate is the answer of a simulation.
@@ -88,6 +106,7 @@ type Estimate struct {
 type StartResult struct {
 	DryRun    bool      `json:"dry_run"`
 	Estimate  *Estimate `json:"estimate,omitempty"`
+	Plan      *Plan     `json:"plan,omitempty" jsonschema:"simulation d'un lot move ou delete"`
 	JobID     string    `json:"job_id,omitempty"`
 	Status    string    `json:"status,omitempty"`
 	Existing  bool      `json:"existing,omitempty" jsonschema:"lot déjà créé par la même demande"`
@@ -97,7 +116,13 @@ type StartResult struct {
 // normalize checks a request and gives it a canonical form, so that equivalent
 // requests are recognized.
 func (req *StartRequest) normalize() error {
+	if req.RetryOf != "" || writes(req.Operation.Type) {
+		return req.normalizeWrite()
+	}
 	sel, op := &req.Selection, &req.Operation
+	if len(req.Items) > 0 || req.Confirm || op.DestinationFolderID != "" || op.Conflict != "" {
+		return fail(CodeInvalidArgument, "items, confirm, destination_folder_id et conflict ne s’emploient qu’avec move ou delete")
+	}
 	if (len(sel.FolderIDs) == 0) == (len(sel.DocumentIDs) == 0) {
 		return fail(CodeInvalidArgument, "indiquer soit folder_ids, soit document_ids")
 	}
@@ -153,7 +178,7 @@ func (req *StartRequest) normalize() error {
 			return fail(CodeInvalidArgument, "match doit valoir any ou all")
 		}
 	default:
-		return fail(CodeInvalidArgument, "type d’opération inconnu : inventory ou find_terms")
+		return fail(CodeInvalidArgument, "type d’opération inconnu : inventory, find_terms, move ou delete")
 	}
 	return nil
 }
@@ -232,6 +257,9 @@ func (s *Service) Start(ctx context.Context, conn *control.Connection, req Start
 	if !req.DryRun && (strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > maxKeyRunes) {
 		return nil, fail(CodeInvalidArgument, "idempotency_key est obligatoire, sur %d caractères au plus", maxKeyRunes)
 	}
+	if req.RetryOf != "" || writes(req.Operation.Type) {
+		return s.startWrite(ctx, conn, req)
+	}
 	ss, err := s.begin(ctx, conn)
 	if err != nil {
 		return nil, err
@@ -251,14 +279,24 @@ FROM documents d WHERE `+cond, args...).Scan(&e.Candidates, &e.KnownBytes, &e.Un
 		e.WithinLimit = e.Candidates <= MaxJobFiles
 		return &StartResult{DryRun: true, Estimate: &e}, nil
 	}
-	// The key is not part of the request: it only designates it.
-	req.IdempotencyKey = ""
-	body, err := json.Marshal(req)
+	body, hash, err := req.body()
 	if err != nil {
 		return nil, err
 	}
+	return s.started(s.jobs(conn.Workspace).Create(ctx, conn.ID, key, hash, req.Operation.Type, body, MaxActiveJobs))
+}
+
+// body gives the canonical form of a normalized request, and its hash. The key
+// is not part of it: it only designates it.
+func (req StartRequest) body() (body []byte, hash string, err error) {
+	req.IdempotencyKey = ""
+	body, err = json.Marshal(req)
 	sum := sha256.Sum256(body)
-	job, created, err := s.jobs(conn.Workspace).Create(ctx, conn.ID, key, hex.EncodeToString(sum[:]), req.Operation.Type, body, MaxActiveJobs)
+	return body, hex.EncodeToString(sum[:]), err
+}
+
+// started answers with the job of a request, once recorded.
+func (s *Service) started(job *jobs.Job, created bool, err error) (*StartResult, error) {
 	switch {
 	case errors.Is(err, jobs.ErrConflict):
 		return nil, fail(CodeIdempotency, "cette clé désigne déjà une autre demande, en choisir une nouvelle")
@@ -269,15 +307,22 @@ FROM documents d WHERE `+cond, args...).Scan(&e.Candidates, &e.KnownBytes, &e.Un
 	case err != nil:
 		return nil, err
 	}
+	wake := s.wake
+	if writes(job.Operation) {
+		wake = s.wakeWrites
+	}
 	select {
-	case s.wake <- struct{}{}:
+	case wake <- struct{}{}:
 	default:
 	}
 	return &StartResult{JobID: job.ID, Status: job.State, Existing: !created, ExpiresAt: job.Expires.UTC().Format(time.RFC3339)}, nil
 }
 
-// Wake receives a value when a job was created.
+// Wake receives a value when a job that only reads was created.
 func (s *Service) Wake() <-chan struct{} { return s.wake }
+
+// WakeWrites receives a value when a job that changes files was created.
+func (s *Service) WakeWrites() <-chan struct{} { return s.wakeWrites }
 
 // checked identifies the state of the index, of the policy and of the
 // connection for which the accesses of a job were verified.
@@ -337,9 +382,16 @@ func (s *Service) refresh(ctx context.Context, ss *session, job *jobs.Job) error
 	return store.Withdraw(ctx, job.ID, gone, job.Checked)
 }
 
-// StepJobs advances every unfinished job of a workspace a little, so that a
-// long one does not delay the others. It reports whether some can go on now.
+// StepJobs advances every unfinished job of a workspace that only reads a
+// little, so that a long one does not delay the others. It reports whether some
+// can go on now.
 func (s *Service) StepJobs(ctx context.Context, workspace string) (more bool, err error) {
+	return s.step(ctx, workspace, false, s.stepJob)
+}
+
+type stepFunc func(ctx context.Context, store *jobs.Store, workspace string, job *jobs.Job) (more bool, err error)
+
+func (s *Service) step(ctx context.Context, workspace string, writing bool, advance stepFunc) (more bool, err error) {
 	store := s.jobs(workspace)
 	if store == nil {
 		return false, nil
@@ -353,14 +405,20 @@ func (s *Service) StepJobs(ctx context.Context, workspace string) (more bool, er
 	}
 	var errs []error
 	for _, job := range active {
-		again, err := s.stepJob(ctx, store, workspace, job)
+		if writes(job.Operation) != writing {
+			continue
+		}
+		again, err := advance(ctx, store, workspace, job)
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
 		if errors.Is(err, jobs.ErrNotActive) {
 			continue
 		}
-		if err != nil {
+		var reported *itemError
+		if errors.As(err, &reported) { // The job goes on without this item.
+			errs = append(errs, err)
+		} else if err != nil {
 			errs = append(errs, err)
 			if err := store.Failure(ctx, job.ID); err != nil && !errors.Is(err, jobs.ErrNotActive) {
 				errs = append(errs, err)
@@ -371,17 +429,29 @@ func (s *Service) StepJobs(ctx context.Context, workspace string) (more bool, er
 	return more, errors.Join(errs...)
 }
 
-func (s *Service) stepJob(ctx context.Context, store *jobs.Store, workspace string, job *jobs.Job) (more bool, err error) {
-	// Rights are read again at each step: a revocation interrupts the job.
+// owner returns the connection of a job, or nil after stopping the job if the
+// connection is closed or lost one of these scopes. Rights are read again at
+// each step: a revocation interrupts the job.
+func (s *Service) owner(ctx context.Context, store *jobs.Store, workspace string, job *jobs.Job, scopes ...string) (*control.Connection, error) {
 	conn, err := s.control.Connection(ctx, workspace, job.Connection)
 	if errors.Is(err, control.ErrNotFound) {
-		return false, store.Stop(ctx, job.ID, jobs.Cancelled, ReasonConnectionClosed)
+		return nil, store.Stop(ctx, job.ID, jobs.Cancelled, ReasonConnectionClosed)
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if !conn.Has(control.ScopeJobs) {
-		return false, store.Stop(ctx, job.ID, jobs.Cancelled, CodePolicyDenied)
+	for _, scope := range scopes {
+		if !conn.Has(scope) {
+			return nil, store.Stop(ctx, job.ID, jobs.Cancelled, CodePolicyDenied)
+		}
+	}
+	return conn, nil
+}
+
+func (s *Service) stepJob(ctx context.Context, store *jobs.Store, workspace string, job *jobs.Job) (more bool, err error) {
+	conn, err := s.owner(ctx, store, workspace, job, control.ScopeJobs)
+	if conn == nil {
+		return false, err
 	}
 	var req StartRequest
 	if err := json.Unmarshal(job.Request, &req); err != nil {

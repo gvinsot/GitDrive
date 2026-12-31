@@ -132,7 +132,7 @@ le filtre.
 
 - **Jamais enregistrés** : les termes d'une recherche, les textes lus ou écrits, les jetons. Une recherche figure donc sans ce qui était cherché.
 - **Lignes regroupées** : dans une même heure, les lectures et connexions identiques forment une seule ligne, avec leur nombre (×12). Une modification
-  a toujours la sienne.
+  a toujours la sienne. Un lot en arrière-plan a une ligne par élément traité.
 - **Durée** : 30 jours, et 100 000 lignes au plus par espace. Le plus ancien est ensuite effacé. Le nom d'un fichier supprimé ou d'un drive retiré y
   reste donc visible jusque-là, pour vous seulement.
 - **Ce qui touche tous les espaces**, comme les comptes et les connexions à la console, figure dans l'historique de chacun, sauf avec le filtre.

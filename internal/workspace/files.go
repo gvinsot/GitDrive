@@ -540,6 +540,43 @@ func (s *Space) Delete(ctx context.Context, p string) error {
 	return s.apply(ctx, parentOf(p), "Supprime "+path.Base(p), edits...)
 }
 
+// DeleteAll commits the removal of files and folders of one repository together.
+// None may be inside another one.
+func (s *Space) DeleteAll(ctx context.Context, paths []string) error {
+	pl, err := s.place(ctx, paths[0])
+	if err != nil {
+		return err
+	}
+	root := strings.TrimSuffix(paths[0], "/"+pl.rel)
+	var edits []gitrepo.Edit
+	gone := map[string]int{}
+	for _, p := range paths {
+		if len(s.Held(p)) > 0 {
+			return ErrMounted
+		}
+		list, err := s.removal(ctx, p)
+		if err != nil {
+			return err
+		}
+		for _, e := range list {
+			if e.Delete { // Which folders must be kept depends on all the paths.
+				edits = append(edits, e)
+			}
+		}
+		gone[parentOf(p)]++
+	}
+	for dir, count := range gone {
+		if dir != root && len(pl.tree.children[strings.TrimPrefix(dir, root+"/")]) == count {
+			edits = append(edits, gitrepo.Edit{Path: dir + "/" + Keep})
+		}
+	}
+	message := "Supprime " + path.Base(paths[0])
+	if len(paths) > 1 {
+		message = fmt.Sprintf("Supprime %d éléments par lot", len(paths))
+	}
+	return s.apply(ctx, root, message, edits...)
+}
+
 // removal lists the edits that remove a file or folder, by virtual paths.
 func (s *Space) removal(ctx context.Context, p string) ([]gitrepo.Edit, error) {
 	if err := manifest.ValidatePath(p); err != nil {

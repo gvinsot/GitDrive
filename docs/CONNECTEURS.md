@@ -82,6 +82,8 @@ montage, avec une connexion qui a la portée `content.write`.
 - `move_items` déplace un lot dans le même montage sans télécharger les fichiers. Entre stockages, l'outil copie les
   fichiers ordinaires, vérifie les sources et met les originaux du drive à la corbeille. Les documents Google natifs
   restent dans leur montage. Voir les [limites et les résultats possibles](SPECIFICATIONS.md#déplacements-par-lot).
+- `start_job` déplace ou supprime un lot en arrière-plan, par groupes de 10 éléments au plus dans un drive. Si Google ou Microsoft limite les requêtes,
+  le lot attend le délai demandé, puis reprend. Voir [Déplacer ou supprimer par lot](SPECIFICATIONS.md#64-déplacer-ou-supprimer-par-lot).
 
 ### Versions précédentes
 

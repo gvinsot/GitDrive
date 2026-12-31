@@ -99,6 +99,13 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 - [ ] Lots récents dans la console, avec pause et arrêt
 - [ ] Jeu de charge et mesures de la section 10
 
+**3c. Lots d'écriture (code terminé, vérifié contre des serveurs simulés)**
+
+- [x] `move` et `delete` par `start_job`, dans et entre Git, Google Drive et OneDrive : simulation, version par élément, confirmation, clé d'idempotence
+- [x] Résultat par élément, état `partial`, `retry_of` sans rejouer ce qui est fait, reprise après un arrêt du serveur
+- [x] Attente quand le fournisseur limite ou ne répond pas, droits revérifiés à l'exécution, index à jour après chaque groupe
+- [ ] Essai avec de vrais comptes Google et Microsoft
+
 *Sortie : A06, A07, A08 (lots), A09.*
 
 ### Lot 4 — Production et exploitation
@@ -151,6 +158,15 @@ de sortie sont vérifiés. État au 30 décembre 2026.
   ne le documente que pour la suppression et les sessions d'envoi, pas pour ce mode d'écriture.
 - Les noms suivent partout les règles de OneDrive, les plus strictes.
 - Aucune relecture par le propriétaire avant l'écriture : elle viendra avec `propose_change` (lot 4).
+
+## Limites connues du lot 3c
+
+- Pas d'atomicité entre stockages, ni d'annulation : voir le [contrat](SPECIFICATIONS.md#64-déplacer-ou-supprimer-par-lot).
+- 100 éléments par lot, un groupe à la fois pour tout le serveur. Un drive lent retarde donc les lots d'écriture des autres espaces.
+- La simulation ne consulte que l'index : une modification récente sur un drive n'apparaît qu'à l'exécution, où elle est refusée.
+- `confirm` vient de l'assistant. VDrive ne demande rien au propriétaire dans la console.
+- La version d'un dossier ne tient compte que de ses fichiers, 1 000 au plus. Dans un drive, un sous-dossier vide ajouté entre-temps ne la change pas.
+- Après une interruption, un élément peut rester `WRITE_UNCONFIRMED` alors qu'il a été traité : VDrive ne tranche pas à la place du propriétaire.
 
 ## Limites connues du lot 3a
 

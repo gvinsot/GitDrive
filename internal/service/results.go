@@ -20,6 +20,7 @@ const (
 	ViewMatches = "matches"
 	ViewErrors  = "errors"
 	ViewSources = "sources"
+	ViewItems   = "items"
 )
 
 // JobRequest designates a job.
@@ -34,6 +35,7 @@ type Coverage struct {
 	Selected        int    `json:"selected_files"`
 	Processed       int    `json:"processed_files"`
 	Failed          int    `json:"failed_files"`
+	Skipped         int    `json:"skipped_files,omitempty" jsonschema:"move et delete : éléments laissés tels quels"`
 	Withdrawn       int    `json:"withdrawn_files" jsonschema:"documents devenus inaccessibles depuis la sélection, exclus du résultat"`
 	Remaining       int    `json:"remaining_files"`
 }
@@ -62,7 +64,7 @@ type JobStatus struct {
 // ResultRequest is the input of read_result.
 type ResultRequest struct {
 	JobID   string `json:"job_id"`
-	View    string `json:"view,omitempty" jsonschema:"groups (inventory, par défaut), matches (find_terms, par défaut), errors (documents non traités et motifs) ou sources (documents pris en compte)"`
+	View    string `json:"view,omitempty" jsonschema:"groups (inventory, par défaut), matches (find_terms, par défaut), items (move et delete, par défaut : chaque élément, dans l'ordre de la demande), errors (documents ou éléments non traités et motifs) ou sources (documents pris en compte)"`
 	GroupID string `json:"group_id,omitempty" jsonschema:"inventory, vue sources : documents de ce groupe"`
 	Cursor  string `json:"cursor,omitempty"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"20 par défaut, 100 au maximum"`
@@ -117,6 +119,7 @@ type Result struct {
 	Matches    *Matches         `json:"matches,omitempty"`
 	Groups     []ResultGroup    `json:"groups,omitempty"`
 	Documents  []ResultDocument `json:"documents,omitempty"`
+	Items      []ItemResult     `json:"items,omitempty"`
 	Warnings   []JobWarning     `json:"warnings"`
 	NextCursor *string          `json:"next_cursor"`
 }
@@ -138,10 +141,13 @@ func (s *Service) openJob(ctx context.Context, ss *session, id string, unverifie
 	if !s.now().Before(job.Expires) {
 		return nil, errExpired
 	}
-	if err := s.refresh(ctx, ss, job); err != nil {
-		var known *Error
-		if !unverified || !errors.As(err, &known) || known.Code != CodeSourceUnavailable {
-			return nil, err
+	// What was done to an item stays true, whether it can still be seen or not.
+	if !writes(job.Operation) {
+		if err := s.refresh(ctx, ss, job); err != nil {
+			var known *Error
+			if !unverified || !errors.As(err, &known) || known.Code != CodeSourceUnavailable {
+				return nil, err
+			}
 		}
 	}
 	snap, err := store.Snapshot(ctx, ss.conn.ID, id)
@@ -156,10 +162,11 @@ func summarize(ctx context.Context, v *jobs.Snapshot) (c Coverage, t jobs.Totals
 	if t, err = v.Totals(ctx); err != nil {
 		return c, t, nil, err
 	}
-	c = Coverage{Selected: t.Selected, Processed: t.Done, Failed: t.Failed, Withdrawn: t.Withdrawn,
-		Remaining: t.Selected - t.Done - t.Failed - t.Withdrawn}
+	c = Coverage{Selected: t.Selected, Processed: t.Done, Failed: t.Failed, Skipped: t.Skipped, Withdrawn: t.Withdrawn,
+		Remaining: t.Selected - t.Done - t.Failed - t.Skipped - t.Withdrawn}
 	warnings = []JobWarning{}
-	if v.Selected {
+	writing := writes(v.Operation)
+	if v.Selected && !writing {
 		c.IndexAsOf, c.IndexGeneration = v.AsOf.UTC().Format(time.RFC3339), v.Generation
 	}
 	switch {
@@ -171,9 +178,19 @@ func summarize(ctx context.Context, v *jobs.Snapshot) (c Coverage, t jobs.Totals
 	if t.Withdrawn > 0 {
 		warnings = append(warnings, JobWarning{Code: "WITHDRAWN", Files: t.Withdrawn, Message: "documents devenus inaccessibles, exclus du résultat"})
 	}
+	message := "documents non traités, voir la vue errors"
+	if writing {
+		message = "éléments non traités, voir la vue errors ; une fois la cause corrigée, start_job avec retry_of ne reprend qu’eux"
+	}
 	reasons, err := v.Reasons(ctx)
 	for _, r := range reasons {
-		warnings = append(warnings, JobWarning{Code: r.Code, Files: r.Files, Message: "documents non traités, voir la vue errors"})
+		warnings = append(warnings, JobWarning{Code: r.Code, Files: r.Files, Message: message})
+	}
+	if t.Skipped > 0 {
+		warnings = append(warnings, JobWarning{Code: "SKIPPED", Files: t.Skipped, Message: "éléments laissés tels quels, voir la vue errors"})
+	}
+	if v.Unsynced {
+		warnings = append(warnings, JobWarning{Code: CodeIndexIncomplete, Message: notIndexed.Message})
 	}
 	return c, t, warnings, err
 }
@@ -197,6 +214,10 @@ func (s *Service) Job(ctx context.Context, conn *control.Connection, req JobRequ
 		return nil, err
 	}
 	switch {
+	case writes(v.Operation) && v.State == jobs.Paused:
+		out.PollAfter = max(5, int(v.Resume.Sub(s.now())/time.Second)+1)
+	case writes(v.Operation) && v.Active():
+		out.PollAfter = 2 + out.Coverage.Remaining/10
 	case v.State == jobs.Paused:
 		out.PollAfter = 60
 	case v.Active():
@@ -249,12 +270,16 @@ func (s *Service) Result(ctx context.Context, conn *control.Connection, req Resu
 
 	view := req.View
 	if view == "" {
-		if view = ViewGroups; op.Type == OpFindTerms {
+		switch view = ViewGroups; {
+		case op.Type == OpFindTerms:
 			view = ViewMatches
+		case writes(op.Type):
+			view = ViewItems
 		}
 	}
 	switch {
-	case view == ViewErrors || view == ViewSources:
+	case view == ViewErrors || view == ViewSources && !writes(op.Type):
+	case view == ViewItems && writes(op.Type):
 	case view == ViewGroups && op.Type == OpInventory:
 	case view == ViewMatches && op.Type == OpFindTerms:
 	default:
@@ -286,7 +311,20 @@ func (s *Service) Result(ctx context.Context, conn *control.Connection, req Resu
 		}
 	}
 	more := false
-	if view == ViewGroups {
+	if writes(op.Type) {
+		items, err := v.Items(ctx, view == ViewErrors, limit+1, off)
+		if err != nil {
+			return nil, err
+		}
+		more = len(items) > limit
+		for _, it := range items[:min(limit, len(items))] {
+			r, err := ss.itemResult(ctx, it)
+			if err != nil {
+				return nil, err
+			}
+			out.Items = append(out.Items, *r)
+		}
+	} else if view == ViewGroups {
 		groups = groups[min(off, len(groups)):]
 		more = len(groups) > limit
 		for _, g := range groups[:min(limit, len(groups))] {
@@ -318,7 +356,7 @@ func (s *Service) Result(ctx context.Context, conn *control.Connection, req Resu
 		}
 	}
 	for {
-		n := len(out.Groups) + len(out.Documents)
+		n := len(out.Groups) + len(out.Documents) + len(out.Items)
 		out.NextCursor = nil
 		if more {
 			out.NextCursor = s.nextCursor(v.Revision, fp, off+n)
@@ -330,7 +368,27 @@ func (s *Service) Result(ctx context.Context, conn *control.Connection, req Resu
 			return nil, fail(CodeInternal, "résultat trop volumineux")
 		}
 		out.Groups, out.Documents, more = out.Groups[:len(out.Groups)*3/4], out.Documents[:len(out.Documents)*3/4], true
+		out.Items = out.Items[:len(out.Items)*3/4]
 	}
+}
+
+// itemResult completes the outcome of an item with its current location, which
+// the job does not store.
+func (ss *session) itemResult(ctx context.Context, it jobs.Item) (*ItemResult, error) {
+	out := &ItemResult{ID: it.ID, Kind: kindOf(it.ID), Version: it.Version, Status: it.State, Reason: it.Reason, NewID: it.NewID}
+	id := it.ID
+	if it.State == jobs.ItemDone && it.NewID != "" {
+		id = it.NewID
+	}
+	var p, root string
+	err := ss.tx.QueryRowContext(ctx, `SELECT path, root FROM documents WHERE id = ?1 UNION ALL SELECT path, root FROM folders WHERE id = ?1`, id).Scan(&p, &root)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if r, ok := ss.roots[root]; ok && r.NamesVisible() && ss.available(r) == nil {
+		out.Path = p
+	}
+	return out, nil
 }
 
 func groupID(by, values []string) string {

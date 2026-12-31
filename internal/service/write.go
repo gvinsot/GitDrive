@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -317,28 +318,37 @@ func (s *Service) DeleteFolder(ctx context.Context, conn *control.Connection, re
 		})
 	}
 	return s.inRepository(ctx, conn, pl, pl.path, true, func(ctx context.Context, sp *workspace.Space) error {
-		for _, r := range sp.Roots() {
-			if manifest.Within(pl.path, r.Path) {
-				return cloud.ErrHolds
-			}
-		}
-		files, err := sp.Below(ctx, pl.path)
+		files, err := pl.below(ctx, sp)
 		if err != nil {
 			return err
 		}
-		empty := true
-		for _, p := range files {
-			// Names that no path may have are not indexed either.
-			if index.Hidden(pl.root, p, false) || manifest.ValidatePath(p) != nil {
-				return cloud.ErrHolds
-			}
-			empty = empty && p == pl.path+"/"+workspace.Keep
-		}
+		empty := !slices.ContainsFunc(files, func(p string) bool { return p != pl.path+"/"+workspace.Keep })
 		if !empty && !req.Recursive {
 			return cloud.ErrNotEmpty
 		}
 		return sp.Delete(ctx, pl.path)
 	})
+}
+
+// below lists the files of a folder of a repository, or returns ErrHolds if the
+// connection does not see all that it holds.
+func (pl *place) below(ctx context.Context, sp *workspace.Space) ([]string, error) {
+	for _, r := range sp.Roots() {
+		if manifest.Within(pl.path, r.Path) {
+			return nil, cloud.ErrHolds
+		}
+	}
+	files, err := sp.Below(ctx, pl.path)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range files {
+		// Names that no path may have are not indexed either.
+		if index.Hidden(pl.root, p, false) || manifest.ValidatePath(p) != nil {
+			return nil, cloud.ErrHolds
+		}
+	}
+	return files, nil
 }
 
 // current returns a file of a repository in its expected version.
@@ -362,12 +372,7 @@ func (s *Service) onDrive(ctx context.Context, pl *place, content []byte, do fun
 	}
 	change, err := do(step, v)
 	if err != nil {
-		var known *Error
-		if err = refusal(err); !errors.As(err, &known) {
-			// A failure of the checks that precede the change.
-			err = refusal(cloud.ErrToken)
-		}
-		return nil, err
+		return nil, driveRefusal(err)
 	}
 	out := &WriteResult{ID: pl.remote.RemoteID(change.Item), Path: pl.path, Warnings: []Warning{}}
 	if !change.Item.Folder && !change.Item.Removed {
@@ -388,6 +393,16 @@ func (s *Service) onDrive(ctx context.Context, pl *place, content []byte, do fun
 	}
 	settle(ctx, out.Path)
 	return out, nil
+}
+
+// driveRefusal is refusal for a drive, where any other error is a failure of the
+// checks that precede the change.
+func driveRefusal(err error) *Error {
+	var known *Error
+	if !errors.As(refusal(err), &known) {
+		errors.As(refusal(cloud.ErrToken), &known)
+	}
+	return known
 }
 
 // inRepository makes a change in the repository holding a path, as one commit,

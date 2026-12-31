@@ -161,9 +161,9 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 | `fetch` | `id, version?, locator?, cursor?, max_chars?` | Texte borné, repères, version effectivement lue et suite éventuelle |
 | `list_versions` | `id, cursor?, limit?` | Versions du fichier, de la plus récente à la plus ancienne : `version`, date, taille, version actuelle ou non |
 | `read_version` | `id, version, view?, compare_to?, cursor?, max_chars?` | Texte de la version ou, avec `view: diff`, différences au format unifié avec `compare_to`, par défaut la version d’avant |
-| `start_job` | `selection, operation, idempotency_key?, dry_run?` (clé obligatoire hors simulation) | Estimation si simulation, sinon identifiant durable et état initial |
+| `start_job` | `selection` ou `items`, `operation, idempotency_key?, dry_run?, confirm?`, ou `retry_of` (clé obligatoire hors simulation) | Estimation ou plan si simulation, sinon identifiant durable et état initial |
 | `get_job` | `job_id` | Progression, couverture, erreurs, prochain délai de consultation conseillé |
-| `read_result` | `job_id, view?, group_id?, cursor?, limit?` | Synthèse, groupes, références ou anomalies paginés selon les droits |
+| `read_result` | `job_id, view?, group_id?, cursor?, limit?` | Synthèse, groupes, références, résultat de chaque élément ou anomalies, paginés selon les droits |
 | `cancel_job` | `job_id` | Demande d’arrêt définitif et dernier point validé, à des fins de diagnostic |
 | `create_file` | `folder_id, name, content` | Identifiant, chemin et version du fichier créé |
 | `update_file` | `id, version, content` | Nouvelle version. Échoue si `version` n’est plus la version courante |
@@ -188,7 +188,7 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 
 #### Déplacements par lot
 
-`move_items` est une écriture synchrone. Prendre les identifiants opaques dans `list_files` et fournir la version des fichiers
+`move_items` est une écriture synchrone, contrôlée en bloc. Pour un traitement en arrière-plan, avec un résultat par élément et une reprise, voir le [§6.4](#64-déplacer-ou-supprimer-par-lot). Prendre les identifiants opaques dans `list_files` et fournir la version des fichiers
 uniquement. Un dossier emporte tous ses descendants, y compris les dossiers vides. Les sources peuvent provenir de plusieurs
 stockages de l'espace. Pour plusieurs destinations, envoyer un lot par dossier cible.
 
@@ -266,6 +266,7 @@ Les erreurs du protocole suivent MCP. Les échecs métier passent par un résult
 | Vérifier une liste de termes dans chaque fichier | Lot `find_terms` | Tous les textes extractibles de la sélection sont examinés, avec liste des échecs |
 | Compter les fichiers par type ou par mois | Lot `inventory` | Comptage sur une génération d’index identifiée |
 | Calculer une somme ou une moyenne sur des lignes CSV | Lot `aggregate_csv` | Parcours en flux, compteurs de lignes et règles de rejet explicites |
+| Déplacer ou supprimer jusqu’à 100 fichiers et dossiers | Lot `move` ou `delete` | Un résultat par élément, reprise de ce qui n’est pas fait. Pas d’annulation en bloc |
 | Comprendre le sens de chaque document | Extension d’analyse sémantique par lot | À qualifier sur un corpus annoté avant activation |
 
 Une sélection contient des `folder_ids` et des filtres, ou une liste de `document_ids`. Elle ne reprend jamais implicitement la première page d’une recherche. L’inventaire et les filtres de fichier portent sur les métadonnées. Un filtre métier, par exemple la date de vente, porte sur les lignes.
@@ -353,7 +354,68 @@ Le mode `aggregates` n’autorise que les calculs des profils validés. Il exclu
 
 **Prévention des déductions sensibles** — En mode agrégé, le propriétaire définit des dimensions et filtres autorisés, un seuil minimal de groupe et un plafond de requêtes. Les groupes sous le seuil et les totaux qui permettraient de les reconstituer sont masqués. Les réponses signalent ce masquage. Ces mesures n’offrent pas de garantie formelle d’anonymat. Désactiver l’accès MCP aux données qui exigent cette garantie.
 
-### 6.4 Extension prioritaire après la V1
+### 6.4 Déplacer ou supprimer par lot
+
+Aucune transaction ne couvre à la fois Git, Google Drive et OneDrive. Le contrat est donc : **au mieux, reprenable, partiellement réussi**. Il ne promet
+pas que tout soit fait ou que rien ne le soit.
+
+| Champ de `start_job` | `move` | `delete` |
+|---|---|---|
+| `items: [{id, version, kind?}]` | Oui | Obligatoire au lancement |
+| `selection.document_ids` | Fichiers, dans leur version indexée au lancement | En simulation seulement |
+| `operation.destination_folder_id` | Obligatoire | Refusé |
+| `operation.conflict` | `error` (par défaut) : l’élément échoue si son nom est pris. `skip` : il est ignoré | Refusé |
+| `confirm: true` | Sans effet | Obligatoire au lancement |
+| `idempotency_key` | Obligatoire au lancement | Obligatoire au lancement |
+
+`selection.folder_ids` et les filtres sont refusés : chaque élément est désigné. Un dossier est un élément, traité avec tout son contenu. Rien n’est
+jamais écrasé.
+
+**Déroulement**
+
+1. **Simuler.** `dry_run: true` rend `plan` : `ready`, `failed` ou `skipped` pour chaque élément, avec son motif et sa version actuelle. La simulation ne lit
+   que l’index et n’envoie aucune requête aux fournisseurs. Un élément `ready` peut donc encore échouer à l’exécution.
+2. **Lancer.** Les versions attendues sont figées. Celle d’un dossier, `tree_…`, est une empreinte des identifiants et des versions de ses fichiers. Dans un drive,
+   elle ne change pas si seul un sous-dossier vide est ajouté.
+3. **Exécuter.** Les droits, la version et le nom à destination sont vérifiés de nouveau juste avant chaque écriture, auprès du dépôt ou du fournisseur. Un
+   élément refusé n’empêche pas les autres.
+4. **Indexer.** Les changements sont indexés après chaque groupe. Si l’index n’a pas pu suivre, le lot le signale par `INDEX_INCOMPLETE` et la
+   synchronisation périodique le rattrape.
+5. **Restituer.** `read_result` rend par défaut la vue `items`. La vue `errors` ne garde que les éléments `failed` et `skipped`. Le lot est `partial` dès qu’un
+   élément a échoué, même si tous ont échoué. `failed` et `cancelled` signalent un lot arrêté avant la fin. S’il n’y a que des éléments ignorés, il est `completed` avec l’avertissement `SKIPPED`.
+
+**Droits** — `jobs.run` et `content.write`, avec `write` dans la politique approuvée à la source et à destination. Entre deux racines, la source exige aussi
+`content.read` et le mode `excerpts`. Une racine, ou un dossier qui contient une autre racine ou un élément invisible, est refusé. Retirer
+un droit à la connexion pendant le lot arrête ce qui reste.
+
+| Motif d’un élément | Sens |
+|---|---|
+| Un code du §5.4 | `VERSION_CONFLICT`, `ALREADY_EXISTS`, `NOT_FOUND`, `POLICY_DENIED`, `LIMIT_EXCEEDED`… |
+| `ALREADY_IN_PLACE` | Déjà dans le dossier cible, élément `skipped` |
+| `ORIGINAL_KEPT` | Copié, mais l’original n’a pas pu être retiré. `new_id` désigne la copie |
+| `PARTIAL_COPY` | Copie incomplète à destination, original conservé |
+| `WRITE_UNCONFIRMED` | Résultat inconnu, après une interruption ou sans réponse du fournisseur. Vérifier les deux emplacements |
+
+**Reprise** — `retry_of` crée un lot avec les éléments en échec et ceux que l’arrêt du précédent a laissés, dans la **même** version attendue. Il n’accepte ni
+`items`, ni `selection`, ni `operation`, mais exige une nouvelle clé et, pour supprimer, `confirm: true`. Ce qui est fait n’est pas rejoué. Un élément en
+`VERSION_CONFLICT` échouerait de nouveau : le relire, puis le mettre dans un nouveau lot.
+
+**Interruption** — Un élément est marqué comme tenté avant l’écriture, puis son résultat est enregistré. Après un redémarrage, le lot retente les éléments sans
+résultat. Le contrôle de version et de nom évite un doublon. Un échec signifie alors peut-être que la première tentative avait réussi :
+il est noté `WRITE_UNCONFIRMED`. `cancel_job` laisse finir le groupe en cours et n’annule rien.
+
+**Limites**
+
+| Limite | Valeur |
+|---|---|
+| Éléments par lot | 100 |
+| Lots en cours par espace | 10, lots de lecture compris |
+| Écritures simultanées | Un groupe à la fois pour tout le serveur : 100 éléments dans Git, en un commit si aucun n’est refusé, ou 10 si un drive intervient |
+| Fichiers par dossier | 1 000 |
+| Par déplacement groupé | Limites de [`move_items`](#déplacements-par-lot) : 1 000 entrées, 100 dossiers par arbre distant, 32 Mio copiés, 4 téléchargements parallèles |
+| Limitation ou panne du fournisseur | Lot `paused`, rien n’est envoyé avant le délai demandé. L’attente double à chaque fois, jusqu’à 15 minutes ou au délai demandé s’il est plus long. Après 5 attentes de suite, les éléments du groupe échouent |
+
+### 6.5 Extension prioritaire après la V1
 
 Pour analyser le sens de milliers de documents, ajouter une opération `extract_fields` avec un schéma de sortie, un modèle local explicitement configuré et des passages justificatifs obligatoires. Par exemple, extraire une date d’échéance, une durée et la clause correspondante pour chaque contrat.
 
@@ -403,7 +465,7 @@ Deux autorisations indépendantes sont nécessaires. Le fournisseur cloud autori
 - Google Drive exige `drive`, portée restreinte donnant accès à tout le drive, en lecture et en écriture. `drive.file` est plus étroite, mais ne couvre que les fichiers ouverts ou partagés avec l’application et ne convient pas au suivi d’un dossier. Microsoft Graph demande `Files.ReadWrite`, `offline_access` et `openid`, qui indique si le compte est personnel. L’écriture est toujours demandée à la connexion du compte (annexe B).
 - Chaque installation utilise ses propres identifiants OAuth. Avec un projet Google externe laissé en statut « Testing », le jeton d’actualisation expire après 7 jours. L’assistant d’installation doit le signaler et guider vers un type « Internal » ou un statut « In production ».
 - Demander les permissions déléguées minimales compatibles avec l’usage. Si un fournisseur exige un consentement plus large que les dossiers choisis, l’indiquer avant connexion. Ne jamais présenter le filtre local comme une garantie imposée par le fournisseur.
-- Séparer les droits `catalog.read`, `content.read`, `jobs.run`, `content.write` et `drafts.write`. Le quatrième permet les écritures directes et n’est jamais accordé par défaut. Le propriétaire peut changer les droits d’une connexion sans renouveler son jeton, avec effet à la requête suivante. `describe_workspace` signale une connexion sans `content.write` quand la politique permet d’écrire. `list_files` exige le premier, `search` sur le texte, `fetch`, `list_versions` et `read_version` le deuxième. `find_terms` exige `jobs.run` et `content.read`. Aucun droit MCP ne permet d’administrer les comptes, de changer les politiques ou d’approuver un brouillon.
+- Séparer les droits `catalog.read`, `content.read`, `jobs.run`, `content.write` et `drafts.write`. Le quatrième permet les écritures directes et n’est jamais accordé par défaut. Le propriétaire peut changer les droits d’une connexion sans renouveler son jeton, avec effet à la requête suivante. `describe_workspace` signale une connexion sans `content.write` quand la politique permet d’écrire. `list_files` exige le premier, `search` sur le texte, `fetch`, `list_versions` et `read_version` le deuxième. `find_terms` exige `jobs.run` et `content.read`. Les lots `move` et `delete` exigent `jobs.run` et `content.write`. Aucun droit MCP ne permet d’administrer les comptes, de changer les politiques ou d’approuver un brouillon.
 - Calculer les droits effectifs par intersection des droits du fournisseur, de l’espace, du montage et de la connexion. Les exclusions sont prioritaires. Une connexion à un espace professionnel ne peut pas découvrir l’existence de l’espace personnel. En V1, deux espaces indépendants ont des dépôts, des index et des caches distincts.
 - Toute révocation locale prend effet au prochain appel et interrompt les lots concernés. Pour les sources distantes, fixer une durée maximale de validité de la vérification des accès, cinq minutes par défaut. Au-delà, bloquer les réponses concernées si la vérification échoue. Permettre un contrôle en ligne avant chaque lecture sensible.
 - À la détection d’un retrait, invalider aussi les extraits, curseurs, résultats dérivés et brouillons concernés. Suspendre l’exposition MCP des rapports Git liés jusqu’à révision. Purger les données dérivées hors Git sous 24 heures. Les commits et sauvegardes déjà créés nécessitent une politique de conservation propre.
@@ -416,7 +478,7 @@ Un brouillon est limité à 256 Kio en V1 et à un fichier texte autorisé par l
 
 L’approbation est liée à l’empreinte exacte du brouillon et au commit de départ. Si la branche avance ou si le contenu change, l’approbation devient caduque. Après validation, créer un commit local unique. Toute annulation ultérieure passe par un nouveau commit. Aucune publication vers un dépôt distant ou vers un drive n’est automatique.
 
-Les écritures directes ne passent pas par un brouillon. Elles exigent trois accords du propriétaire : `write` dans la politique approuvée, la portée `content.write` et, pour un drive, un compte connecté en écriture. Le serveur vérifie auprès du fournisseur que la cible est dans le dossier monté et dans la version attendue. Rien n’est supprimé définitivement.
+Les écritures directes ne passent pas par un brouillon. Elles exigent trois accords du propriétaire : `write` dans la politique approuvée, la portée `content.write` et, pour un drive, un compte connecté en écriture. Le serveur vérifie auprès du fournisseur que la cible est dans le dossier monté et dans la version attendue. Rien n’est supprimé définitivement. Un lot de suppression exige en plus `confirm: true` et la version de chaque élément. Cette confirmation est transmise par l’assistant : elle réduit le risque d’erreur, mais ne prouve pas l’accord du propriétaire.
 
 ### 8.3 Exploitation privée
 
@@ -555,3 +617,4 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 | Vue des assistants | Tout l’espace, de façon uniforme (30 décembre 2026) | Plus de partage dossier par dossier dans la console. L’ouverture des anciens espaces est préparée d’office et attend une seule approbation. Un dossier peut garder ses propres droits |
 | Historique | Connexions et actions de l’espace dans la console, filtrables sur le dossier ouvert (30 décembre 2026) | L’audit de la section 8.3 garde des chemins au lieu d’identifiants opaques. Il inclut les actions du propriétaire dans la console |
 | Nom | VDrive remplace GitDrive (30 décembre 2026). Le dépôt garde son nom pour le moment | Interface, documentation, commande et identité MCP renommées. Variables `GITDRIVE_*`, `.gitdrive.yaml`, clé de chiffrement et stack Swarm inchangés, pour ne rien perdre des installations existantes |
+| Écritures par lot | Demandées le 31 décembre 2026, par les outils de lot existants | Opérations `move` et `delete` de `start_job` (§6.4), sans promesse d’atomicité entre les stockages |

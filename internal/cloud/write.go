@@ -296,12 +296,26 @@ func (v *Volume) TrashTree(ctx context.Context, id string) (Change, error) {
 // something in it is left out of the mount or refused by allow and, unless
 // recursive is true, ErrNotEmpty if it holds anything.
 func (v *Volume) TrashFolder(ctx context.Context, id string, recursive bool, allow Allow) (Change, error) {
+	return v.trashSeen(ctx, id, recursive, allow, func([]Item) error { return nil })
+}
+
+// TrashExact is TrashFolder for a folder deleted with all it holds, if check
+// accepts the files found in it.
+func (v *Volume) TrashExact(ctx context.Context, id string, allow Allow, check func(files []Item) error) (Change, error) {
+	return v.trashSeen(ctx, id, true, allow, check)
+}
+
+func (v *Volume) trashSeen(ctx context.Context, id string, recursive bool, allow Allow, accept func(files []Item) error) (Change, error) {
 	return v.trashFolder(ctx, id, allow, func(_ Item, names []string) error {
-		if err := v.inspect(ctx, id, names, recursive, allow); err != nil {
+		files, err := v.inspect(ctx, id, names, recursive, allow)
+		if err == nil {
+			err = accept(files)
+		}
+		if err != nil {
 			return err
 		}
 		// Reading took time: the folder may have been moved meanwhile.
-		_, _, err := v.find(ctx, id, true, allow)
+		_, _, err = v.find(ctx, id, true, allow)
 		return err
 	})
 }
@@ -329,8 +343,9 @@ func (v *Volume) trashFolder(ctx context.Context, id string, allow Allow, check 
 // maxInspected bounds the folders read before one is deleted, to answer in time.
 const maxInspected = 100
 
-// inspect checks all that a folder holds. Shortcuts are not followed.
-func (v *Volume) inspect(ctx context.Context, id string, names []string, recursive bool, allow Allow) error {
+// inspect checks all that a folder holds, and returns its files. Shortcuts are
+// not followed.
+func (v *Volume) inspect(ctx context.Context, id string, names []string, recursive bool, allow Allow) (files []Item, err error) {
 	type dir struct {
 		id    string
 		names []string
@@ -338,7 +353,7 @@ func (v *Volume) inspect(ctx context.Context, id string, names []string, recursi
 	empty, queue := true, []dir{{id, names}}
 	for read := 0; len(queue) > 0; read++ {
 		if read == maxInspected {
-			return ErrTooMany
+			return nil, ErrTooMany
 		}
 		d := queue[0]
 		queue = queue[1:]
@@ -349,20 +364,24 @@ func (v *Volume) inspect(ctx context.Context, id string, names []string, recursi
 				if v.mount.Skips(it.ID) || !allow(below, it.Folder) {
 					return ErrHolds
 				}
-				if it.Folder && !it.Removed {
+				switch {
+				case it.Removed:
+				case it.Folder:
 					queue = append(queue, dir{it.ID, below})
+				default:
+					files = append(files, it)
 				}
 			}
 			return nil
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !empty && !recursive {
-			return ErrNotEmpty
+			return nil, ErrNotEmpty
 		}
 	}
-	return nil
+	return files, nil
 }
 
 // Editable reports whether a file may be a text. Google documents are not:

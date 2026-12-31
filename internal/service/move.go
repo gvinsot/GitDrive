@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/control"
@@ -55,6 +56,8 @@ const (
 
 type moveSource struct {
 	*place
+	// version is what the source must still be. That of a folder is only known to
+	// jobs, see treeFiles.
 	version string
 	folder  bool
 	cloud.Incoming
@@ -69,6 +72,7 @@ type moveBatch struct {
 	changes    map[string][]cloud.Change
 	contents   map[string][]byte
 	gitChanged bool
+	late       bool // Some changes are not indexed yet.
 	out        MoveResult
 }
 
@@ -81,46 +85,66 @@ func (s *Service) MoveItems(ctx context.Context, conn *control.Connection, req M
 	if len(req.Items) > MaxItems {
 		return nil, fail(CodeLimitExceeded, "répartir les déplacements en lots de %d éléments au plus", MaxItems)
 	}
-	step, cancel := context.WithTimeout(ctx, writeTime)
-	defer cancel()
-	b, err := s.moveTargets(step, conn, req)
-	trace := traceOf(ctx)
-	trace.moving()
-	if err != nil {
+	for _, it := range req.Items {
+		if it.ID == "" || strings.HasPrefix(it.ID, folderPrefix) != (it.Version == "") {
+			return nil, fail(CodeInvalidArgument, "fournir un identifiant par élément et une version uniquement pour les fichiers")
+		}
+	}
+	b, err := s.moveAll(ctx, conn, req, writeTime, recordTime)
+	if b == nil {
 		return nil, err
 	}
-	defer func() {
-		for i := range trace.Items { // One per source, in the same order.
-			trace.Items[i].Status = b.out.Items[i].Status
-		}
-	}()
-	if err = b.prepare(step, s); err != nil {
-		return nil, moveError(err)
+	trace := traceOf(ctx)
+	for i := range trace.Items { // One per source, in the same order.
+		trace.Items[i].Status = b.out.Items[i].Status
 	}
-	err = b.execute(step, s, conn)
 	if err != nil {
 		failure := moveError(err)
-		if !b.gitChanged && len(b.changes) == 0 {
+		if !b.changed() {
 			return nil, failure
 		}
 		b.out.Warnings = append(b.out.Warnings, Warning{failure.Code, "lot interrompu, vérifier les deux dossiers avec list_files avant de reprendre"})
 	}
-	record, stop := context.WithTimeout(context.WithoutCancel(ctx), recordTime)
+	if b.late {
+		b.out.Warnings = append(b.out.Warnings, notIndexed)
+	}
+	return &b.out, nil
+}
+
+// changed reports whether a change was confirmed.
+func (b *moveBatch) changed() bool { return b.gitChanged || len(b.changes) > 0 }
+
+// moveAll moves items together within a time, then indexes what was changed.
+// If it fails, the batch tells what was done for each item, and is nil if
+// nothing was tried.
+func (s *Service) moveAll(ctx context.Context, conn *control.Connection, req MoveRequest, limit, indexing time.Duration) (*moveBatch, error) {
+	step, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	b, err := s.moveTargets(step, conn, req)
+	traceOf(ctx).moving()
+	if err != nil {
+		return nil, err
+	}
+	if err = b.prepare(step, s); err != nil {
+		return b, err
+	}
+	err = b.execute(step, s, conn)
+	if !b.changed() {
+		return b, err
+	}
+	record, stop := context.WithTimeout(context.WithoutCancel(ctx), indexing)
 	defer stop()
-	late := b.gitChanged && s.storage.Sync(record, conn.Workspace) != nil
+	b.late = b.gitChanged && s.storage.Sync(record, conn.Workspace) != nil
 	for root, changes := range b.changes {
 		var contents map[string][]byte
 		if root == b.dst.root.Path {
 			contents = b.contents
 		}
 		if _, err := b.mounts[root].remote.RecordBatch(record, changes, contents); err != nil {
-			late = true
+			b.late = true
 		}
 	}
-	if late {
-		b.out.Warnings = append(b.out.Warnings, notIndexed)
-	}
-	return &b.out, nil
+	return b, err
 }
 
 func moveError(err error) *Error {
@@ -156,10 +180,7 @@ func (s *Service) moveTargets(ctx context.Context, conn *control.Connection, req
 		out: MoveResult{Warnings: []Warning{}}}
 	targets := []*place{dst}
 	for _, it := range req.Items {
-		folder := strings.HasPrefix(it.ID, "fld_")
-		if it.ID == "" || folder != (it.Version == "") {
-			return nil, fail(CodeInvalidArgument, "fournir un identifiant par élément et une version uniquement pour les fichiers")
-		}
+		folder := strings.HasPrefix(it.ID, folderPrefix)
 		pl, err := s.writeTarget(ctx, ss, it.ID, folder, folders)
 		if err != nil {
 			return nil, err
@@ -207,9 +228,9 @@ func (s *Service) moveTargets(ctx context.Context, conn *control.Connection, req
 }
 
 // repoKey groups Git mounts backed by the same repository.
-func repoKey(pl *place) string {
-	if pl.root.Provider == manifest.ProviderRepository {
-		return pl.root.Path
+func repoKey(r manifest.Root) string {
+	if r.Provider == manifest.ProviderRepository {
+		return r.Path
 	}
 	return "/"
 }
@@ -272,7 +293,7 @@ func (b *moveBatch) readGit(ctx context.Context, sp *workspace.Space, budget *mo
 		if len(sp.Held(src.path)) > 0 {
 			return workspace.ErrMounted
 		}
-		key := repoKey(src.place)
+		key := repoKey(src.root)
 		reader := readers[key]
 		if reader == nil {
 			var err error
@@ -327,6 +348,9 @@ func (b *moveBatch) prepare(ctx context.Context, s *Service) error {
 			}
 			src.Tree = tree
 			budget.entries -= len(tree)
+		}
+		if src.folder && src.version != "" && src.files(s.indexes(b.dst.policy.Workspace)).version() != src.version {
+			return cloud.ErrConflict
 		}
 		for i := range src.Tree {
 			t := &src.Tree[i]
@@ -394,14 +418,31 @@ func downloadBatch(ctx context.Context, downloads []func() error) error {
 	return context.Cause(ctx)
 }
 
+// files lists the files of a folder once its tree is read.
+func (src *moveSource) files(x *index.Index) treeFiles {
+	files := treeFiles{}
+	for _, e := range src.deletions {
+		files[x.PathID(e.Path, false)] = e.Blob
+	}
+	if src.root.Remote() {
+		for _, t := range src.Tree {
+			if !t.Folder {
+				files[src.remote.RemoteID(t.Item)] = t.Revision()
+			}
+		}
+	}
+	return files
+}
+
 // execute combines same-repository deletions with the destination commit.
 // External originals are retired in a separate phase, one commit per repo
-// or one conditional trash operation per selected drive item.
+// or one conditional trash operation per selected drive item. One that cannot
+// be retired does not leave copies of the others.
 func (b *moveBatch) execute(ctx context.Context, s *Service, conn *control.Connection) error {
 	gitGroups := map[string][]int{}
 	for i, src := range b.sources {
 		if !src.root.Remote() {
-			key := repoKey(src.place)
+			key := repoKey(src.root)
 			gitGroups[key] = append(gitGroups[key], i)
 		}
 	}
@@ -410,15 +451,16 @@ func (b *moveBatch) execute(ctx context.Context, s *Service, conn *control.Conne
 			return err
 		}
 	} else {
-		key := repoKey(b.dst)
+		key := repoKey(b.dst.root)
 		if err := b.commit(ctx, s, conn, true, gitGroups[key]); err != nil {
 			return err
 		}
 		delete(gitGroups, key)
 	}
+	var first error
 	for _, group := range gitGroups {
-		if err := b.commit(ctx, s, conn, false, group); err != nil {
-			return err
+		if err := b.commit(ctx, s, conn, false, group); err != nil && first == nil {
+			first = err
 		}
 	}
 	for i, src := range b.sources {
@@ -430,12 +472,15 @@ func (b *moveBatch) execute(ctx context.Context, s *Service, conn *control.Conne
 			if errors.Is(err, cloud.ErrUncertain) {
 				b.out.Items[i].Status = StatusUnconfirmed
 			}
-			return err
+			if first == nil {
+				first = err
+			}
+			continue
 		}
 		b.changes[src.root.Path] = append(b.changes[src.root.Path], change)
 		b.out.Items[i].Status = StatusMoved
 	}
-	return nil
+	return first
 }
 
 func (b *moveBatch) receive(ctx context.Context) error {
