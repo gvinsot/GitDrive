@@ -25,6 +25,9 @@ docker compose config -q
 GITDRIVE_DOMAIN=drive.vinsot.fr docker compose -f compose.yaml -f compose.remote.yaml config -q
 ```
 
-- `.dockerignore` exclut tout sauf `go.mod`, `go.sum`, `cmd` et `internal` : y ajouter tout nouveau dossier nécessaire.
+- `.dockerignore` exclut tout sauf `go.mod`, `go.sum`, `cmd`, `internal` et les fichiers de l'étape `test` : y ajouter tout nouveau
+  dossier nécessaire, et tout fichier hors de `cmd` et `internal` qu'un test lit.
+- L'étape `test` lance `scripts/check.sh` avant chaque déploiement par PulsarCD (`docs/PULSARCD.md`). L'essayer aussi :
+  `docker build --target test -t vdrive:test . && docker run --rm vdrive:test`. L'image de production reste la dernière étape.
 - Garder l'utilisateur non root, le système de fichiers en lecture seule et `cap_drop: [ALL]`.
 - Le même essai est décrit pour l'intégration continue dans `docs/ci/github-actions.yml` : garder les deux cohérents.

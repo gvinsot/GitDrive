@@ -3,3 +3,6 @@
 !go.sum
 !cmd
 !internal
+# Pour l'étape « test » du Dockerfile : un test relit l'exemple des spécifications.
+!docs/SPECIFICATIONS.md
+!scripts/check.sh

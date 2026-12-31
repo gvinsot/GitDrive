@@ -27,6 +27,15 @@ pas mis à jour : pour le remplacer, le supprimer du cluster depuis PulsarCD, pu
 Si le bouton de connexion n'apparaît pas, la page `/login` et le journal de démarrage (`console sign-in unavailable`) nomment
 les réglages que le conteneur n'a pas reçus. Corriger leur nom ou leur valeur dans `devops/.env`, puis redéployer.
 
+## Tests avant déploiement
+
+Entre la construction et le déploiement, PulsarCD lance le service `test` de la stack : l'étape `test` du Dockerfile, qui exécute
+`scripts/check.sh` (format, modules, vet et tests, PDF compris) sur la version étiquetée. Un échec arrête la mise en production.
+
+- Garder le nom `test` : sans ce service, PulsarCD saute les tests et affiche quand même un succès.
+- Ce service ne reçoit ni réglage, ni secret, ni volume. Il apparaît dans la stack avec 0 instance, ce qui est normal.
+- Avec un démon Docker, le même essai se lance par `docker build --target test -t vdrive:test . && docker run --rm vdrive:test`.
+
 ## Administrer
 
 `https://TRAEFIK_HOST` ouvre la [console](CONSOLE.md), `/mcp` sert les assistants. Tant que l'étape 3 n'est pas faite, la

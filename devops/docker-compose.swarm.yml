@@ -85,6 +85,19 @@ services:
         - "traefik.http.routers.gitdrive-http.middlewares=redirect-to-https@file"
         - "traefik.http.routers.gitdrive-http.service=noop@internal"
 
+  # Lancé par PulsarCD entre la construction et le déploiement : un échec arrête la mise en production.
+  # PulsarCD cherche exactement ce nom ; sans lui, il saute les tests et les déclare réussis.
+  # Ne reçoit ni variable, ni secret, ni volume.
+  test:
+    image: registry.methodinfo.fr/gitdrive-test:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: test
+    deploy:
+      # Jamais démarré dans la stack.
+      replicas: 0
+
 networks:
   proxy:
     external: true
