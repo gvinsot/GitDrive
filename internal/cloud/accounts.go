@@ -408,20 +408,32 @@ func (a *Accounts) CanWrite(ctx context.Context, provider, alias string) (bool, 
 }
 
 // Volume opens the folder of a mount for changes. It returns ErrReadOnly if
-// the account was connected for reads only.
+// the account was only connected for reading.
 func (a *Accounts) Volume(ctx context.Context, m *manifest.Mount) (*Volume, error) {
+	v, write, err := a.volume(ctx, m)
+	if err == nil && !write {
+		return nil, ErrReadOnly
+	}
+	return v, err
+}
+
+// Source opens the folder of a mount to copy from it, for which an account only
+// connected for reading is enough.
+func (a *Accounts) Source(ctx context.Context, m *manifest.Mount) (*Volume, error) {
+	v, _, err := a.volume(ctx, m)
+	return v, err
+}
+
+func (a *Accounts) volume(ctx context.Context, m *manifest.Mount) (v *Volume, write bool, err error) {
 	src, err := a.source(ctx, m.Provider, m.Account)
 	if err != nil {
-		return nil, err
-	}
-	if !src.write {
-		return nil, ErrReadOnly
+		return nil, false, err
 	}
 	w, err := openWriter(m.Provider, src, m.DriveID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return &Volume{w: w, mount: m, lock: src.lock}, nil
+	return &Volume{w: w, mount: m, lock: src.lock}, src.write, nil
 }
 
 func (a *Accounts) source(ctx context.Context, provider, alias string) (*source, error) {

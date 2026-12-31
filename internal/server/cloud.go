@@ -109,6 +109,15 @@ func (s *Server) volume(ctx context.Context, m *manifest.Mount) (*cloud.Volume, 
 	return accounts.Volume(ctx, m)
 }
 
+// copySource opens a mounted folder to copy from it.
+func (s *Server) copySource(ctx context.Context, m *manifest.Mount) (*cloud.Volume, error) {
+	accounts, err := s.Accounts(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	return accounts.Source(ctx, m)
+}
+
 // cloudStep polls a root, then reads pending contents until the next poll is
 // due. It returns the time to wait before the next step.
 func (s *Server) cloudStep(ctx context.Context, ws string, policy *manifest.Manifest, root manifest.Root) time.Duration {

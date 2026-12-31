@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -17,6 +18,7 @@ import (
 	"github.com/gvinsot/GitDrive/internal/cloud"
 	"github.com/gvinsot/GitDrive/internal/control"
 	"github.com/gvinsot/GitDrive/internal/gitrepo"
+	"github.com/gvinsot/GitDrive/internal/index"
 	"github.com/gvinsot/GitDrive/internal/jobs"
 	"github.com/gvinsot/GitDrive/internal/manifest"
 	"github.com/gvinsot/GitDrive/internal/workspace"
@@ -34,7 +36,7 @@ const (
 // folderPrefix starts the identifiers of folders.
 const folderPrefix = "fld_"
 
-// What becomes of an item whose name is taken at the destination.
+// What becomes of an item whose name, or new name, is taken.
 const (
 	ConflictError = "error"
 	ConflictSkip  = "skip"
@@ -46,6 +48,7 @@ const StatusReady = "ready"
 // Reasons of the outcome of an item, besides the error codes.
 const (
 	ReasonInPlace      = "ALREADY_IN_PLACE"
+	ReasonSameName     = "ALREADY_NAMED"
 	ReasonOriginalKept = "ORIGINAL_KEPT" // Copied, but still at its former place.
 	ReasonPartialCopy  = "PARTIAL_COPY"  // The original is kept too.
 )
@@ -94,7 +97,7 @@ type ItemResult struct {
 	Version string `json:"version,omitempty" jsonschema:"en simulation, version actuelle à transmettre au lancement ; ensuite, version attendue"`
 	Status  string `json:"status" jsonschema:"ready (simulation seulement), pending, done, failed ou skipped"`
 	Reason  string `json:"reason,omitempty" jsonschema:"motif d'un échec ou d'un élément ignoré"`
-	NewID   string `json:"new_id,omitempty" jsonschema:"identifiant à destination, ou de la copie si l'original est conservé"`
+	NewID   string `json:"new_id,omitempty" jsonschema:"identifiant après l'opération : à destination, de la copie, ou de l'élément renommé, qui change dans Git"`
 }
 
 // Plan is the simulation of a job that changes files.
@@ -104,6 +107,9 @@ type Plan struct {
 	Skipped int          `json:"skipped"`
 	Items   []ItemResult `json:"items" jsonschema:"dans l'ordre de la demande"`
 }
+
+// lands reports whether the items of a job go to a common folder.
+func (op Operation) lands() bool { return op.Type == OpMove || op.Type == OpCopy }
 
 // normalizeWrite is normalize for the jobs that change files.
 func (req *StartRequest) normalizeWrite() error {
@@ -115,21 +121,20 @@ func (req *StartRequest) normalizeWrite() error {
 		return nil
 	}
 	if len(op.GroupBy)+len(op.Terms) > 0 || op.CaseSensitive || op.Match != "" {
-		return fail(CodeInvalidArgument, "move et delete n’acceptent pas les paramètres d’inventory et de find_terms")
+		return fail(CodeInvalidArgument, "%s n’accepte pas les paramètres d’inventory et de find_terms", op.Type)
 	}
-	if op.Type == OpMove {
+	if op.lands() != (op.DestinationFolderID != "") {
+		return fail(CodeInvalidArgument, "destination_folder_id est obligatoire pour move et copy, et réservé à ces opérations")
+	}
+	if op.Type == OpDelete {
+		if op.Conflict != "" {
+			return fail(CodeInvalidArgument, "delete n’accepte pas conflict")
+		}
+	} else {
 		req.Confirm = false // Not needed: the same request with it is the same.
-		if op.DestinationFolderID == "" {
-			return fail(CodeInvalidArgument, "destination_folder_id est obligatoire pour move")
-		}
-		if op.Conflict == "" {
-			op.Conflict = ConflictError
-		}
-		if op.Conflict != ConflictError && op.Conflict != ConflictSkip {
+		if op.Conflict = cmp.Or(op.Conflict, ConflictError); op.Conflict != ConflictError && op.Conflict != ConflictSkip {
 			return fail(CodeInvalidArgument, "conflict doit valoir error ou skip")
 		}
-	} else if op.DestinationFolderID != "" || op.Conflict != "" {
-		return fail(CodeInvalidArgument, "delete n’accepte ni destination_folder_id ni conflict")
 	}
 	if len(sel.FolderIDs) > 0 || sel.Filters != nil {
 		return fail(CodeInvalidArgument, "désigner chaque élément dans items ; un dossier y est traité avec tout son contenu")
@@ -140,6 +145,9 @@ func (req *StartRequest) normalizeWrite() error {
 	if len(sel.DocumentIDs) > 0 {
 		if op.Type == OpDelete && !req.DryRun {
 			return fail(CodeInvalidArgument, "une suppression exige items, avec la version attendue de chaque élément ; la simulation la donne")
+		}
+		if op.Type == OpRename {
+			return fail(CodeInvalidArgument, "un renommage exige items, avec le new_name de chaque élément")
 		}
 		for _, id := range slices.Compact(slices.Sorted(slices.Values(sel.DocumentIDs))) {
 			if kindOf(id) != KindFile {
@@ -162,6 +170,10 @@ func (req *StartRequest) normalizeWrite() error {
 			return fail(CodeInvalidArgument, "kind ne correspond pas à l’identifiant : %s attendu", kind)
 		case it.Version == "" && !req.DryRun && len(sel.DocumentIDs) == 0:
 			return fail(CodeInvalidArgument, "version est obligatoire pour chaque élément ; la simulation (dry_run) la donne, y compris pour un dossier")
+		case (op.Type == OpRename) != (it.NewName != ""):
+			return fail(CodeInvalidArgument, "new_name est obligatoire pour rename, et réservé à cette opération")
+		case it.NewName != "" && (!cloud.ValidName(it.NewName) || it.NewName == workspace.Keep):
+			return errName
 		}
 		it.Kind, seen[it.ID] = kind, true
 	}
@@ -196,9 +208,7 @@ func (s *Service) startWrite(ctx context.Context, conn *control.Connection, req 
 		}
 	}
 	trace := traceOf(ctx)
-	if trace.Detail = "suppression"; req.Operation.Type == OpMove {
-		trace.Detail = "déplacement"
-	}
+	trace.Detail = map[string]string{OpMove: "déplacement", OpCopy: "copie", OpRename: "renommage", OpDelete: "suppression"}[req.Operation.Type]
 	if req.DryRun {
 		trace.Detail += ", simulation"
 	}
@@ -206,7 +216,7 @@ func (s *Service) startWrite(ctx context.Context, conn *control.Connection, req 
 		return nil, fail(CodeInvalidArgument, "une suppression exige confirm: true : simuler le lot, montrer la liste à l’utilisateur, et ne confirmer qu’avec son accord")
 	}
 	plan, items, err := s.plan(ctx, ss, &req)
-	if req.Operation.Type == OpMove {
+	if req.Operation.lands() {
 		trace.moving()
 	}
 	if err != nil {
@@ -231,6 +241,16 @@ func (s *Service) startWrite(ctx context.Context, conn *control.Connection, req 
 	return s.started(store.Create(ctx, conn.ID, key, hash, req.Operation.Type, body, MaxActiveJobs, items...))
 }
 
+// names gives the new name of each item of a renaming. Only the request holds
+// them: like searched terms, they are erased with it.
+func (req *StartRequest) names() map[string]string {
+	out := map[string]string{}
+	for _, it := range req.Items {
+		out[it.ID] = it.NewName
+	}
+	return out
+}
+
 // undone completes a request with what a former job left undone. It returns the
 // items that this job may have changed nevertheless.
 func (s *Service) undone(ctx context.Context, store *jobs.Store, conn *control.Connection, req *StartRequest) (map[string]bool, error) {
@@ -246,7 +266,7 @@ func (s *Service) undone(ctx context.Context, store *jobs.Store, conn *control.C
 		return nil, errExpired
 	}
 	if !writes(v.Operation) {
-		return nil, fail(CodeInvalidArgument, "retry_of ne reprend que les lots move et delete")
+		return nil, fail(CodeInvalidArgument, "retry_of ne reprend que les lots move, copy, rename et delete")
 	}
 	var former StartRequest
 	if err := json.Unmarshal(v.Request, &former); err != nil {
@@ -256,15 +276,16 @@ func (s *Service) undone(ctx context.Context, store *jobs.Store, conn *control.C
 	if err != nil {
 		return nil, err
 	}
-	doubtful := map[string]bool{}
+	names, doubtful := former.names(), map[string]bool{}
 	for _, it := range items {
 		switch {
 		case it.State == jobs.ItemPending:
 			return nil, fail(CodeInvalidArgument, "ce lot est encore en cours : attendre sa fin, ou l’arrêter avec cancel_job")
-		case it.State == jobs.ItemDone, it.State == jobs.ItemSkipped && (it.Reason == ReasonInPlace || it.Reason == CodeAlreadyExists):
+		case it.State == jobs.ItemDone, it.State == jobs.ItemSkipped &&
+			(it.Reason == ReasonInPlace || it.Reason == ReasonSameName || it.Reason == CodeAlreadyExists):
 			continue // As the request asked.
 		}
-		req.Items = append(req.Items, JobItem{ID: it.ID, Version: it.Version, Kind: kindOf(it.ID)})
+		req.Items = append(req.Items, JobItem{ID: it.ID, Version: it.Version, Kind: kindOf(it.ID), NewName: names[it.ID]})
 		doubtful[it.ID] = it.Reason == CodeUnconfirmed
 	}
 	if len(req.Items) == 0 {
@@ -278,14 +299,10 @@ func (s *Service) undone(ctx context.Context, store *jobs.Store, conn *control.C
 // item that cannot be changed does not prevent the others.
 func (s *Service) plan(ctx context.Context, ss *session, req *StartRequest) (*Plan, []jobs.Item, error) {
 	folders := map[string]map[string]string{} // Their provider's identifiers are not needed.
-	var dst *place
-	var taken map[string]bool
-	var err error
-	if req.Operation.Type == OpMove {
-		if dst, err = s.writeTarget(ctx, ss, req.Operation.DestinationFolderID, true, folders); err != nil {
-			return nil, nil, err
-		}
-		if taken, err = ss.names(ctx, dst.path); err != nil {
+	p := &planner{ss: ss, op: req.Operation, taken: map[string]map[string]int{}}
+	if p.op.lands() {
+		var err error
+		if p.dst, err = s.writeTarget(ctx, ss, p.op.DestinationFolderID, true, folders); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -294,16 +311,19 @@ func (s *Service) plan(ctx context.Context, ss *session, req *StartRequest) (*Pl
 	var places []string
 	for _, it := range req.Items {
 		r := ItemResult{ID: it.ID, Kind: it.Kind, Version: it.Version, Status: StatusReady}
-		pl, err := s.writeTarget(ctx, ss, it.ID, it.Kind == KindFolder, folders)
+		pl, err := s.target(ctx, ss, it.ID, it.Kind == KindFolder, p.op.Type != OpCopy, folders)
 		if err == nil {
-			for _, p := range places {
-				if manifest.Within(p, pl.path) || manifest.Within(pl.path, p) {
-					return nil, nil, fail(CodeInvalidArgument, "retirer les éléments déjà inclus dans un dossier du lot")
+			for _, other := range places {
+				if manifest.Within(other, pl.path) || manifest.Within(pl.path, other) {
+					return nil, nil, fail(CodeInvalidArgument, "retirer les éléments déjà inclus dans un dossier du lot ; les traiter dans un autre lot")
 				}
 			}
 			places = append(places, pl.path)
 			r.Path = pl.path
-			err = ss.examineItem(ctx, pl, dst, taken, req.Operation.Conflict, it.Version, &r)
+			if p.op.Type == OpRename {
+				aim(ctx, pl.renamed(it.NewName))
+			}
+			err = p.examine(ctx, pl, it, &r)
 		}
 		var known *Error
 		switch {
@@ -326,88 +346,139 @@ func (s *Service) plan(ctx context.Context, ss *session, req *StartRequest) (*Pl
 	return out, items, nil
 }
 
-// examineItem tells what is known to prevent the change of an item, and gives
-// its current version. dst is nil for a deletion. taken holds the names of the
-// destination, those of the former items included.
-func (ss *session) examineItem(ctx context.Context, pl, dst *place, taken map[string]bool, conflict, version string, r *ItemResult) error {
+// planner simulates the items of a request one after the other, on the index.
+type planner struct {
+	ss  *session
+	op  Operation
+	dst *place // For move and copy.
+	// taken counts the names of the folders that receive one, in upper case, as
+	// the former items leave them. A drive may hold homonyms.
+	taken map[string]map[string]int
+}
+
+// renamed is the path of an item once it has another name.
+func (pl *place) renamed(name string) string { return manifest.Join(path.Dir(pl.path), name) }
+
+// examine tells what is known to prevent the change of an item, and gives its
+// current version.
+func (p *planner) examine(ctx context.Context, pl *place, it JobItem, r *ItemResult) error {
+	ss := p.ss
 	if pl.path == pl.root.Path {
-		return fail(CodePolicyDenied, "une racine ne peut être ni déplacée ni supprimée")
+		return fail(CodePolicyDenied, "une racine ne peut être ni déplacée, ni copiée, ni renommée, ni supprimée")
 	}
 	name := path.Base(pl.path)
+	var size int64
 	if r.Kind == KindFolder {
 		for _, other := range ss.policy.Roots() {
 			if !other.Space && manifest.Within(pl.path, other.Path) {
 				return fail(CodePolicyDenied, "ce dossier contient une autre racine")
 			}
 		}
-		files, err := ss.filesOf(ctx, pl.path)
+		files, bytes, err := ss.filesOf(ctx, pl.path)
 		if err != nil {
 			return err
 		}
-		r.Version = files.version()
-	} else if err := ss.tx.QueryRowContext(ctx, `SELECT name, version FROM documents WHERE id = ?`, r.ID).Scan(&name, &r.Version); err != nil {
+		r.Version, size = files.version(), bytes
+	} else if err := ss.tx.QueryRowContext(ctx, `SELECT name, version, size FROM documents WHERE id = ?`, r.ID).Scan(&name, &r.Version, &size); err != nil {
 		return err
 	}
 	if name == workspace.Keep {
 		return fail(CodeInvalidArgument, "ce fichier ne sert qu’à garder son dossier")
 	}
-	if version != "" && version != r.Version {
-		return fail(CodeVersionConflict, "cet élément a changé")
-	}
-	if dst == nil {
+	if p.op.Type == OpRename && name == it.NewName {
+		r.Status, r.Reason = jobs.ItemSkipped, ReasonSameName
 		return nil
 	}
-	if pl.root.Path != dst.root.Path && !ss.textAllowed(pl.root) {
+	if it.Version != "" && it.Version != r.Version {
+		return fail(CodeVersionConflict, "cet élément a changé")
+	}
+	switch p.op.Type {
+	case OpDelete:
+		return nil
+	case OpRename:
+		if index.Hidden(pl.root, pl.renamed(it.NewName), r.Kind == KindFolder) {
+			return fail(CodeInvalidArgument, "%s", cloud.ErrName.Error())
+		}
+		return p.take(ctx, path.Dir(pl.path), name, it.NewName, r)
+	}
+	if pl.root.Path != p.dst.root.Path && !ss.textAllowed(pl.root) {
 		return fail(CodePolicyDenied, "le transfert entre racines exige content.read et le mode excerpts à la source")
 	}
-	if manifest.Within(pl.path, dst.path) {
-		return fail(CodeInvalidArgument, "un dossier ne peut pas être déplacé dans sa propre arborescence")
+	if manifest.Within(pl.path, p.dst.path) {
+		return fail(CodeInvalidArgument, "un dossier ne peut être ni déplacé ni copié dans sa propre arborescence")
 	}
-	if path.Dir(pl.path) == dst.path {
+	if p.op.Type == OpMove && path.Dir(pl.path) == p.dst.path {
 		r.Status, r.Reason = jobs.ItemSkipped, ReasonInPlace
 		return nil
 	}
-	if name = strings.ToUpper(name); taken[name] {
-		if conflict == ConflictSkip {
+	// Google copies the files of a mount by itself, whatever their size.
+	if p.op.Type == OpCopy && size > maxMoveBytes && (pl.root.Path != p.dst.root.Path || pl.root.Provider != manifest.ProviderGoogleDrive) {
+		return fail(CodeLimitExceeded, "copie limitée à %d Mio par élément", maxMoveBytes>>20)
+	}
+	return p.take(ctx, p.dst.path, "", name, r)
+}
+
+// take gives a name to an item in a folder, where it leaves former if it is
+// renamed, unless another one has it.
+func (p *planner) take(ctx context.Context, dir, former, name string, r *ItemResult) error {
+	taken := p.taken[dir]
+	if taken == nil {
+		var err error
+		if taken, err = p.ss.names(ctx, dir); err != nil {
+			return err
+		}
+		p.taken[dir] = taken
+	}
+	former, name = strings.ToUpper(former), strings.ToUpper(name)
+	others := taken[name]
+	if former == name { // Only the case changes.
+		others--
+	}
+	if others > 0 {
+		if p.op.Conflict == ConflictSkip {
 			r.Status, r.Reason = jobs.ItemSkipped, CodeAlreadyExists
 			return nil
 		}
-		return fail(CodeAlreadyExists, "ce nom est déjà pris à destination")
+		return fail(CodeAlreadyExists, "ce nom est déjà pris")
 	}
-	taken[name] = true
+	taken[former]--
+	taken[name]++
 	return nil
 }
 
-// filesOf lists the indexed files of a folder, as many as a job accepts.
-func (ss *session) filesOf(ctx context.Context, dir string) (treeFiles, error) {
+// filesOf lists the indexed files of a folder, as many as a job accepts, and adds
+// up their known sizes.
+func (ss *session) filesOf(ctx context.Context, dir string) (files treeFiles, bytes int64, err error) {
 	from, to := manifest.Below(dir)
-	rows, err := ss.tx.QueryContext(ctx, `SELECT id, version FROM documents WHERE path > ? AND path < ? LIMIT ?`, from, to, maxMoveEntries+1)
+	rows, err := ss.tx.QueryContext(ctx, `SELECT id, version, max(size, 0) FROM documents WHERE path > ? AND path < ? LIMIT ?`, from, to, maxMoveEntries+1)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	files := treeFiles{}
+	files = treeFiles{}
 	for rows.Next() {
 		var id, version string
-		if err := rows.Scan(&id, &version); err != nil {
-			return nil, err
+		var size int64
+		if err := rows.Scan(&id, &version, &size); err != nil {
+			return nil, 0, err
 		}
 		files[id] = version
+		bytes += size
 	}
 	if len(files) > maxMoveEntries {
-		return nil, errTooManyFiles
+		return nil, 0, errTooManyFiles
 	}
-	return files, rows.Err()
+	return files, bytes, rows.Err()
 }
 
 var errTooManyFiles = fail(CodeLimitExceeded, "ce dossier contient plus de %d fichiers, traiter ses sous-dossiers séparément", maxMoveEntries)
 
-// names lists in upper case the names that a folder shows.
-func (ss *session) names(ctx context.Context, dir string) (map[string]bool, error) {
-	out := map[string]bool{}
+// names counts in upper case the names that a folder shows.
+func (ss *session) names(ctx context.Context, dir string) (map[string]int, error) {
+	out := map[string]int{}
 	for at := range ss.roots {
 		if at != dir && path.Dir(at) == dir {
-			out[strings.ToUpper(path.Base(at))] = true
+			out[strings.ToUpper(path.Base(at))]++
 		}
 	}
 	rows, err := ss.tx.QueryContext(ctx, `SELECT name, '' FROM documents WHERE parent = ?1 UNION ALL SELECT '', path FROM folders WHERE parent = ?1`, dir)
@@ -423,7 +494,7 @@ func (ss *session) names(ctx context.Context, dir string) (map[string]bool, erro
 		if folder != "" {
 			file = path.Base(folder)
 		}
-		out[strings.ToUpper(file)] = true
+		out[strings.ToUpper(file)]++
 	}
 	return out, rows.Err()
 }
@@ -442,14 +513,17 @@ type chunk struct {
 	s      *Service
 	conn   *control.Connection
 	op     Operation
-	remote bool // A drive is involved.
+	remote bool              // A drive is involved.
+	names  map[string]string // New names, by item.
 	items  []jobs.Item
-	paths  []string // Where the items were, empty if not resolved.
-	target string   // Path of the destination.
-	late   bool     // Some changes are not indexed yet.
-	doubt  bool     // The items still pending may have been changed.
-	wait   *Error   // Why the items still pending must wait.
-	errs   []error  // To log.
+	// paths are where the items were, empty if not resolved, and targets the
+	// destination folder or the new paths.
+	paths, targets []string
+
+	late  bool    // Some changes are not indexed yet.
+	doubt bool    // The items still pending may have been changed.
+	wait  *Error  // Why the items still pending must wait.
+	errs  []error // To log.
 }
 
 func (s *Service) stepWrite(ctx context.Context, store *jobs.Store, workspace string, job *jobs.Job) (more bool, err error) {
@@ -475,7 +549,7 @@ func (s *Service) stepWrite(ctx context.Context, store *jobs.Store, workspace st
 	if err := json.Unmarshal(job.Request, &req); err != nil {
 		return false, err
 	}
-	c := &chunk{s: s, conn: conn, op: req.Operation}
+	c := &chunk{s: s, conn: conn, op: req.Operation, names: req.names()}
 	if err := c.choose(ctx, items); err != nil {
 		var known *Error
 		switch {
@@ -537,7 +611,7 @@ func (c *chunk) choose(ctx context.Context, items []jobs.Item) error {
 		return err
 	}
 	defer ss.close()
-	if c.op.Type == OpMove {
+	if c.op.lands() {
 		if _, c.remote, err = ss.storageOf(ctx, c.op.DestinationFolderID); err != nil {
 			return err
 		}
@@ -558,7 +632,7 @@ func (c *chunk) choose(ctx context.Context, items []jobs.Item) error {
 			c.items = append(c.items, it)
 		}
 	}
-	c.paths = make([]string, len(c.items))
+	c.paths, c.targets = make([]string, len(c.items)), make([]string, len(c.items))
 	return nil
 }
 
@@ -584,14 +658,14 @@ func (c *chunk) run(ctx context.Context) {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(stopTime, cancel) })
 	defer stop()
-	if c.op.Type == OpMove {
+	if c.op.lands() {
 		all := make([]int, len(c.items))
 		for i := range all {
 			all[i] = i
 		}
 		c.move(work, all)
 	} else {
-		c.remove(work)
+		c.change(work)
 	}
 	for i := range c.items { // What was interrupted is not known.
 		c.items[i].Attempted = c.items[i].Attempted || c.doubt || work.Err() != nil
@@ -602,12 +676,15 @@ func (c *chunk) run(ctx context.Context) {
 // failure may only mean that this attempt succeeded.
 func (c *chunk) refuse(i int, code string) {
 	it := &c.items[i]
-	inPlace := code == CodeAlreadyExists && c.paths[i] != "" && path.Dir(c.paths[i]) == c.target
+	if c.op.Type == OpMove && code == CodeAlreadyExists && c.paths[i] != "" && path.Dir(c.paths[i]) == c.targets[i] {
+		code = ReasonInPlace
+	}
+	asAsked := code == ReasonInPlace || code == ReasonSameName
 	switch {
-	case inPlace && it.Attempted:
+	case asAsked && it.Attempted:
 		it.State, it.NewID = jobs.ItemDone, it.ID
-	case inPlace:
-		it.State, it.Reason = jobs.ItemSkipped, ReasonInPlace
+	case asAsked:
+		it.State, it.Reason = jobs.ItemSkipped, code
 	case it.Attempted:
 		it.State, it.Reason = jobs.ItemFailed, CodeUnconfirmed
 	case code == CodeAlreadyExists && c.op.Conflict == ConflictSkip:
@@ -642,18 +719,18 @@ func (c *chunk) unanswered(err error) *Error {
 	return driveRefusal(err)
 }
 
-// move moves items together, or each half apart if one of them prevents it:
-// moves are checked as a whole before anything is changed.
+// move moves or copies items together, or each half apart if one of them prevents
+// it: they are checked as a whole before anything is changed.
 func (c *chunk) move(ctx context.Context, list []int) {
 	req := MoveRequest{FolderID: c.op.DestinationFolderID}
 	for _, i := range list {
 		req.Items = append(req.Items, MoveItem{ID: c.items[i].ID, Version: c.items[i].Version})
 	}
 	trace := &Trace{}
-	b, err := c.s.moveAll(WithTrace(ctx, trace), c.conn, req, chunkTime, chunkIndexTime)
+	b, err := c.s.moveAll(WithTrace(ctx, trace), c.conn, req, c.op.Type == OpCopy, chunkTime, chunkIndexTime)
 	for k, it := range trace.Items { // The first ones, up to one that is not found.
 		if it.Target != "" && k < len(list) {
-			c.paths[list[k]], c.target = it.Path, it.Target
+			c.paths[list[k]], c.targets[list[k]] = it.Path, it.Target
 		}
 	}
 	left, settled := list, false
@@ -666,6 +743,10 @@ func (c *chunk) move(ctx context.Context, list []int) {
 			case StatusMoved:
 				it.State = jobs.ItemDone
 			case StatusCopied:
+				if c.op.Type == OpCopy {
+					it.State = jobs.ItemDone
+					break
+				}
 				it.Reason, settled = ReasonOriginalKept, true
 			case StatusPartial:
 				it.Reason, settled = ReasonPartialCopy, true
@@ -685,7 +766,7 @@ func (c *chunk) move(ctx context.Context, list []int) {
 		if c.remote {
 			failure = c.unanswered(err)
 		} else {
-			c.errs = append(c.errs, discreet("move", err))
+			c.errs = append(c.errs, discreet(c.op.Type, err))
 		}
 	}
 	switch {
@@ -708,8 +789,8 @@ func (c *chunk) move(ctx context.Context, list []int) {
 	}
 }
 
-// remove deletes the items, all in the same storage.
-func (c *chunk) remove(ctx context.Context) {
+// change deletes or renames the items, all in the same storage.
+func (c *chunk) change(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, chunkTime)
 	defer cancel()
 	places := make([]*place, len(c.items))
@@ -726,43 +807,12 @@ func (c *chunk) remove(ctx context.Context) {
 		return
 	}
 	if c.remote {
-		c.trash(ctx, places, list)
+		c.changeDrive(ctx, places, list)
 		return
 	}
 	changed := false
 	err := c.s.storage.Spaces.Edit(ctx, places[list[0]].policy, "Connexion : "+c.conn.ID, func(sp *workspace.Space) error {
-		var ready []int
-		var paths []string
-		for _, i := range list {
-			if err := c.deletable(ctx, sp, places[i], c.items[i].Version); err != nil {
-				if c.stops(ctx, i, refusal(err)) {
-					return nil
-				}
-				continue
-			}
-			ready, paths = append(ready, i), append(paths, places[i].path)
-		}
-		if len(ready) == 0 {
-			return nil
-		}
-		if sp.DeleteAll(ctx, paths) == nil {
-			changed = true
-			for _, i := range ready {
-				c.items[i].State = jobs.ItemDone
-			}
-			return nil
-		}
-		// Nothing was deleted. One of them, such as a file being edited on the
-		// server, does not prevent the others.
-		for k, i := range ready {
-			if err := sp.DeleteAll(ctx, paths[k:k+1]); err != nil {
-				if c.stops(ctx, i, refusal(err)) {
-					return nil
-				}
-				continue
-			}
-			changed, c.items[i].State = true, jobs.ItemDone
-		}
+		changed = c.changeRepository(ctx, sp, places, list)
 		return nil
 	})
 	if err != nil { // The repository could not be read.
@@ -779,7 +829,88 @@ func (c *chunk) remove(ctx context.Context) {
 	}
 }
 
-// locate resolves the items to delete, and refuses those that this connection
+// changeRepository changes items of a repository in one commit where possible,
+// and reports whether something was changed. Renamings are made in the order of
+// the request: one that involves a name left or taken by a former one waits for
+// the commit of that one.
+func (c *chunk) changeRepository(ctx context.Context, sp *workspace.Space, places []*place, list []int) (changed bool) {
+	var ready []int
+	files, involved := 0, map[string]bool{}
+	commit := func() (goOn bool) {
+		group := ready
+		ready, files = nil, 0
+		clear(involved)
+		if len(group) == 0 {
+			return true
+		}
+		if c.commit(ctx, sp, places, group) == nil {
+			changed = true
+			return true
+		}
+		// Nothing was changed. One of them, such as a file being edited on the
+		// server, does not prevent the others.
+		for _, i := range group {
+			if err := c.commit(ctx, sp, places, []int{i}); err == nil {
+				changed = true
+			} else if c.stops(ctx, i, refusal(err)) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, i := range list {
+		target := strings.ToUpper(c.targets[i])
+		if involved[target] && !commit() {
+			return changed
+		}
+		count, err := c.changeable(ctx, sp, places[i], c.items[i].Version)
+		if err != nil {
+			if c.stops(ctx, i, refusal(err)) {
+				break // The former ones can still be changed, if there is time.
+			}
+			continue
+		}
+		if c.op.Type == OpRename {
+			if files+count > maxMoveEntries && !commit() {
+				return changed
+			}
+			files += count
+			involved[target], involved[strings.ToUpper(c.paths[i])] = true, true
+		}
+		ready = append(ready, i)
+	}
+	commit()
+	return changed
+}
+
+// commit changes items of a repository together, or none of them.
+func (c *chunk) commit(ctx context.Context, sp *workspace.Space, places []*place, list []int) error {
+	var err error
+	if c.op.Type == OpRename {
+		renamings := make([]workspace.Renaming, len(list))
+		for k, i := range list {
+			renamings[k] = workspace.Renaming{Path: places[i].path, Name: c.names[places[i].id]}
+		}
+		err = sp.RenameAll(ctx, renamings)
+	} else {
+		paths := make([]string, len(list))
+		for k, i := range list {
+			paths[k] = places[i].path
+		}
+		err = sp.DeleteAll(ctx, paths)
+	}
+	if err != nil {
+		return err
+	}
+	for _, i := range list {
+		if c.items[i].State = jobs.ItemDone; c.op.Type == OpRename {
+			c.items[i].NewID = c.s.indexes(c.conn.Workspace).PathID(c.targets[i], kindOf(places[i].id) == KindFolder)
+		}
+	}
+	return nil
+}
+
+// locate resolves the items to delete or rename, and refuses those that this connection
 // may not change. It returns false if they must all wait.
 func (c *chunk) locate(ctx context.Context, places []*place) bool {
 	ss, err := c.s.begin(ctx, c.conn)
@@ -794,10 +925,12 @@ func (c *chunk) locate(ctx context.Context, places []*place) bool {
 			c.paths[i] = trace.Items[0].Path
 		}
 		if err == nil && pl.path == pl.root.Path {
-			err = fail(CodePolicyDenied, "une racine ne peut pas être supprimée")
+			err = fail(CodePolicyDenied, "une racine ne peut être ni renommée ni supprimée")
 		}
 		if err == nil {
-			places[i] = pl
+			if places[i] = pl; c.op.Type == OpRename {
+				c.targets[i] = pl.renamed(c.names[it.ID])
+			}
 		} else if c.stops(ctx, i, err) {
 			return false
 		}
@@ -805,38 +938,63 @@ func (c *chunk) locate(ctx context.Context, places []*place) bool {
 	return true
 }
 
-// deletable checks an item of a repository just before it is deleted.
-func (c *chunk) deletable(ctx context.Context, sp *workspace.Space, pl *place, version string) error {
+// changeable checks an item of a repository just before it is deleted or renamed,
+// and counts its files.
+func (c *chunk) changeable(ctx context.Context, sp *workspace.Space, pl *place, version string) (int, error) {
+	name := c.names[pl.id]
+	if c.op.Type == OpRename && path.Base(pl.path) == name {
+		return 0, cloud.ErrSameName
+	}
+	list := []string{pl.path}
 	if kindOf(pl.id) == KindFile {
 		if path.Base(pl.path) == workspace.Keep {
-			return cloud.ErrName // It only keeps its folder.
+			return 0, cloud.ErrName // It only keeps its folder.
 		}
-		_, err := current(ctx, sp, pl.path, version)
-		return err
+		if _, err := current(ctx, sp, pl.path, version); err != nil {
+			return 0, err
+		}
+	} else {
+		var err error
+		if list, err = pl.below(ctx, sp); err != nil {
+			return 0, err
+		}
+		if len(list) > maxMoveEntries {
+			return 0, errTooManyFiles
+		}
+		x, files := c.s.indexes(c.conn.Workspace), treeFiles{}
+		for _, p := range list {
+			e, err := sp.File(ctx, p)
+			if err != nil {
+				return 0, err
+			}
+			files[x.PathID(p, false)] = e.Blob
+		}
+		if files.version() != version {
+			return 0, gitrepo.ErrConflict
+		}
 	}
-	list, err := pl.below(ctx, sp)
-	if err != nil {
-		return err
+	if c.op.Type != OpRename {
+		return len(list), nil
 	}
-	if len(list) > maxMoveEntries {
-		return errTooManyFiles
-	}
-	x, files := c.s.indexes(c.conn.Workspace), treeFiles{}
+	// Exclusions apply to paths: the new name must not hide anything.
+	to := pl.renamed(name)
 	for _, p := range list {
-		e, err := sp.File(ctx, p)
-		if err != nil {
-			return err
+		p = to + strings.TrimPrefix(p, pl.path)
+		if manifest.ValidatePath(p) != nil {
+			return 0, cloud.ErrName
 		}
-		files[x.PathID(p, false)] = e.Blob
+		for at, folder := p, false; len(at) >= len(to); at, folder = path.Dir(at), true {
+			if index.Hidden(pl.root, at, folder) {
+				return 0, cloud.ErrName
+			}
+		}
 	}
-	if files.version() != version {
-		return gitrepo.ErrConflict
-	}
-	return nil
+	return len(list), vacant(ctx, sp, path.Dir(pl.path), name, pl.path)
 }
 
-// trash deletes items of a drive one by one, then indexes the changes together.
-func (c *chunk) trash(ctx context.Context, places []*place, list []int) {
+// changeDrive changes items of a drive one by one, then indexes the changes
+// together.
+func (c *chunk) changeDrive(ctx context.Context, places []*place, list []int) {
 	first := places[list[0]]
 	v, err := c.s.storage.Volume(ctx, first.root.Mount())
 	if err != nil {
@@ -851,22 +1009,20 @@ func (c *chunk) trash(ctx context.Context, places []*place, list []int) {
 	for _, i := range list {
 		pl, version := places[i], c.items[i].Version
 		var change cloud.Change
-		if kindOf(pl.id) == KindFile {
-			change, err = v.Trash(ctx, pl.item, version, pl.allow)
-		} else {
-			change, err = v.TrashExact(ctx, pl.item, pl.shown, func(found []cloud.Item) error {
-				files := treeFiles{}
-				for _, it := range found {
-					files[pl.remote.RemoteID(it)] = it.Revision()
-				}
-				if len(files) > maxMoveEntries {
-					return cloud.ErrTooMany
-				}
-				if files.version() != version {
+		switch folder := kindOf(pl.id) == KindFolder; {
+		case c.op.Type == OpRename && folder:
+			change, err = v.Rename(ctx, pl.item, true, c.names[pl.id], pl.reachable, pl.exactly(version))
+		case c.op.Type == OpRename:
+			change, err = v.Rename(ctx, pl.item, false, c.names[pl.id], pl.moveAllowed, func(files []cloud.Item) error {
+				if files[0].Revision() != version {
 					return cloud.ErrConflict
 				}
 				return nil
 			})
+		case folder:
+			change, err = v.TrashExact(ctx, pl.item, pl.shown, pl.exactly(version))
+		default:
+			change, err = v.Trash(ctx, pl.item, version, pl.allow)
 		}
 		if err != nil {
 			if c.stops(ctx, i, c.unanswered(err)) {
@@ -874,7 +1030,9 @@ func (c *chunk) trash(ctx context.Context, places []*place, list []int) {
 			}
 			continue
 		}
-		c.items[i].State = jobs.ItemDone
+		if c.items[i].State = jobs.ItemDone; c.op.Type == OpRename {
+			c.items[i].NewID = pl.id
+		}
 		changes = append(changes, change)
 	}
 	if len(changes) > 0 {
@@ -885,6 +1043,24 @@ func (c *chunk) trash(ctx context.Context, places []*place, list []int) {
 	}
 }
 
+// exactly accepts the files found in a folder of a drive if they make the
+// expected version of it.
+func (pl *place) exactly(version string) func([]cloud.Item) error {
+	return func(found []cloud.Item) error {
+		files := treeFiles{}
+		for _, it := range found {
+			files[pl.remote.RemoteID(it)] = it.Revision()
+		}
+		if len(files) > maxMoveEntries {
+			return cloud.ErrTooMany
+		}
+		if files.version() != version {
+			return cloud.ErrConflict
+		}
+		return nil
+	}
+}
+
 // events tells the owner what was done, or not, to each item. One that is still
 // pending has no outcome yet, and one out of scope has no path.
 func (c *chunk) events() (out []control.Event) {
@@ -892,10 +1068,14 @@ func (c *chunk) events() (out []control.Event) {
 		if it.State == jobs.ItemPending || c.paths[i] == "" {
 			continue
 		}
-		e := control.Event{Workspace: c.conn.Workspace, Connection: c.conn.ID, Path: c.paths[i], Target: c.target, Detail: "lot", Result: it.Reason}
+		e := control.Event{Workspace: c.conn.Workspace, Connection: c.conn.ID, Path: c.paths[i], Target: c.targets[i], Detail: "lot", Result: it.Reason}
 		switch {
 		case c.op.Type == OpMove:
 			e.Action = control.ActionMoveItems
+		case c.op.Type == OpCopy:
+			e.Action = control.ActionCopyItem
+		case c.op.Type == OpRename:
+			e.Action = control.ActionRenameItem
 		case kindOf(it.ID) == KindFolder:
 			e.Action = control.ActionDeleteFolder
 		default:

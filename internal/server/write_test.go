@@ -27,7 +27,9 @@ import (
 // change serves the requests that change the drive, for both APIs.
 func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(int, any)) {
 	body, _ := io.ReadAll(r.Body)
-	if f.refuse != 0 {
+	if f.refuse != 0 && f.accept > 0 {
+		f.accept--
+	} else if f.refuse != 0 {
 		reply(f.refuse, nil)
 		f.refuse = 0
 		return
@@ -89,12 +91,22 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 		}
 		switch {
 		case r.Method == http.MethodPatch && op == "":
-			if json.Unmarshal(body, &meta) != nil || meta.ParentReference.ID == "" {
-				f.t.Error("missing parent")
+			if json.Unmarshal(body, &meta) != nil || (meta.ParentReference.ID == "") == (meta.Name == "") {
+				f.t.Errorf("neither a move nor a renaming: %s", body)
 				reply(400, nil)
 				return
 			}
-			n.parent = meta.ParentReference.ID
+			if meta.Name != "" {
+				for _, o := range f.nodes {
+					if o != n && !o.removed && o.parent == n.parent && strings.EqualFold(o.name, meta.Name) {
+						reply(409, args{"error": args{"code": "nameAlreadyExists"}})
+						return
+					}
+				}
+				n.name = meta.Name
+			} else {
+				n.parent = meta.ParentReference.ID
+			}
 			show(n)
 		case r.Method == http.MethodDelete && op == "":
 			n.removed = true
@@ -126,6 +138,21 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 		}
 		content, _ := io.ReadAll(second)
 		add(meta.Parents[0], meta.Name, false, content)
+	case r.Method == http.MethodPost && id == "copy":
+		src := f.nodes[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/google/files/"), "/copy")]
+		if json.Unmarshal(body, &meta) != nil || len(meta.Parents) != 1 || src == nil || src.removed || src.folder {
+			f.t.Errorf("not the copy of a file: %s %s", r.URL.Path, body)
+			reply(400, nil)
+			return
+		}
+		cp := *src
+		cp.id, cp.parent, cp.name = fmt.Sprintf("new%d", len(f.nodes)), meta.Parents[0], meta.Name
+		f.nodes[cp.id] = &cp
+		if f.duringCopy != nil {
+			f.duringCopy()
+			f.duringCopy = nil
+		}
+		show(&cp)
 	case r.Method == http.MethodPost && r.URL.Path == "/google/files":
 		if json.Unmarshal(body, &meta) != nil || !strings.HasSuffix(meta.MimeType, ".folder") {
 			f.t.Errorf("not a folder: %s", body)
@@ -142,6 +169,9 @@ func (f *fakeCloud) change(w http.ResponseWriter, r *http.Request, reply func(in
 		show(n)
 	case strings.HasPrefix(r.URL.Path, "/upload/"):
 		n.edit(string(body))
+		show(n)
+	case json.Unmarshal(body, &meta) == nil && meta.Name != "" && !meta.Trashed:
+		n.name = meta.Name
 		show(n)
 	default:
 		if string(body) != `{"trashed":true}` {

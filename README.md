@@ -104,7 +104,7 @@ ChatGPT n'est pas pris en charge pour le moment.
 | `fetch` | `content.read` | Lecture bornée avec version et repère |
 | `list_versions` | `content.read` | Versions actuelle et précédentes d'un fichier |
 | `read_version` | `content.read` | Texte d'une version précédente, ou différences entre deux versions d'un fichier texte |
-| `start_job` | `jobs.run`, plus `catalog.read` (`inventory`), `content.read` (`find_terms`) ou `content.write` (`move`, `delete`) | Compter des fichiers, chercher des expressions dans chaque texte d'une sélection, déplacer ou supprimer un lot en arrière-plan |
+| `start_job` | `jobs.run`, plus `catalog.read` (`inventory`), `content.read` (`find_terms`) ou `content.write` (`move`, `copy`, `rename`, `delete`) | Compter des fichiers, chercher des expressions dans chaque texte d'une sélection, déplacer, copier, renommer ou supprimer un lot en arrière-plan |
 | `get_job`, `read_result`, `cancel_job` | `jobs.run` | Suivre un lot, lire son résultat, l'arrêter |
 | `create_file`, `create_folder` | `content.write` | Créer un fichier texte ou un dossier |
 | `update_file` | `content.write` | Remplacer un fichier texte, si sa version est celle qui a été lue |
@@ -150,9 +150,9 @@ l'identifiant de la connexion. Les sorties (`outputs`), qui exigent une approbat
 Un lot lancé par `start_job` n'est visible que de la connexion qui l'a créé, et ses résultats sont effacés après sept jours. Un jeton créé avant
 l'arrivée des lots n'a pas `jobs.run` : l'ajouter aux droits de sa connexion pour les utiliser.
 
-### Déplacer ou supprimer en arrière-plan
+### Déplacer, copier, renommer ou supprimer en arrière-plan
 
-`start_job` déplace ou supprime de 1 à 100 fichiers et dossiers, sur tous les stockages, sans bloquer l'assistant. Chaque élément a son propre
+`start_job` déplace, copie, renomme ou supprime de 1 à 100 fichiers et dossiers, sur tous les stockages, sans bloquer l'assistant. Chaque élément a son propre
 résultat. **Un lot n'est pas annulé en bloc** : ce qui est fait reste fait, et le reste peut être repris.
 
 1. **Simuler.** `dry_run: true` ne modifie rien. `plan` donne, pour chaque élément, sa version et ce qui l'empêcherait d'après l'index.
@@ -160,13 +160,28 @@ résultat. **Un lot n'est pas annulé en bloc** : ce qui est fait reste fait, et
    ```json
    {
      "selection": {"document_ids": ["doc_contrat", "doc_facture"]},
-     "operation": {"type": "move", "destination_folder_id": "fld_archives", "conflict": "error"},
+     "operation": {"type": "copy", "destination_folder_id": "fld_archives", "conflict": "error"},
      "dry_run": true
    }
    ```
 
-2. **Lancer**, avec une `idempotency_key` nouvelle. Répéter la même demande avec la même clé renvoie le même lot, sans rien refaire. Une suppression
-   exige en plus la version de chaque élément et `confirm: true`. Pour un dossier, la version est celle que donne la simulation.
+   `move` prend les mêmes paramètres. `conflict: "skip"` ignore un élément dont le nom est pris, au lieu de le mettre en échec.
+
+2. **Lancer**, avec une `idempotency_key` nouvelle et la version de chaque élément de `items`. Répéter la même demande avec la même clé renvoie le même lot, sans
+   rien refaire. Pour un dossier, la version est celle que donne la simulation.
+
+   ```json
+   {
+     "items": [
+       {"id": "doc_contrat", "version": "version_lue", "kind": "file", "new_name": "contrat-2026.txt"},
+       {"id": "fld_factures", "version": "tree_version_simulée", "kind": "folder", "new_name": "Factures 2026"}
+     ],
+     "operation": {"type": "rename"},
+     "idempotency_key": "renommage-2026-12-31-001"
+   }
+   ```
+
+   Une suppression exige en plus `confirm: true` :
 
    ```json
    {
@@ -185,8 +200,13 @@ résultat. **Un lot n'est pas annulé en bloc** : ce qui est fait reste fait, et
 4. **Reprendre** : `{"retry_of": "job_…", "idempotency_key": "nouvelle_clé"}` ne retente que les éléments non traités, dans la même version. Ajouter
    `confirm: true` pour une suppression.
 
+- **Copier** laisse les originaux et peut partir d'un dossier en lecture seule. Si une copie s'interrompt au milieu d'un dossier (`PARTIAL_COPY`), supprimer ce qui a
+  été copié avant de reprendre.
+- **Renommer** laisse chaque élément dans son dossier. Dans Git, les identifiants changent avec le nom : `read_result` donne les nouveaux.
+- Un dossier est traité avec tout son contenu. Un lot ne peut contenir à la fois un dossier et un élément qu'il contient.
+
 `confirm` est rempli par l'assistant : VDrive ne peut pas vérifier que vous avez donné votre accord. Une suppression reste récupérable dans l'historique
-Git ou la corbeille du drive. Détail des motifs, des limites et des interruptions : [spécification](docs/SPECIFICATIONS.md#64-déplacer-ou-supprimer-par-lot).
+Git ou la corbeille du drive. Détail des motifs, des limites et des interruptions : [spécification](docs/SPECIFICATIONS.md#64-déplacer-copier-renommer-ou-supprimer-par-lot).
 
 ### Déplacer des fichiers et des dossiers en un appel
 

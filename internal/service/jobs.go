@@ -20,11 +20,13 @@ import (
 	"github.com/gvinsot/GitDrive/internal/manifest"
 )
 
-// Operations of a job. The last two change files, see batch.go.
+// Operations of a job. The last four change files, see batch.go.
 const (
 	OpInventory = "inventory"
 	OpFindTerms = "find_terms"
 	OpMove      = "move"
+	OpCopy      = "copy"
+	OpRename    = "rename"
 	OpDelete    = "delete"
 )
 
@@ -61,32 +63,35 @@ type Selection struct {
 
 // Operation is what a job computes.
 type Operation struct {
-	Type          string   `json:"type" jsonschema:"inventory (compter les fichiers), find_terms (chercher des expressions dans chaque texte), move (déplacer) ou delete (supprimer) ; les deux derniers exigent content.write"`
+	Type          string   `json:"type" jsonschema:"inventory (compter les fichiers), find_terms (chercher des expressions dans chaque texte), move (déplacer), copy (copier), rename (renommer sur place) ou delete (supprimer) ; les quatre derniers exigent content.write"`
 	GroupBy       []string `json:"group_by,omitempty" jsonschema:"inventory : une ou plusieurs dimensions parmi extension, modified_month et provider"`
 	Terms         []string `json:"terms,omitempty" jsonschema:"find_terms : 1 à 20 expressions littérales, cherchées aussi à l'intérieur des mots ; les accents comptent"`
 	CaseSensitive bool     `json:"case_sensitive,omitempty" jsonschema:"find_terms : distinguer majuscules et minuscules, faux par défaut"`
 	Match         string   `json:"match,omitempty" jsonschema:"find_terms : any (au moins une expression, par défaut) ou all (toutes)"`
 
-	DestinationFolderID string `json:"destination_folder_id,omitempty" jsonschema:"move : dossier de destination, obligatoire"`
-	Conflict            string `json:"conflict,omitempty" jsonschema:"move, si le nom est déjà pris à destination : error (l'élément échoue, par défaut) ou skip (il est ignoré) ; rien n'est jamais écrasé"`
+	DestinationFolderID string `json:"destination_folder_id,omitempty" jsonschema:"move et copy : dossier de destination, obligatoire"`
+	Conflict            string `json:"conflict,omitempty" jsonschema:"move, copy et rename, si le nom est déjà pris : error (l'élément échoue, par défaut) ou skip (il est ignoré) ; rien n'est jamais écrasé"`
 }
 
 // writes reports whether a job changes files.
-func writes(operation string) bool { return operation == OpMove || operation == OpDelete }
+func writes(operation string) bool {
+	return operation == OpMove || operation == OpCopy || operation == OpRename || operation == OpDelete
+}
 
 // JobItem is a file or a folder that a job changes.
 type JobItem struct {
 	ID      string `json:"id" jsonschema:"identifiant du fichier ou du dossier, qui est traité avec tout son contenu"`
 	Version string `json:"version,omitempty" jsonschema:"version attendue, facultative en simulation seulement : donnée par list_files pour un fichier, et par la simulation pour un fichier ou un dossier"`
 	Kind    string `json:"kind,omitempty" jsonschema:"file ou folder ; vérifié s'il est donné"`
+	NewName string `json:"new_name,omitempty" jsonschema:"rename seulement, obligatoire : nouveau nom, avec son extension et sans dossier"`
 }
 
 // StartRequest is the input of start_job.
 type StartRequest struct {
-	Selection      Selection `json:"selection,omitzero" jsonschema:"inventory et find_terms ; move accepte document_ids, dans leur version indexée au lancement"`
-	Items          []JobItem `json:"items,omitempty" jsonschema:"move et delete : 1 à 100 éléments, à la place de selection ; obligatoire pour supprimer"`
+	Selection      Selection `json:"selection,omitzero" jsonschema:"inventory et find_terms ; move et copy acceptent document_ids, dans leur version indexée au lancement"`
+	Items          []JobItem `json:"items,omitempty" jsonschema:"move, copy, rename et delete : 1 à 100 éléments, à la place de selection ; obligatoire pour renommer ou supprimer"`
 	Operation      Operation `json:"operation,omitzero" jsonschema:"obligatoire, sauf avec retry_of"`
-	RetryOf        string    `json:"retry_of,omitempty" jsonschema:"lot move ou delete terminé dont il faut reprendre les seuls éléments non traités, à la place de selection, items et operation"`
+	RetryOf        string    `json:"retry_of,omitempty" jsonschema:"lot move, copy, rename ou delete terminé dont il faut reprendre les seuls éléments non traités, à la place de selection, items et operation"`
 	Confirm        bool      `json:"confirm,omitempty" jsonschema:"true obligatoire pour supprimer, après accord explicite de l'utilisateur sur la liste"`
 	IdempotencyKey string    `json:"idempotency_key,omitempty" jsonschema:"obligatoire sauf simulation ; rejouer la même demande avec la même clé renvoie le même lot"`
 	DryRun         bool      `json:"dry_run,omitempty" jsonschema:"estimer ou simuler, sans créer de lot ni rien modifier"`
@@ -106,7 +111,7 @@ type Estimate struct {
 type StartResult struct {
 	DryRun    bool      `json:"dry_run"`
 	Estimate  *Estimate `json:"estimate,omitempty"`
-	Plan      *Plan     `json:"plan,omitempty" jsonschema:"simulation d'un lot move ou delete"`
+	Plan      *Plan     `json:"plan,omitempty" jsonschema:"simulation d'un lot move, copy, rename ou delete"`
 	JobID     string    `json:"job_id,omitempty"`
 	Status    string    `json:"status,omitempty"`
 	Existing  bool      `json:"existing,omitempty" jsonschema:"lot déjà créé par la même demande"`
@@ -121,7 +126,7 @@ func (req *StartRequest) normalize() error {
 	}
 	sel, op := &req.Selection, &req.Operation
 	if len(req.Items) > 0 || req.Confirm || op.DestinationFolderID != "" || op.Conflict != "" {
-		return fail(CodeInvalidArgument, "items, confirm, destination_folder_id et conflict ne s’emploient qu’avec move ou delete")
+		return fail(CodeInvalidArgument, "items, confirm, destination_folder_id et conflict ne s’emploient qu’avec move, copy, rename ou delete")
 	}
 	if (len(sel.FolderIDs) == 0) == (len(sel.DocumentIDs) == 0) {
 		return fail(CodeInvalidArgument, "indiquer soit folder_ids, soit document_ids")
@@ -178,7 +183,7 @@ func (req *StartRequest) normalize() error {
 			return fail(CodeInvalidArgument, "match doit valoir any ou all")
 		}
 	default:
-		return fail(CodeInvalidArgument, "type d’opération inconnu : inventory, find_terms, move ou delete")
+		return fail(CodeInvalidArgument, "type d’opération inconnu : inventory, find_terms, move, copy, rename ou delete")
 	}
 	return nil
 }

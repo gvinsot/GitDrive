@@ -56,6 +56,8 @@ type fakeCloud struct {
 	afterDownload    func()   // Under the lock, after the next file is sent.
 	afterChanges     func()   // Runs once, before the next list of changes is received.
 	refuse           int      // Status of the next change, instead of doing it.
+	accept           int      // Changes to do before the refused one.
+	duringCopy       func()   // Under the lock, before the answer to the next copy.
 	lost             bool     // The next change is done, but its answer lost.
 	reads            []string // Identifiers whose content or children were read.
 	ranges           []string // Parts of contents that were asked for.

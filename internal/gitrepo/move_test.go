@@ -19,7 +19,7 @@ func TestCheckMoveRejectsUntrackedAndLinks(t *testing.T) {
 	}
 	check := func(want error) {
 		t.Helper()
-		err := repo.CheckMove(ctx, []string{"dir"}, map[string]string{"dir/file": files[0].Blob})
+		err := repo.CheckMove(ctx, []string{"dir"}, map[string]string{"dir/file": files[0].Blob}, true)
 		if !errors.Is(err, want) {
 			t.Fatalf("got %v, want %v", err, want)
 		}

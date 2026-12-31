@@ -17,7 +17,7 @@ Du plus bas au plus haut. Un paquet n'importe que des paquets situés au-dessus 
 | `internal/control` | Base privée : politiques, connexions, comptes, clé de console, historique | `Store`, `Store.Record`, `Store.Events` |
 | `internal/cloud` | Google Drive et OneDrive derrière une interface, OAuth | `Connector` (lecture, `Versions`), `Volume` (écriture), `Accounts` |
 | `internal/index` | Index SQLite FTS5, un fichier par espace | `Index.Sync` (Git), `Remote.Poll` et `Remote.Extract` (drives), `Remote.Record` (écriture faite) |
-| `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte | `Store`, `Snapshot`, `Item` (élément à modifier) |
+| `internal/jobs` | Base des lots : sélection figée, progression, résultats, sans nom ni texte de document | `Store`, `Snapshot`, `Item` (élément à modifier) |
 | `internal/workspace` | Actions du propriétaire sur un espace, arborescence et édition des fichiers | `Manager.Approve`, `Manager.AddMount`, `Manager.Open`, `Space.List`, `Space.History` |
 | `internal/service` | Outils MCP sans transport : droits, curseurs, limites, erreurs, exécution des lots | `Describe`, `List`, `Search`, `Fetch`, `ListVersions`, `ReadVersion`, `Start`, `StepJobs`, `StepWrites`, `Result`, `CreateFile`, `UpdateFile`, `DeleteFolder` |
 | `internal/server` | HTTP, authentification, déclaration des outils, tâches de fond | `Server.Handler`, `Server.Run` |
@@ -124,17 +124,22 @@ court : d'abord figer la sélection, puis traiter des documents. L'état d'un do
 transaction, ce qui permet de reprendre après un arrêt sans doublon. Avant chaque pas et chaque lecture, `Service.refresh`
 efface les contributions des documents devenus inaccessibles. Les noms affichés sont relus dans l'index courant.
 
-**Lots d'écriture** (`service/batch.go`, `jobs/items.go`). `move` et `delete` ont leur propre boucle, `StepWrites`, car elle attend les fournisseurs. Un pas
+**Lots d'écriture** (`service/batch.go`, `jobs/items.go`). `move`, `copy`, `rename` et `delete` ont leur propre boucle, `StepWrites`, car elle attend les fournisseurs. Un pas
 prend un groupe d'éléments du même stockage (`chunk`) :
 
 1. `Store.Attempt` marque le groupe comme tenté **avant** l'écriture, `Store.SaveItems` enregistre ensuite chaque résultat. Entre les deux, un arrêt laisse un
    doute : `chunk.refuse` transforme alors un échec en `WRITE_UNCONFIRMED`.
-2. `chunk.move` passe par `Service.moveAll`, commun avec `move_items`, qui refuse un groupe entier avant toute écriture. Il est alors coupé en deux, jusqu'à isoler
-   l'élément fautif.
-3. `chunk.remove` fait un seul commit (`Space.DeleteAll`) ou met les éléments un par un à la corbeille (`Volume.Trash`, `Volume.TrashExact`).
+2. `chunk.move` (déplacer et copier) passe par `Service.moveAll`, commun avec `move_items`, qui refuse un groupe entier avant toute écriture. Il est alors coupé en
+   deux, jusqu'à isoler l'élément fautif. Avec `copying`, aucun original n'est retiré, et la source s'ouvre par `Storage.Source`, qui accepte un compte en lecture seule.
+   Dans un montage Google, `Volume.Clones` est vrai : `files.copy` remplace le transfert des octets.
+3. `chunk.change` (renommer et supprimer) fait un seul commit (`Space.RenameAll`, `Space.DeleteAll`) ou traite les éléments un par un (`Volume.Rename`, `Volume.Trash`,
+   `Volume.TrashExact`). Dans Git, un renommage qui reprend un nom touché par un précédent attend le commit de celui-ci. `gitrepo.Edit.Source` évite de garder les
+   octets en mémoire. Les exclusions sont vérifiées sous l'ancien et le nouveau nom.
 4. Une erreur `Retryable` met le lot en pause par `Store.Delay`. Les éléments restent à faire.
 
-La simulation (`Service.plan`) ne lit que l'index. `treeFiles.version` donne la version d'un dossier. Elle doit être la même depuis l'index, le dépôt et le drive.
+Les nouveaux noms d'un renommage ne sont que dans le corps de la demande, comme les expressions de `find_terms`, et sont effacés avec elle.
+
+La simulation (`Service.plan`, `planner`) ne lit que l'index et tient compte des noms pris ou libérés par les éléments précédents. `treeFiles.version` donne la version d'un dossier. Elle doit être la même depuis l'index, le dépôt et le drive.
 
 **Connexion à la console.** Si `GITDRIVE_PUBLIC_URL` est définie, `/login/google` et `/login/microsoft` envoient vers le
 fournisseur, puis `/oauth/callback` vérifie l'adresse (`cloud.SignIn`) et la compare à `GITDRIVE_OWNER_EMAILS`. La même
@@ -192,7 +197,7 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 | Outil MCP | `internal/service/service.go`, `internal/server/server.go` (skill `add-mcp-tool`) |
 | Écriture dans un stockage | `internal/service/write.go`, `internal/cloud/write.go` (interface `writer`), `internal/workspace/files.go` |
 | Opération par lot, lecture | `internal/service/jobs.go` : `normalize`, `permits`, `examine` ; `results.go` pour les vues ; `schemaVersion` de `internal/jobs`, avec une migration dans `additions` |
-| Opération par lot, écriture | `internal/service/batch.go` : `normalizeWrite`, `examineItem`, `chunk` ; `internal/jobs/items.go` |
+| Opération par lot, écriture | `internal/service/batch.go` : `normalizeWrite`, `planner`, `chunk` ; `internal/jobs/items.go` |
 | Versions précédentes | `internal/service/versions.go`, `internal/console/history.go`, `internal/cloud/versions.go`, `internal/gitrepo/history.go` |
 | Historique de l'espace | `internal/control/events.go`, `internal/service/trace.go`, `internal/server/history.go`, `internal/console/activity.go`. Une nouvelle action de la console appelle `c.done`, et son nom s'ajoute à `actions` |
 | Format de document | `internal/extract` : `Document`, `unsupported`, puis `ParserVersion` |
@@ -209,5 +214,5 @@ le propriétaire les a vus (`held`). Dans un drive, la console passe par le mêm
 exécute un outil et vérifie la taille de la réponse. `bothProviders` rejoue un test sur Google et OneDrive simulés,
 `everyStorage` rejoue les écritures sur chaque stockage, `openConsole` pilote la console. `explorer_test.go` couvre les fichiers et les
 sous-dépôts, avec un vrai serveur HTTPS local, `versions_test.go` les versions précédentes, `history_test.go`
-l'historique de l'espace, `batch_test.go` les lots d'écriture, avec pannes et arrêts simulés. `index` n'a pas de tests propres, `jobs` n'en a que pour sa
+l'historique de l'espace, `batch_test.go`, `batch_copy_test.go` et `batch_rename_test.go` les lots d'écriture, avec pannes et arrêts simulés. `index` n'a pas de tests propres, `jobs` n'en a que pour sa
 migration et `control` que pour l'historique : le reste est couvert par là.

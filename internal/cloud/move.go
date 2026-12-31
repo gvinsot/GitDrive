@@ -150,10 +150,46 @@ func (v *Volume) TrashMove(ctx context.Context, tree []Transfer, allow Allow) (C
 	return c, nil
 }
 
-// Incoming describes one selected item. Native means it belongs to this mount.
+// Incoming describes one selected item.
 type Incoming struct {
-	Tree   []Transfer
+	Tree []Transfer
+	// Native means that it belongs to this mount and leaves its place in it.
 	Native bool
+	// Clone means that the provider copies its files, which belong to this mount:
+	// they have no Data. See Clones.
+	Clone bool
+}
+
+// Clones reports whether the provider copies the files of this mount by itself.
+// OneDrive does so later, whatever the version is by then, and personal accounts
+// ignore how to treat a conflict: its files are read and sent instead.
+func (v *Volume) Clones() bool {
+	_, ok := v.w.(copier)
+	return ok
+}
+
+// clone has the provider copy a file. As this cannot depend on its version, it
+// is checked before and after.
+func (v *Volume) clone(ctx context.Context, t Transfer, parent string, allow Allow) (Item, error) {
+	c, err := v.file(ctx, t.ID, t.Revision(), allow)
+	if err != nil {
+		return Item{}, err
+	}
+	if c.Item.ParentID != t.ParentID || c.Item.Name != t.Name {
+		return Item{}, ErrConflict
+	}
+	w, ok := v.w.(copier)
+	if !ok {
+		return Item{}, ErrRejected
+	}
+	it, err := w.copyFile(ctx, c.Item, parent)
+	if err != nil {
+		return Item{}, err
+	}
+	if now, err := v.w.Get(ctx, t.ID); err != nil || now.Revision() != t.Revision() {
+		return Item{}, ErrUncertain // Copied, but maybe in another version.
+	}
+	return it, nil
 }
 
 func (v *Volume) destination(ctx context.Context, parent string, allow Allow) (string, string, []string, error) {
@@ -244,14 +280,20 @@ func (v *Volume) Receive(ctx context.Context, parent string, allow Allow, batch 
 				item, err = v.w.move(ctx, item, target)
 			case t.Folder:
 				item, err = v.w.createFolder(ctx, target, t.Name)
+			case src.Clone:
+				item, err = v.clone(ctx, t, target, allow)
 			default:
 				item, err = v.w.uploadFile(ctx, target, t.Name, "application/octet-stream", t.Data)
 			}
 			if err != nil {
 				return out, err
 			}
+			size := int64(len(t.Data))
+			if src.Clone {
+				size = t.Size
+			}
 			if item.ID == "" || item.Removed || item.ParentID != target || item.Name != t.Name || item.Folder != t.Folder ||
-				src.Native && item.ID != t.ID || !src.Native && !t.Folder && item.Size != int64(len(t.Data)) {
+				src.Native && item.ID != t.ID || !src.Native && !t.Folder && item.Size != size {
 				return out, ErrUncertain
 			}
 			out[i] = append(out[i], Change{Folder: top, Item: item})

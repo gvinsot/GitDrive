@@ -75,6 +75,8 @@ var actions = map[string]string{
 	"read_result":                   "Lecture du résultat d'un lot",
 	"cancel_job":                    "Arrêt d'un lot",
 	control.ActionMoveItems:         "Déplacement",
+	control.ActionCopyItem:          "Copie",
+	control.ActionRenameItem:        "Renommage",
 	control.ActionCreateFile:        "Création d'un fichier",
 	control.ActionUpdateFile:        "Modification d'un fichier",
 	control.ActionDeleteFile:        "Suppression d'un fichier",
@@ -116,6 +118,7 @@ var failures = map[string]string{
 	service.CodeInternal:           "erreur du serveur",
 	service.StatusSkipped:          "lot interrompu avant",
 	service.ReasonInPlace:          "déjà dans ce dossier",
+	service.ReasonSameName:         "porte déjà ce nom",
 }
 
 // doubts are outcomes that the owner may have to check.

@@ -1,7 +1,9 @@
 // Package jobs stores the batch jobs of one workspace: their frozen selection,
 // their progress and their results. It holds identifiers, counts and positions,
-// but neither names nor texts of documents. Jobs that read keep a row for each
-// document, those that change files one for each item, see items.go.
+// but neither names nor texts of documents. Only the request of a job, erased when
+// it expires, may hold what was typed: searched terms or new names. Jobs that
+// read keep a row for each document, those that change files one for each item,
+// see items.go.
 package jobs
 
 import (

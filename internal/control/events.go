@@ -32,7 +32,8 @@ const (
 )
 
 // Actions of the owner and connections. Those of assistants are named after
-// their tool, and so are the same ones done in the console.
+// their tool, and so are the same ones done in the console. Copies and renamings
+// are only made by jobs.
 const (
 	ActionConnect           = "connect"
 	ActionCreateFile        = "create_file"
@@ -41,6 +42,8 @@ const (
 	ActionCreateFolder      = "create_folder"
 	ActionDeleteFolder      = "delete_folder"
 	ActionMoveItems         = "move_items"
+	ActionCopyItem          = "copy_item"
+	ActionRenameItem        = "rename_item"
 	ActionCreateSpace       = "create_space"
 	ActionApprove           = "approve"
 	ActionSetRights         = "set_rights"
@@ -73,7 +76,8 @@ type Event struct {
 	Connection string // Identifier of the assistant, empty for the owner.
 	Person     string // Address of the owner, ByKey or ByCommand.
 	Action     string
-	// Path is what the action is about, Target where it moved to, if anywhere.
+	// Path is what the action is about, Target where it moved or was copied to, or
+	// its new path, if any.
 	Path, Target string
 	Detail       string // Name of an account, of a client or of a connection.
 	Result       string // Empty if the action was done, else why not.

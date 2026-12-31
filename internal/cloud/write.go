@@ -33,6 +33,7 @@ var (
 	ErrRejected = errors.New("le fournisseur refuse cette demande, probablement à cause du nom")
 	ErrQuota    = errors.New("l'espace de stockage du drive est plein")
 	ErrNotEmpty = errors.New("ce dossier n'est pas vide")
+	ErrSameName = errors.New("cet élément porte déjà ce nom")
 	ErrTooMany  = errors.New("ce dossier contient trop de sous-dossiers pour être vérifié : les supprimer d'abord, un par un")
 	// ErrHolds means that a folder holds something that the caller cannot see.
 	// Assistants are not told so; for the owner, it is a folder left out of the mount.
@@ -52,6 +53,13 @@ type writer interface {
 	replace(ctx context.Context, it Item, content []byte) (Item, error)
 	trash(ctx context.Context, it Item) error
 	move(ctx context.Context, it Item, parent string) (Item, error)
+	rename(ctx context.Context, it Item, name string) (Item, error)
+}
+
+// copier is a writer whose provider copies a file at once, without sending its
+// content back and forth. The copy keeps its name.
+type copier interface {
+	copyFile(ctx context.Context, it Item, parent string) (Item, error)
 }
 
 // Revision identifies a version of the content of a file. The format is part
@@ -155,10 +163,23 @@ func (v *Volume) create(ctx context.Context, parent, name string, folder bool, a
 	if !ValidName(name) || !allow(append(slices.Clone(names), name), folder) {
 		return Change{}, ErrName
 	}
-	// Google accepts homonyms, OneDrive ignores case.
-	err = v.w.Children(ctx, in, func(items []Item) error {
+	if err := v.vacant(ctx, in, names, name, "", allow); err != nil {
+		return Change{}, err
+	}
+	it, err := do(in)
+	if err != nil {
+		return Change{}, err
+	}
+	it.ParentID = in
+	return Change{top.ID, it, append(names, it.Name)}, nil
+}
+
+// vacant checks that no other item of a folder than except has a name. names
+// leads to the folder. Google accepts homonyms, OneDrive ignores case.
+func (v *Volume) vacant(ctx context.Context, folder string, names []string, name, except string, allow Allow) error {
+	return v.w.Children(ctx, folder, func(items []Item) error {
 		for _, it := range items {
-			if it.Removed || !strings.EqualFold(it.Name, name) {
+			if it.Removed || it.ID == except || !strings.EqualFold(it.Name, name) {
 				continue
 			}
 			if v.mount.Skips(it.ID) || !allow(append(slices.Clone(names), it.Name), it.Folder) {
@@ -168,15 +189,6 @@ func (v *Volume) create(ctx context.Context, parent, name string, folder bool, a
 		}
 		return nil
 	})
-	if err != nil {
-		return Change{}, err
-	}
-	it, err := do(in)
-	if err != nil {
-		return Change{}, err
-	}
-	it.ParentID = in
-	return Change{top.ID, it, append(names, it.Name)}, nil
 }
 
 // find returns a file or a folder inside of the mounted folder, and the names
@@ -247,6 +259,72 @@ func (v *Volume) Replace(ctx context.Context, id, revision string, edit func(old
 	}
 	c.Item.ParentID = parent
 	return c, nil
+}
+
+// Rename gives another name to an item, that stays in its folder with all it
+// holds. check accepts what is about to be renamed: the file itself, or the files
+// found in the folder. As exclusions apply to paths, a new name must not reveal
+// what a folder holds, nor hide it: it returns ErrHolds if something in it is
+// refused by allow already, and ErrName if something would be.
+func (v *Volume) Rename(ctx context.Context, id string, folder bool, name string, allow Allow, check func(files []Item) error) (Change, error) {
+	end, err := v.begin(ctx)
+	if err != nil {
+		return Change{}, err
+	}
+	defer end()
+	c, names, err := v.find(ctx, id, folder, allow)
+	if err != nil {
+		return Change{}, err
+	}
+	if c.Item.Name == name {
+		return Change{}, ErrSameName
+	}
+	last := len(names) - 1
+	renamed := func(names []string) []string {
+		names = slices.Clone(names)
+		names[last] = name
+		return names
+	}
+	if !ValidName(name) || !allow(renamed(names), folder) {
+		return Change{}, ErrName
+	}
+	files := []Item{c.Item}
+	if folder {
+		hides := false
+		files, err = v.inspect(ctx, id, names, true, func(names []string, folder bool) bool {
+			seen := allow(names, folder)
+			hides = seen && !allow(renamed(names), folder)
+			return seen && !hides
+		})
+		if hides {
+			return Change{}, ErrName
+		}
+		if err != nil {
+			return Change{}, err
+		}
+	}
+	if err := check(files); err != nil {
+		return Change{}, err
+	}
+	if err := v.vacant(ctx, c.Item.ParentID, names[:last], name, c.Item.ID, allow); err != nil {
+		return Change{}, err
+	}
+	// Reading took time: check again where and what it is, just before the change.
+	now, trail, err := v.find(ctx, id, folder, allow)
+	if err != nil {
+		return Change{}, err
+	}
+	if !slices.Equal(trail, names) || now.Item.ParentID != c.Item.ParentID || now.Item.Revision() != c.Item.Revision() {
+		return Change{}, ErrConflict
+	}
+	it, err := v.w.rename(ctx, now.Item, name)
+	if err != nil {
+		return Change{}, err
+	}
+	if it.ID != now.Item.ID || it.Removed || it.Name != name || it.Folder != folder || it.ParentID != now.Item.ParentID {
+		return Change{}, ErrUncertain
+	}
+	return Change{now.Folder, it, renamed(names)}, nil
 }
 
 // Trash moves a file to the trash of the drive.
@@ -517,6 +595,22 @@ func (g *google) replace(ctx context.Context, it Item, content []byte) (Item, er
 	return f.item(), err
 }
 
+func (g *google) rename(ctx context.Context, it Item, name string) (Item, error) {
+	body, _ := json.Marshal(map[string]string{"name": name})
+	var f googleFile
+	q := url.Values{"fields": {googleFields}, "supportsAllDrives": {"true"}}
+	err := g.send(ctx, http.MethodPatch, g.base+"/files/"+url.PathEscape(it.ID)+"?"+q.Encode(), http.Header{"Content-Type": {jsonType}}, body, &f)
+	return f.item(), err
+}
+
+func (g *google) copyFile(ctx context.Context, it Item, parent string) (Item, error) {
+	body, _ := json.Marshal(map[string]any{"name": it.Name, "parents": []string{parent}})
+	var f googleFile
+	q := url.Values{"fields": {googleFields}, "supportsAllDrives": {"true"}}
+	err := g.send(ctx, http.MethodPost, g.base+"/files/"+url.PathEscape(it.ID)+"/copy?"+q.Encode(), http.Header{"Content-Type": {jsonType}}, body, &f)
+	return f.item(), err
+}
+
 func (g *google) trash(ctx context.Context, it Item) error {
 	return g.send(ctx, http.MethodPatch, g.base+"/files/"+url.PathEscape(it.ID)+"?supportsAllDrives=true",
 		http.Header{"Content-Type": {jsonType}}, []byte(`{"trashed":true}`), nil)
@@ -552,6 +646,13 @@ func (o *onedrive) replace(ctx context.Context, it Item, content []byte) (Item, 
 	var d driveItem
 	err := o.send(ctx, http.MethodPut, o.path(it.ID)+"/content",
 		ifMatch(it, http.Header{"Content-Type": {textType(it.Name)}}), content, &d)
+	return d.item(), err
+}
+
+func (o *onedrive) rename(ctx context.Context, it Item, name string) (Item, error) {
+	body, _ := json.Marshal(map[string]string{"name": name})
+	var d driveItem
+	err := o.send(ctx, http.MethodPatch, o.path(it.ID), ifMatch(it, http.Header{"Content-Type": {jsonType}}), body, &d)
 	return d.item(), err
 }
 

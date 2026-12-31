@@ -65,6 +65,7 @@ type moveSource struct {
 }
 
 type moveBatch struct {
+	copying    bool // The originals stay where they are.
 	dst        *place
 	sources    []*moveSource
 	mounts     map[string]*place
@@ -90,7 +91,7 @@ func (s *Service) MoveItems(ctx context.Context, conn *control.Connection, req M
 			return nil, fail(CodeInvalidArgument, "fournir un identifiant par élément et une version uniquement pour les fichiers")
 		}
 	}
-	b, err := s.moveAll(ctx, conn, req, writeTime, recordTime)
+	b, err := s.moveAll(ctx, conn, req, false, writeTime, recordTime)
 	if b == nil {
 		return nil, err
 	}
@@ -116,11 +117,11 @@ func (b *moveBatch) changed() bool { return b.gitChanged || len(b.changes) > 0 }
 
 // moveAll moves items together within a time, then indexes what was changed.
 // If it fails, the batch tells what was done for each item, and is nil if
-// nothing was tried.
-func (s *Service) moveAll(ctx context.Context, conn *control.Connection, req MoveRequest, limit, indexing time.Duration) (*moveBatch, error) {
+// nothing was tried. If copying is set, the items are copied instead.
+func (s *Service) moveAll(ctx context.Context, conn *control.Connection, req MoveRequest, copying bool, limit, indexing time.Duration) (*moveBatch, error) {
 	step, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	b, err := s.moveTargets(step, conn, req)
+	b, err := s.moveTargets(step, conn, req, copying)
 	traceOf(ctx).moving()
 	if err != nil {
 		return nil, err
@@ -163,7 +164,7 @@ func moveError(err error) *Error {
 	}
 }
 
-func (s *Service) moveTargets(ctx context.Context, conn *control.Connection, req MoveRequest) (*moveBatch, error) {
+func (s *Service) moveTargets(ctx context.Context, conn *control.Connection, req MoveRequest, copying bool) (*moveBatch, error) {
 	ss, err := s.begin(ctx, conn)
 	if err != nil {
 		return nil, err
@@ -174,25 +175,25 @@ func (s *Service) moveTargets(ctx context.Context, conn *control.Connection, req
 	if err != nil {
 		return nil, err
 	}
-	b := &moveBatch{dst: dst,
+	b := &moveBatch{copying: copying, dst: dst,
 		mounts: map[string]*place{}, volumes: map[string]*cloud.Volume{},
 		changes: map[string][]cloud.Change{}, contents: map[string][]byte{},
 		out: MoveResult{Warnings: []Warning{}}}
 	targets := []*place{dst}
 	for _, it := range req.Items {
 		folder := strings.HasPrefix(it.ID, folderPrefix)
-		pl, err := s.writeTarget(ctx, ss, it.ID, folder, folders)
+		pl, err := s.target(ctx, ss, it.ID, folder, !copying, folders)
 		if err != nil {
 			return nil, err
 		}
 		if pl.path == pl.root.Path {
-			return nil, fail(CodePolicyDenied, "une racine ne peut pas être déplacée")
+			return nil, fail(CodePolicyDenied, "une racine ne peut être ni déplacée ni copiée")
 		}
 		if pl.root.Path != dst.root.Path && !ss.textAllowed(pl.root) {
 			return nil, fail(CodePolicyDenied, "le transfert entre racines exige content.read et le mode excerpts à la source")
 		}
 		if manifest.Within(pl.path, dst.path) {
-			return nil, fail(CodeInvalidArgument, "un dossier ne peut pas être déplacé dans sa propre arborescence")
+			return nil, fail(CodeInvalidArgument, "un dossier ne peut être ni déplacé ni copié dans sa propre arborescence")
 		}
 		for _, prev := range b.sources {
 			if manifest.Within(prev.path, pl.path) || manifest.Within(pl.path, prev.path) {
@@ -200,7 +201,7 @@ func (s *Service) moveTargets(ctx context.Context, conn *control.Connection, req
 			}
 		}
 		src := &moveSource{place: pl, folder: folder, version: it.Version}
-		src.Native = pl.root.Remote() && pl.root.Path == dst.root.Path
+		src.Native = !copying && pl.root.Remote() && pl.root.Path == dst.root.Path
 		b.sources = append(b.sources, src)
 		b.out.Items = append(b.out.Items, MoveStatus{Status: StatusSkipped})
 		targets = append(targets, pl)
@@ -297,7 +298,7 @@ func (b *moveBatch) readGit(ctx context.Context, sp *workspace.Space, budget *mo
 		reader := readers[key]
 		if reader == nil {
 			var err error
-			reader, err = sp.MoveSource(ctx, src.path)
+			reader, err = sp.MoveSource(ctx, src.path, b.copying)
 			if err != nil {
 				return err
 			}
@@ -319,7 +320,11 @@ func (b *moveBatch) readGit(ctx context.Context, sp *workspace.Space, budget *mo
 func (b *moveBatch) prepare(ctx context.Context, s *Service) error {
 	budget := moveBudget{entries: maxMoveEntries, bytes: maxMoveBytes}
 	for root, pl := range b.mounts {
-		v, err := s.storage.Volume(ctx, pl.root.Mount())
+		open := s.storage.Volume
+		if b.copying && root != b.dst.root.Path {
+			open = s.storage.Source
+		}
+		v, err := open(ctx, pl.root.Mount())
 		if err != nil {
 			return err
 		}
@@ -342,6 +347,7 @@ func (b *moveBatch) prepare(ctx context.Context, s *Service) error {
 	for _, src := range b.sources {
 		if src.root.Remote() {
 			v := b.volumes[src.root.Path]
+			src.Clone = b.copying && src.root.Path == b.dst.root.Path && v.Clones()
 			tree, err := v.InspectMove(ctx, src.item, src.folder, src.version, src.moveAllowed, budget.entries)
 			if err != nil {
 				return err
@@ -372,7 +378,7 @@ func (b *moveBatch) prepare(ctx context.Context, s *Service) error {
 				return cloud.ErrExists
 			}
 			seen[key] = true
-			if !src.root.Remote() || src.Native || t.Folder {
+			if !src.root.Remote() || src.Native || src.Clone || t.Folder {
 				continue
 			}
 			if t.Size < 0 || t.Format == "" {
@@ -437,11 +443,11 @@ func (src *moveSource) files(x *index.Index) treeFiles {
 // execute combines same-repository deletions with the destination commit.
 // External originals are retired in a separate phase, one commit per repo
 // or one conditional trash operation per selected drive item. One that cannot
-// be retired does not leave copies of the others.
+// be retired does not leave copies of the others. A copy ends once received.
 func (b *moveBatch) execute(ctx context.Context, s *Service, conn *control.Connection) error {
 	gitGroups := map[string][]int{}
 	for i, src := range b.sources {
-		if !src.root.Remote() {
+		if !src.root.Remote() && !b.copying {
 			key := repoKey(src.root)
 			gitGroups[key] = append(gitGroups[key], i)
 		}
@@ -456,6 +462,9 @@ func (b *moveBatch) execute(ctx context.Context, s *Service, conn *control.Conne
 			return err
 		}
 		delete(gitGroups, key)
+	}
+	if b.copying {
+		return nil
 	}
 	var first error
 	for _, group := range gitGroups {
@@ -501,7 +510,7 @@ func (b *moveBatch) receive(ctx context.Context) error {
 				continue
 			}
 			for j, c := range changes {
-				if !c.Item.Folder {
+				if !c.Item.Folder && !src.Clone { // The text of a clone is read later.
 					b.contents[c.Item.ID] = src.Tree[j].Data
 				}
 			}
@@ -571,7 +580,11 @@ func (b *moveBatch) commit(ctx context.Context, s *Service, conn *control.Connec
 				}
 			}
 		}
-		return sp.ApplyMoves(ctx, edits, removed)
+		message := "Déplace des éléments par lot"
+		if b.copying {
+			message = "Copie des éléments par lot"
+		}
+		return sp.ApplyMoves(ctx, message, edits, removed)
 	})
 	if err != nil {
 		return err

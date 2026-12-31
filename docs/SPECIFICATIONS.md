@@ -188,7 +188,7 @@ Les entrées et sorties sont décrites par JSON Schema et validées côté serve
 
 #### Déplacements par lot
 
-`move_items` est une écriture synchrone, contrôlée en bloc. Pour un traitement en arrière-plan, avec un résultat par élément et une reprise, voir le [§6.4](#64-déplacer-ou-supprimer-par-lot). Prendre les identifiants opaques dans `list_files` et fournir la version des fichiers
+`move_items` est une écriture synchrone, contrôlée en bloc. Pour un traitement en arrière-plan, avec un résultat par élément et une reprise, voir le [§6.4](#64-déplacer-copier-renommer-ou-supprimer-par-lot). Prendre les identifiants opaques dans `list_files` et fournir la version des fichiers
 uniquement. Un dossier emporte tous ses descendants, y compris les dossiers vides. Les sources peuvent provenir de plusieurs
 stockages de l'espace. Pour plusieurs destinations, envoyer un lot par dossier cible.
 
@@ -266,7 +266,7 @@ Les erreurs du protocole suivent MCP. Les échecs métier passent par un résult
 | Vérifier une liste de termes dans chaque fichier | Lot `find_terms` | Tous les textes extractibles de la sélection sont examinés, avec liste des échecs |
 | Compter les fichiers par type ou par mois | Lot `inventory` | Comptage sur une génération d’index identifiée |
 | Calculer une somme ou une moyenne sur des lignes CSV | Lot `aggregate_csv` | Parcours en flux, compteurs de lignes et règles de rejet explicites |
-| Déplacer ou supprimer jusqu’à 100 fichiers et dossiers | Lot `move` ou `delete` | Un résultat par élément, reprise de ce qui n’est pas fait. Pas d’annulation en bloc |
+| Déplacer, copier, renommer ou supprimer jusqu’à 100 fichiers et dossiers | Lot `move`, `copy`, `rename` ou `delete` | Un résultat par élément, reprise de ce qui n’est pas fait. Pas d’annulation en bloc |
 | Comprendre le sens de chaque document | Extension d’analyse sémantique par lot | À qualifier sur un corpus annoté avant activation |
 
 Une sélection contient des `folder_ids` et des filtres, ou une liste de `document_ids`. Elle ne reprend jamais implicitement la première page d’une recherche. L’inventaire et les filtres de fichier portent sur les métadonnées. Un filtre métier, par exemple la date de vente, porte sur les lignes.
@@ -354,22 +354,35 @@ Le mode `aggregates` n’autorise que les calculs des profils validés. Il exclu
 
 **Prévention des déductions sensibles** — En mode agrégé, le propriétaire définit des dimensions et filtres autorisés, un seuil minimal de groupe et un plafond de requêtes. Les groupes sous le seuil et les totaux qui permettraient de les reconstituer sont masqués. Les réponses signalent ce masquage. Ces mesures n’offrent pas de garantie formelle d’anonymat. Désactiver l’accès MCP aux données qui exigent cette garantie.
 
-### 6.4 Déplacer ou supprimer par lot
+### 6.4 Déplacer, copier, renommer ou supprimer par lot
 
 Aucune transaction ne couvre à la fois Git, Google Drive et OneDrive. Le contrat est donc : **au mieux, reprenable, partiellement réussi**. Il ne promet
 pas que tout soit fait ou que rien ne le soit.
 
-| Champ de `start_job` | `move` | `delete` |
-|---|---|---|
-| `items: [{id, version, kind?}]` | Oui | Obligatoire au lancement |
-| `selection.document_ids` | Fichiers, dans leur version indexée au lancement | En simulation seulement |
-| `operation.destination_folder_id` | Obligatoire | Refusé |
-| `operation.conflict` | `error` (par défaut) : l’élément échoue si son nom est pris. `skip` : il est ignoré | Refusé |
-| `confirm: true` | Sans effet | Obligatoire au lancement |
-| `idempotency_key` | Obligatoire au lancement | Obligatoire au lancement |
+| Champ de `start_job` | `move`, `copy` | `rename` | `delete` |
+|---|---|---|---|
+| `items: [{id, version, kind?}]` | Oui | Obligatoire, avec `new_name` | Obligatoire au lancement |
+| `selection.document_ids` | Fichiers, dans leur version indexée au lancement | Refusé | En simulation seulement |
+| `operation.destination_folder_id` | Obligatoire | Refusé | Refusé |
+| `operation.conflict` | `error` (par défaut) : l’élément échoue si son nom est pris. `skip` : il est ignoré | Comme `move` | Refusé |
+| `confirm: true` | Sans effet | Sans effet | Obligatoire au lancement |
+| `idempotency_key` | Obligatoire au lancement | Obligatoire au lancement | Obligatoire au lancement |
 
-`selection.folder_ids` et les filtres sont refusés : chaque élément est désigné. Un dossier est un élément, traité avec tout son contenu. Rien n’est
-jamais écrasé.
+`selection.folder_ids` et les filtres sont refusés : chaque élément est désigné. Rien n’est jamais écrasé ni fusionné.
+
+**Dossiers et descendants** — Un dossier est un élément, traité avec tout son contenu, dossiers vides compris. Une demande qui contient un dossier et un de
+ses descendants est refusée en entier : les traiter dans deux lots. Un dossier ne peut aller dans sa propre arborescence.
+
+**Copier** — Les noms sont conservés et les originaux ne changent pas. Copier un élément dans son propre dossier échoue donc avec `ALREADY_EXISTS`. Dans Git,
+la copie part du dernier commit et ignore les modifications non commitées. Dans un même montage Google Drive, Google copie lui-même les fichiers, documents natifs compris et
+sans limite de taille. Partout ailleurs, y compris dans OneDrive, les octets passent par VDrive : les documents Google natifs sont alors refusés. Ni l’historique ni les
+autorisations du fournisseur ne suivent.
+
+**Renommer** — L’élément reste dans son dossier. `new_name` est un nom complet, extension comprise, sans dossier, soumis aux mêmes règles que celui de `create_file`.
+Les éléments sont traités dans l’ordre de la demande : un nom libéré par un élément peut être pris par un suivant, mais deux noms ne s’échangent pas directement. Changer
+seulement la casse est permis. **Dans Git, l’identifiant suit le chemin** : celui de l’élément, et ceux de tout ce qu’un dossier contient, changent. `new_id` donne le
+nouveau. Dans un drive, ils restent les mêmes. Comme les exclusions portent sur les chemins, un nouveau nom qui masquerait l’élément ou une partie de son contenu
+est refusé.
 
 **Déroulement**
 
@@ -384,17 +397,19 @@ jamais écrasé.
 5. **Restituer.** `read_result` rend par défaut la vue `items`. La vue `errors` ne garde que les éléments `failed` et `skipped`. Le lot est `partial` dès qu’un
    élément a échoué, même si tous ont échoué. `failed` et `cancelled` signalent un lot arrêté avant la fin. S’il n’y a que des éléments ignorés, il est `completed` avec l’avertissement `SKIPPED`.
 
-**Droits** — `jobs.run` et `content.write`, avec `write` dans la politique approuvée à la source et à destination. Entre deux racines, la source exige aussi
+**Droits** — `jobs.run` et `content.write`, avec `write` dans la politique approuvée à la source et à destination. Pour une copie, la source peut être en lecture
+seule : racine sans `write`, copie d’un dépôt distant ou compte connecté en lecture. Entre deux racines, la source exige aussi
 `content.read` et le mode `excerpts`. Une racine, ou un dossier qui contient une autre racine ou un élément invisible, est refusé. Retirer
 un droit à la connexion pendant le lot arrête ce qui reste.
 
 | Motif d’un élément | Sens |
 |---|---|
 | Un code du §5.4 | `VERSION_CONFLICT`, `ALREADY_EXISTS`, `NOT_FOUND`, `POLICY_DENIED`, `LIMIT_EXCEEDED`… |
-| `ALREADY_IN_PLACE` | Déjà dans le dossier cible, élément `skipped` |
-| `ORIGINAL_KEPT` | Copié, mais l’original n’a pas pu être retiré. `new_id` désigne la copie |
-| `PARTIAL_COPY` | Copie incomplète à destination, original conservé |
-| `WRITE_UNCONFIRMED` | Résultat inconnu, après une interruption ou sans réponse du fournisseur. Vérifier les deux emplacements |
+| `ALREADY_IN_PLACE` | `move` : déjà dans le dossier cible, élément `skipped` |
+| `ALREADY_NAMED` | `rename` : porte déjà ce nom, élément `skipped` |
+| `ORIGINAL_KEPT` | `move` : copié, mais l’original n’a pas pu être retiré. `new_id` désigne la copie |
+| `PARTIAL_COPY` | `move` et `copy` : copie incomplète à destination, original conservé. `new_id` désigne ce qui a été copié : le supprimer avant de reprendre, sinon la reprise échoue avec `ALREADY_EXISTS` |
+| `WRITE_UNCONFIRMED` | Résultat inconnu, après une interruption ou sans réponse du fournisseur, ou source modifiée pendant sa copie par Google. Vérifier les deux emplacements |
 
 **Reprise** — `retry_of` crée un lot avec les éléments en échec et ceux que l’arrêt du précédent a laissés, dans la **même** version attendue. Il n’accepte ni
 `items`, ni `selection`, ni `operation`, mais exige une nouvelle clé et, pour supprimer, `confirm: true`. Ce qui est fait n’est pas rejoué. Un élément en
@@ -412,7 +427,8 @@ il est noté `WRITE_UNCONFIRMED`. `cancel_job` laisse finir le groupe en cours e
 | Lots en cours par espace | 10, lots de lecture compris |
 | Écritures simultanées | Un groupe à la fois pour tout le serveur : 100 éléments dans Git, en un commit si aucun n’est refusé, ou 10 si un drive intervient |
 | Fichiers par dossier | 1 000 |
-| Par déplacement groupé | Limites de [`move_items`](#déplacements-par-lot) : 1 000 entrées, 100 dossiers par arbre distant, 32 Mio copiés, 4 téléchargements parallèles |
+| Par déplacement ou copie groupés | Limites de [`move_items`](#déplacements-par-lot) : 1 000 entrées, 100 dossiers par arbre distant, 32 Mio copiés, 4 téléchargements parallèles. Un groupe trop gros est divisé, jusqu’à un seul élément. Les octets copiés par Google ne comptent pas |
+| Par renommage | 1 000 fichiers par commit Git, 100 sous-dossiers contrôlés par dossier de drive, puis une requête de changement de nom |
 | Limitation ou panne du fournisseur | Lot `paused`, rien n’est envoyé avant le délai demandé. L’attente double à chaque fois, jusqu’à 15 minutes ou au délai demandé s’il est plus long. Après 5 attentes de suite, les éléments du groupe échouent |
 
 ### 6.5 Extension prioritaire après la V1
@@ -617,4 +633,4 @@ La version d’origine reste consultable dans l’historique Git de ce fichier.
 | Vue des assistants | Tout l’espace, de façon uniforme (30 décembre 2026) | Plus de partage dossier par dossier dans la console. L’ouverture des anciens espaces est préparée d’office et attend une seule approbation. Un dossier peut garder ses propres droits |
 | Historique | Connexions et actions de l’espace dans la console, filtrables sur le dossier ouvert (30 décembre 2026) | L’audit de la section 8.3 garde des chemins au lieu d’identifiants opaques. Il inclut les actions du propriétaire dans la console |
 | Nom | VDrive remplace GitDrive (30 décembre 2026). Le dépôt garde son nom pour le moment | Interface, documentation, commande et identité MCP renommées. Variables `GITDRIVE_*`, `.gitdrive.yaml`, clé de chiffrement et stack Swarm inchangés, pour ne rien perdre des installations existantes |
-| Écritures par lot | Demandées le 31 décembre 2026, par les outils de lot existants | Opérations `move` et `delete` de `start_job` (§6.4), sans promesse d’atomicité entre les stockages |
+| Écritures par lot | Demandées le 31 décembre 2026, par les outils de lot existants | Opérations `move`, `copy`, `rename` et `delete` de `start_job` (§6.4), sans promesse d’atomicité entre les stockages |

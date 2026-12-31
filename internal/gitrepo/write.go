@@ -16,7 +16,7 @@ import (
 
 // Errors of the edits, shown to the owner.
 var (
-	ErrUnsupportedMove = errors.New("déplacement impossible pour un lien, un sous-module ou un exécutable")
+	ErrUnsupportedMove = errors.New("opération impossible pour un lien, un sous-module ou un exécutable")
 	ErrConflict        = errors.New("le fichier a changé depuis son ouverture")
 	ErrExists          = errors.New("un élément porte déjà ce nom")
 	ErrUncommitted     = errors.New("cet élément contient des modifications non commitées sur le serveur : les commiter ou les annuler d'abord")
@@ -35,8 +35,10 @@ type Edit struct {
 	// Blob is the version the edit was made from, empty for a new file.
 	Blob    string
 	Content []byte
-	Delete  bool
-	Exact   bool // Require an unchanged copy even in the presence of Git filters.
+	// Source is the blob that a new file is an exact copy of, instead of Content.
+	Source string
+	Delete bool
+	Exact  bool // Require an unchanged copy even in the presence of Git filters.
 	// Manifest allows the edit of the manifest, else refused as any reserved path.
 	Manifest bool
 }
@@ -113,14 +115,14 @@ func (r Repo) Apply(ctx context.Context, message string, edits ...Edit) (err err
 		return nil
 	}
 
-	exact := map[string][]byte{}
+	exact := map[string]Edit{}
 	var all, added, existing []string
 	for _, e := range changed {
 		all = append(all, e.Path)
 		if e.Blob == "" {
 			added = append(added, e.Path)
-			if e.Exact {
-				exact[e.Path] = e.Content
+			if e.Exact || e.Source != "" {
+				exact[e.Path] = e
 			}
 		} else {
 			existing = append(existing, e.Path)
@@ -156,8 +158,14 @@ func (r Repo) Apply(ctx context.Context, message string, edits ...Edit) (err err
 				return err
 			}
 		}
+		content := e.Content
+		if e.Source != "" { // One at a time, whatever their number.
+			if content, err = blobs.Read(e.Source); err != nil {
+				return err
+			}
+		}
 		// The mode of an existing file is kept.
-		if err := root.WriteFile(e.Path, e.Content, 0o640); err != nil {
+		if err := root.WriteFile(e.Path, content, 0o640); err != nil {
 			return err
 		}
 	}

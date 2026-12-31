@@ -35,7 +35,7 @@ type Coverage struct {
 	Selected        int    `json:"selected_files"`
 	Processed       int    `json:"processed_files"`
 	Failed          int    `json:"failed_files"`
-	Skipped         int    `json:"skipped_files,omitempty" jsonschema:"move et delete : éléments laissés tels quels"`
+	Skipped         int    `json:"skipped_files,omitempty" jsonschema:"move, copy, rename et delete : éléments laissés tels quels"`
 	Withdrawn       int    `json:"withdrawn_files" jsonschema:"documents devenus inaccessibles depuis la sélection, exclus du résultat"`
 	Remaining       int    `json:"remaining_files"`
 }
@@ -64,7 +64,7 @@ type JobStatus struct {
 // ResultRequest is the input of read_result.
 type ResultRequest struct {
 	JobID   string `json:"job_id"`
-	View    string `json:"view,omitempty" jsonschema:"groups (inventory, par défaut), matches (find_terms, par défaut), items (move et delete, par défaut : chaque élément, dans l'ordre de la demande), errors (documents ou éléments non traités et motifs) ou sources (documents pris en compte)"`
+	View    string `json:"view,omitempty" jsonschema:"groups (inventory, par défaut), matches (find_terms, par défaut), items (move, copy, rename et delete, par défaut : chaque élément, dans l'ordre de la demande), errors (documents ou éléments non traités et motifs) ou sources (documents pris en compte)"`
 	GroupID string `json:"group_id,omitempty" jsonschema:"inventory, vue sources : documents de ce groupe"`
 	Cursor  string `json:"cursor,omitempty"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"20 par défaut, 100 au maximum"`

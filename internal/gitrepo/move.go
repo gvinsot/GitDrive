@@ -8,8 +8,9 @@ import (
 
 // CheckMove verifies all selected trees in two Git calls. Files normally
 // omits links and submodules. Leaving those behind, or silently stripping an
-// executable bit during a transfer, would not be a complete move.
-func (r Repo) CheckMove(ctx context.Context, selected []string, expected map[string]string) error {
+// executable bit during a transfer, would not be a complete move. clean also
+// refuses what has uncommitted changes, which a mere copy leaves in place.
+func (r Repo) CheckMove(ctx context.Context, selected []string, expected map[string]string, clean bool) error {
 	args := []string{"--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--"}
 	entries, err := r.run(ctx, append(args, selected...)...)
 	if err != nil {
@@ -32,6 +33,9 @@ func (r Repo) CheckMove(ctx context.Context, selected []string, expected map[str
 	if count != len(expected) {
 		return ErrConflict
 	}
+	if !clean {
+		return nil
+	}
 	args = []string{"--literal-pathspecs", "status", "--porcelain", "-z", "--"}
 	status, err := r.run(ctx, append(args, selected...)...)
 	if err != nil {
@@ -45,7 +49,7 @@ func (r Repo) CheckMove(ctx context.Context, selected []string, expected map[str
 
 // verifyStaged catches conversions by Git attributes before a source is
 // removed. Use the existing batch reader, never one git process per file.
-func (r Repo) verifyStaged(ctx context.Context, blobs *BlobReader, expected map[string][]byte) error {
+func (r Repo) verifyStaged(ctx context.Context, blobs *BlobReader, expected map[string]Edit) error {
 	entries, err := r.run(ctx, "ls-files", "--stage", "-z")
 	if err != nil {
 		return err
@@ -60,11 +64,18 @@ func (r Repo) verifyStaged(ctx context.Context, blobs *BlobReader, expected map[
 		if len(fields) != 3 || fields[0] != "100644" || fields[2] != "0" {
 			return ErrConflict
 		}
+		if want.Source != "" {
+			if fields[1] != want.Source {
+				return ErrConflict
+			}
+			delete(expected, p)
+			continue
+		}
 		data, err := blobs.Read(fields[1])
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(data, want) {
+		if !bytes.Equal(data, want.Content) {
 			return ErrConflict
 		}
 		delete(expected, p)

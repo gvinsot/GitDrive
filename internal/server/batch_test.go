@@ -46,7 +46,7 @@ func simulate(t *testing.T, cs *mcp.ClientSession, operation args, items ...serv
 		if it.ID != items[i].ID {
 			t.Fatalf("plan out of order: %+v", out.Plan)
 		}
-		exact[i] = service.JobItem{ID: it.ID, Version: it.Version, Kind: it.Kind}
+		exact[i] = service.JobItem{ID: it.ID, Version: it.Version, Kind: it.Kind, NewName: items[i].NewName}
 	}
 	return exact, out.Plan
 }
@@ -304,6 +304,9 @@ func TestInvalidBatches(t *testing.T) {
 	in := moveEntry(t, cs, lot.ID, "f00.txt")
 	ok := []args{{"id": file.ID, "version": file.Version}}
 	ids := args{"document_ids": []string{file.ID}}
+	renamed := func(name string) []args {
+		return []args{{"id": file.ID, "version": file.Version, "new_name": name}}
+	}
 	reading := batch(t, cs, "", args{"selection": ids, "operation": inventory, "idempotency_key": "reading"}).JobID
 	running := batch(t, cs, "", args{"items": []args{{"id": in.ID, "version": in.Version}}, "operation": moveTo(dest), "idempotency_key": "running"}).JobID
 	for i, c := range []struct {
@@ -326,6 +329,27 @@ func TestInvalidBatches(t *testing.T) {
 		{service.CodeInvalidArgument, args{"operation": deletion, "items": ok}},
 		{service.CodeInvalidArgument, args{"operation": deletion, "selection": ids, "confirm": true}},
 		{service.CodeInvalidArgument, args{"operation": inventory, "items": ok}},
+		{service.CodeInvalidArgument, args{"operation": args{"type": "copy"}, "items": ok}},
+		{service.CodeInvalidArgument, args{"operation": copyTo(dest), "items": []args{{"id": file.ID}}}},
+		{service.CodeInvalidArgument, args{"operation": copyTo(dest), "selection": args{"folder_ids": []string{lot.ID}}}},
+		{service.CodeInvalidArgument, args{"operation": copyTo(dest), "items": []args{{"id": file.ID, "version": file.Version, "new_name": "x.md"}}}},
+		{service.CodeInvalidArgument, args{"operation": args{"type": "copy", "destination_folder_id": dest, "conflict": "replace"}, "items": ok}},
+		{service.CodeInvalidArgument, args{"operation": copyTo(dest), "items": ok, "idempotency_key": ""}},
+		{service.CodePolicyDenied, args{"operation": copyTo(rs["/Noms"].ID), "items": ok}},
+		{service.CodeNotFound, args{"operation": copyTo("fld_x"), "items": ok}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": ok}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "selection": ids}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": []args{{"id": file.ID, "new_name": "x.md"}}}},
+		{service.CodeInvalidArgument, args{"operation": args{"type": "rename", "destination_folder_id": dest}, "items": renamed("x.md")}},
+		{service.CodeInvalidArgument, args{"operation": args{"type": "rename", "conflict": "replace"}, "items": renamed("x.md")}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": renamed("a/b.md")}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": renamed("..")}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": renamed("fin.")}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": renamed(".gitkeep")}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": renamed(".gitdrive.yaml")}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": renamed("x.md"), "idempotency_key": ""}},
+		{service.CodeInvalidArgument, args{"operation": renaming, "items": []args{
+			{"id": lot.ID, "version": "x", "new_name": "a"}, {"id": in.ID, "version": in.Version, "new_name": "b"}}}},
 		{service.CodeInvalidArgument, args{"operation": inventory, "selection": ids, "confirm": true}},
 		{service.CodeInvalidArgument, args{"operation": moveTo(dest), "items": ok, "idempotency_key": " "}},
 		{service.CodeInvalidArgument, args{"retry_of": reading}},

@@ -102,6 +102,7 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 **3c. Lots d'écriture (code terminé, vérifié contre des serveurs simulés)**
 
 - [x] `move` et `delete` par `start_job`, dans et entre Git, Google Drive et OneDrive : simulation, version par élément, confirmation, clé d'idempotence
+- [x] `copy` et `rename` par `start_job` : source en lecture seule, copie par Google dans un même montage, conflits de noms, exclusions vérifiées sous le nouveau nom
 - [x] Résultat par élément, état `partial`, `retry_of` sans rejouer ce qui est fait, reprise après un arrêt du serveur
 - [x] Attente quand le fournisseur limite ou ne répond pas, droits revérifiés à l'exécution, index à jour après chaque groupe
 - [ ] Essai avec de vrais comptes Google et Microsoft
@@ -145,7 +146,8 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 
 ## Limites connues de l'écriture
 
-- Création et modification de texte UTF-8 de 256 Kio au plus par MCP, 1 Mio dans la console. Pas de renommage de fichier.
+- Création et modification de texte UTF-8 de 256 Kio au plus par MCP, 1 Mio dans la console. Copie et renommage
+  par [lot](SPECIFICATIONS.md#64-déplacer-copier-renommer-ou-supprimer-par-lot) seulement, pas dans la console.
 - Déplacement MCP synchrone vers un dossier par lot, avec les [limites de parcours et de copie](SPECIFICATIONS.md#déplacements-par-lot).
   Les liens, sous-modules et exécutables Git sont refusés. Les transferts entre stockages conservent les octets et les noms,
   sans transférer l'historique ni les autorisations du fournisseur. Une interruption peut laisser des copies partielles.
@@ -161,11 +163,16 @@ de sortie sont vérifiés. État au 30 décembre 2026.
 
 ## Limites connues du lot 3c
 
-- Pas d'atomicité entre stockages, ni d'annulation : voir le [contrat](SPECIFICATIONS.md#64-déplacer-ou-supprimer-par-lot).
+- Pas d'atomicité entre stockages, ni d'annulation : voir le [contrat](SPECIFICATIONS.md#64-déplacer-copier-renommer-ou-supprimer-par-lot).
 - 100 éléments par lot, un groupe à la fois pour tout le serveur. Un drive lent retarde donc les lots d'écriture des autres espaces.
 - La simulation ne consulte que l'index : une modification récente sur un drive n'apparaît qu'à l'exécution, où elle est refusée.
 - `confirm` vient de l'assistant. VDrive ne demande rien au propriétaire dans la console.
 - La version d'un dossier ne tient compte que de ses fichiers, 1 000 au plus. Dans un drive, un sous-dossier vide ajouté entre-temps ne la change pas.
+- Une copie dans OneDrive, ou entre stockages, passe par VDrive : 32 Mio par élément. La copie faite par Microsoft est asynchrone et ne tient pas compte de la version attendue.
+- Une copie de dossier interrompue laisse une copie partielle, à supprimer avant de reprendre : VDrive ne la complète pas et ne l'efface pas.
+- Une copie faite par Google ne dépend pas de la version : VDrive la vérifie avant et après, et signale un doute par `WRITE_UNCONFIRMED`.
+- Deux noms ne s'échangent pas dans un lot : passer par un nom provisoire, dans un autre lot.
+- Dans Git, renommer un dossier change les identifiants de tout son contenu, et `list_versions` ne remonte pas avant le renommage.
 - Après une interruption, un élément peut rester `WRITE_UNCONFIRMED` alors qu'il a été traité : VDrive ne tranche pas à la place du propriétaire.
 
 ## Limites connues du lot 3a

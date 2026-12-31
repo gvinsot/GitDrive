@@ -36,6 +36,8 @@ type Storage struct {
 	Spaces *workspace.Manager
 	// Volume opens the mounted folder of a drive.
 	Volume func(ctx context.Context, m *manifest.Mount) (*cloud.Volume, error)
+	// Source opens the mounted folder of a drive to copy from it only.
+	Source func(ctx context.Context, m *manifest.Mount) (*cloud.Volume, error)
 	// Drive reads the drive of a mounted folder.
 	Drive func(ctx context.Context, m *manifest.Mount) (cloud.Connector, error)
 	// Sync indexes the current commits of a workspace.
@@ -104,6 +106,12 @@ func (s *Service) writable(ctx context.Context, conn *control.Connection, id str
 
 // writeTarget shares the policy snapshot with the other targets of a batch.
 func (s *Service) writeTarget(ctx context.Context, ss *session, id string, folder bool, folders map[string]map[string]string) (*place, error) {
+	return s.target(ctx, ss, id, folder, true, folders)
+}
+
+// target finds a folder or a document, to change it or, if change is not set, to
+// copy it only: it may then be in a root that is not writable.
+func (s *Service) target(ctx context.Context, ss *session, id string, folder, change bool, folders map[string]map[string]string) (*place, error) {
 	conn := ss.conn
 	var err error
 	pl := &place{policy: ss.policy, id: id}
@@ -122,7 +130,10 @@ func (s *Service) writeTarget(ctx context.Context, ss *session, id string, folde
 	if err != nil {
 		return nil, err
 	}
-	if !pl.root.Writable() || !conn.Has(control.ScopeWrite) {
+	if !change && !pl.root.NamesVisible() {
+		return nil, fail(CodePolicyDenied, "seuls des agrégats sont autorisés sur cette racine")
+	}
+	if change && !pl.root.Writable() || !conn.Has(control.ScopeWrite) {
 		return nil, fail(CodePolicyDenied, "ce dossier est en lecture seule ; describe_workspace indique les racines modifiables (writable)")
 	}
 	if err := ss.available(pl.root); err != nil {
@@ -155,6 +166,17 @@ func (pl *place) allow(names []string, folder bool) bool {
 	return names[len(names)-1] != workspace.Keep && pl.shown(names, folder)
 }
 
+// reachable is shown for an item and for each folder that leads to it: an
+// exclusion may only match the name of a folder.
+func (pl *place) reachable(names []string, folder bool) bool {
+	for i := range names {
+		if !pl.shown(names[:i+1], i < len(names)-1 || folder) {
+			return false
+		}
+	}
+	return true
+}
+
 func checkContent(content string) error {
 	if len(content) > MaxWriteBytes {
 		return fail(CodeLimitExceeded, "contenu limité à %d octets ; répartir le texte en plusieurs fichiers", MaxWriteBytes)
@@ -181,13 +203,15 @@ func (s *Service) CreateFolder(ctx context.Context, conn *control.Connection, re
 	return s.create(ctx, conn, req.FolderID, req.Name, true, nil)
 }
 
+var errName = fail(CodeInvalidArgument, "nom invalide : 200 octets au plus, sans espace ni point final, et sans \" * : < > ? / \\ |")
+
 func (s *Service) create(ctx context.Context, conn *control.Connection, parent, name string, folder bool, content []byte) (*WriteResult, error) {
 	pl, err := s.writable(ctx, conn, parent, true)
 	if err != nil {
 		return nil, err
 	}
 	if !cloud.ValidName(name) {
-		return nil, fail(CodeInvalidArgument, "nom invalide : 200 octets au plus, sans espace ni point final, et sans \" * : < > ? / \\ |")
+		return nil, errName
 	}
 	settle(ctx, manifest.Join(pl.path, name))
 	if pl.root.Remote() {
@@ -203,25 +227,34 @@ func (s *Service) create(ctx context.Context, conn *control.Connection, parent, 
 		if name == workspace.Keep || index.Hidden(pl.root, p, folder) {
 			return cloud.ErrName
 		}
-		siblings, err := sp.List(ctx, strings.TrimSuffix(pl.path, "/"))
-		if err != nil {
+		if err := vacant(ctx, sp, pl.path, name, ""); err != nil {
 			return err
-		}
-		for _, e := range siblings {
-			if !strings.EqualFold(e.Name, name) {
-				continue
-			}
-			if hidden, err := unseen(ctx, sp, e); err != nil {
-				return err
-			} else if hidden {
-				return cloud.ErrName // Without revealing that it exists.
-			}
 		}
 		if folder {
 			return sp.CreateFolder(ctx, p)
 		}
 		return sp.CreateFile(ctx, p, content)
 	})
+}
+
+// vacant checks that no other item of a folder than the one at except has a name.
+func vacant(ctx context.Context, sp *workspace.Space, dir, name, except string) error {
+	siblings, err := sp.List(ctx, strings.TrimSuffix(dir, "/"))
+	if err != nil {
+		return err
+	}
+	for _, e := range siblings {
+		if e.Path == except || !strings.EqualFold(e.Name, name) {
+			continue
+		}
+		if hidden, err := unseen(ctx, sp, e); err != nil {
+			return err
+		} else if hidden {
+			return cloud.ErrName // Without revealing that it exists.
+		}
+		return gitrepo.ErrExists
+	}
+	return nil
 }
 
 // unseen reports whether assistants see nothing of an item: it is excluded, in
@@ -439,11 +472,12 @@ func refusal(err error) error {
 	for code, known := range map[string][]error{
 		CodeVersionConflict:   {cloud.ErrConflict, gitrepo.ErrConflict},
 		CodeAlreadyExists:     {cloud.ErrExists, gitrepo.ErrExists},
-		CodePolicyDenied:      {cloud.ErrReadOnly, cloud.ErrDenied, workspace.ErrReadOnly},
+		CodePolicyDenied:      {cloud.ErrReadOnly, cloud.ErrDenied, workspace.ErrReadOnly, gitrepo.ErrUnsupportedMove},
 		CodeInvalidArgument:   {cloud.ErrName, cloud.ErrNotText, cloud.ErrRejected},
 		CodeLimitExceeded:     {cloud.ErrQuota, cloud.ErrTooMany},
 		CodeSourceUnavailable: {cloud.ErrLocked, gitrepo.ErrUncommitted},
 		CodeUnconfirmed:       {cloud.ErrUncertain},
+		ReasonSameName:        {cloud.ErrSameName}, // Only renamings have it.
 	} {
 		for _, k := range known {
 			if errors.Is(err, k) {
